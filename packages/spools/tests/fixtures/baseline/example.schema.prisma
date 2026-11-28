@@ -83,10 +83,13 @@ model Activity {
   outcome String?
   /// Identifies the email or calendar event this came from, so syncing it twice logs it once.
   externalId String? @map("external_id")
+  /// The record scope this row belongs to: a copy of its record's.
+  scope String?
 
   @@unique([objectKey, recordId, externalId])
   @@index([objectKey, recordId])
   @@index([createdAt])
+  @@index([scope])
   @@fullTextIndex([[summary], body], name: "activities_search")
   @@map("activities")
   @@rls
@@ -105,9 +108,12 @@ model Task {
   objectKey String? @map("object_key")
   recordId String? @map("record_id")
   createdBy String? @map("created_by")
+  /// The record scope this row belongs to: a copy of its record's.
+  scope String?
 
   @@index([assigneeId])
   @@index([objectKey, recordId])
+  @@index([scope])
   @@map("tasks")
   @@rls
 }
@@ -123,8 +129,11 @@ model Note {
   recordId String? @map("record_id")
   authorId String? @map("author_id")
   authorName String? @map("author_name")
+  /// The record scope this row belongs to: a copy of its record's.
+  scope String?
 
   @@index([objectKey, recordId])
+  @@index([scope])
   @@fullTextIndex([[title], body], name: "notes_search")
   @@map("notes")
   @@rls
@@ -155,8 +164,11 @@ model Favorite {
   userId String @map("user_id")
   objectKey String @map("object_key")
   recordId String @map("record_id")
+  /// The record scope this row belongs to: a copy of its record's.
+  scope String?
 
   @@index([userId])
+  @@index([scope])
   @@map("favorites")
   @@rls
 }
@@ -191,10 +203,14 @@ model MailboxSync {
 
 /// An account a teammate connected on the Integrations page: another mailbox, or
 /// a service an extension adds. A person can connect several accounts per provider.
+/// Most are that teammate's own. One whose provider is shared belongs to the team or
+/// to one group of it, whoever connected it.
 model Integration {
   id String @id @onCreate(uuid())
   createdAt DateTime @default(now()) @onCreate(now()) @map("created_at")
   updatedAt temporal.UpdatedAt @map("updated_at")
+  /// The teammate who connected it. Whose it is, unless `shared` says it is the
+  /// team's or a group's: then this is who connected it last, and nothing more.
   userId String @map("user_id")
   provider String
   /// Which account at the provider: the email address of a mailbox, lower-cased.
@@ -205,8 +221,26 @@ model Integration {
   scopes String
   status String
   lastError String? @map("last_error")
+  /// Whose it is: empty for the teammate in `userId`, "team" for everyone, "group"
+  /// for the group in `groupKey`. The tokens are sealed for this, so changing it here
+  /// leaves them unreadable.
+  shared String @default("")
+  /// Which group a "group" connection is for. Empty otherwise.
+  groupKey String @default("") @map("group_key")
+  /// The name of whoever connected a shared connection, as it was then: they may
+  /// no longer be on the access list when it is shown.
+  connectedByName String? @map("connected_by_name")
+  /// When a shared connection was last connected or connected again.
+  connectedAt DateTime? @map("connected_at")
+  /// For a shared connection, what it is: its provider, its account, and the team or
+  /// which group, as one value. No two rows may hold the same one, so an account is
+  /// connected once for the team (or for a group) whoever connects it. Empty on a
+  /// connection of one's own, and on a shared one stored before this column: connecting
+  /// the account again fills it in.
+  ownerKey String? @map("owner_key")
 
-  @@unique([userId, provider, account])
+  @@unique([userId, provider, account, shared, groupKey])
+  @@unique([ownerKey])
   @@map("integrations")
   @@rls
 }
@@ -224,9 +258,12 @@ model RecordFolder {
   folderId String @map("folder_id")
   /// Where the folder was created, from the drive's top level. It may have been moved since.
   path String
+  /// The record scope this row belongs to: a copy of its record's.
+  scope String?
 
   @@unique([objectKey, recordId])
   @@index([folderId])
+  @@index([scope])
   @@map("record_folders")
   @@rls
 }
@@ -250,6 +287,8 @@ model FileUpload {
   recordId String? @map("record_id")
   uploadedBy String @map("uploaded_by")
   uploadedByName String @map("uploaded_by_name")
+  /// The record scope this row belongs to: a copy of its record's.
+  scope String?
 
   @@map("file_uploads")
   @@rls
@@ -276,9 +315,12 @@ model SequenceRun {
   /// What happened last: why the run stopped, or the error from a failed send.
   note String?
   enrolledBy String? @map("enrolled_by")
+  /// The record scope this row belongs to: a copy of its record's.
+  scope String?
 
   @@unique([campaignKey, objectKey, recordId])
   @@index([status, dueAt])
+  @@index([scope])
   @@map("sequence_runs")
   @@rls
 }
