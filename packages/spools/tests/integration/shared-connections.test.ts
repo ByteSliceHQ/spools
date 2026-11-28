@@ -1,6 +1,8 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
 import { createHmac } from 'node:crypto'
 
+import { Effect, Option } from 'effect'
+
 import extensions from '../../../../apps/starter/src/app/extensions'
 import * as api from '../../src/server/extension-api'
 import {
@@ -1071,6 +1073,51 @@ describe('a token renewed while its connection is handed to the team', () => {
       expect(await renewing).toMatch(/^access-\d+$/)
       expect((await rows(turned)).find((r) => r.id === old.id)).toEqual(handedOver)
       expect(await run(getAccessToken(old.id, undefined, bob.id))).toMatch(/^access-\d+$/)
+    } finally {
+      heldRefresh = null
+      release()
+    }
+  })
+})
+
+describe('a renewal whose caller goes away', () => {
+  test('is finished all the same: the token is renewed once, and the next caller is not left waiting', async () => {
+    const team = await connect(ada, open, { company: 'Gone-Co' })
+    // By then its token has run out, so using the connection renews it.
+    const later = Date.now() + 2 * 3_600_000
+    const renewals = () => calls.filter((call) => call.body.includes('grant_type=refresh_token'))
+    const before = renewals().length
+
+    let release = () => {}
+    let arrived = () => {}
+    const atProvider = new Promise<void>((resolve) => (arrived = resolve))
+    const held = new Promise<void>((resolve) => (release = resolve))
+
+    heldRefresh = () => {
+      arrived()
+      return held
+    }
+
+    try {
+      // Bob publishes a post and closes the tab while the ledger is still answering: his request is interrupted.
+      const gone = run(
+        getAccessToken(team.id, later, bob.id).pipe(Effect.timeoutOption('20 millis')),
+      )
+
+      await atProvider
+      expect(Option.isNone(await gone)).toBe(true)
+      heldRefresh = null
+      // The ledger answers. It has retired the old refresh token by now, so the answer must be kept.
+      release()
+
+      const next = await Promise.race([
+        run(getAccessToken(team.id, later, ada.id)),
+        Bun.sleep(2000).then(() => 'left waiting for a renewal nobody is running'),
+      ])
+
+      expect(next).toBe('access-refreshed')
+      expect(renewals()).toHaveLength(before + 1)
+      expect(await run(disconnect(ada, team.id))).toBe(true)
     } finally {
       heldRefresh = null
       release()

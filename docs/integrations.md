@@ -216,7 +216,9 @@ refresh down (the person revoked access, or a password change invalidated it), t
 connection shows "Needs reconnecting" and is left alone until it is connected
 again. A provider that is merely unavailable is tried again later. A token renewed while
 its connection was being connected again, or handed to the team, is thrown away and the
-new one is used.
+new one is used. One renewal runs at a time for a connection, and it runs to its end (or to
+the provider's time limit) even when the request that asked for it goes away, so a
+teammate closing a tab never leaves a connection half renewed.
 
 ## Add a provider
 

@@ -32,6 +32,12 @@ of to the teammate who connected it.
   the team at once now make one connection, not two, and a token renewed while its
   connection was being connected again or handed to the team no longer overwrites the new
   one.
+- **A token renewal is finished whoever asked for it.** A renewal started by a request (a
+  post being published, an email being sent) used to stop when that request's browser went
+  away. Everyone who needed the same connection afterwards waited on a renewal nobody was
+  running, until the server restarted, and a provider that retires a refresh token when it
+  is used could be left with one the CRM never stored. A renewal now runs to its end, or to
+  the provider's time limit, and the next caller gets its answer.
 - **Disconnecting** no longer asks the provider to revoke the token while another connection
   holds the same account at the same OAuth client: at many providers that ended the other
   connection's access too. The stored tokens are deleted either way, and the last connection
