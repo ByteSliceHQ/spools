@@ -3,7 +3,7 @@ import { Effect, Predicate as Is } from 'effect'
 import { EVERY_SCOPE, type ScopeAccess, sharedObjectKeys } from '../../crm/scopes'
 import { type BoundRecord, CurrentAccess, CurrentRecord } from '../runtime/access'
 import { DatabaseError, ScopeRefused, type Timeout } from '../runtime/errors'
-import { inHoldOrder } from './hold'
+import { holdAll, type Wanted } from './hold'
 import { linkTables, objectTables } from './objects'
 import {
   and,
@@ -15,6 +15,7 @@ import {
   or,
   type Order,
   type OrderBy,
+  type PerGroup,
   type Predicate,
   type Query,
   type Scalar,
@@ -82,6 +83,7 @@ export type AnyWhich = {
 
 export type AnyQuery = AnyWhich &
   Pick<Query<unknown>, 'order' | 'limit' | 'offset' | 'include'> & {
+    readonly perGroup?: PerGroup
     readonly select?: readonly string[]
   }
 
@@ -611,12 +613,7 @@ const onScopedRecord = (marker: OwnerMarker, values: RawChanges): boolean => {
 /** A store that keeps to `CurrentAccess`. */
 export function guard(store: RawStore): Guarded {
   /** Holds records until the transaction ends, in the one order everything holds them in (hold.ts). */
-  const hold = (wanted: readonly { readonly table: AnyTable; readonly id: string }[]) =>
-    Effect.forEach(
-      inHoldOrder(wanted),
-      ({ table, ids }) => store.lock(table, { filter: oneOf(table.primary, ids) }),
-      { discard: true },
-    )
+  const hold = (wanted: readonly Wanted[]) => holdAll(store.lock, wanted)
 
   /**
    * The records a row's relations point at must be ones it may point at: of the
@@ -1027,15 +1024,24 @@ export function guard(store: RawStore): Guarded {
         return key === null ? [] : [{ table: r.target, id: key }]
       })
 
-      const others = inHoldOrder(pointedAt)
       // A relation to the rows' own object: its records are taken with the rows, by id.
-      const own = others.find((held) => held.table.name === table.name)
+      const own = pointedAt.filter((wanted) => wanted.table.name === table.name)
 
       yield* hold(pointedAt.filter((wanted) => wanted.table.name < table.name))
 
       yield* store.lock(
         table,
-        own ? { filter: or(matching(rows), oneOf(table.primary, own.ids)) } : rows,
+        own.length > 0
+          ? {
+              filter: or(
+                matching(rows),
+                oneOf(
+                  table.primary,
+                  own.map((wanted) => wanted.id),
+                ),
+              ),
+            }
+          : rows,
       )
 
       yield* hold(pointedAt.filter((wanted) => wanted.table.name > table.name))

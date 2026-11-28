@@ -15,7 +15,7 @@ import * as service from '../../src/server/service'
 import { crmConfig, objectTable, spool } from '../../src/server/spool'
 import { inHoldOrder } from '../../src/server/store/hold'
 import { type LinkTable, linkSide, linkTables } from '../../src/server/store/objects'
-import { eq } from '../../src/server/store/query'
+import { eq, oneOf, or } from '../../src/server/store/query'
 import { placeholders } from '../../src/server/store/sql'
 import { type DriverRow, sqlBackend } from '../../src/server/store/sql-store'
 import { callbackTransaction, makeStore, Store } from '../../src/server/store/store'
@@ -967,25 +967,32 @@ test('with nobody said, a links table with a scoped record at either end refuses
 
 // ── Holding ─────────────────────────────────────────────────────────────────
 
-test('rows are held table by table in the order of the tables’ names, and by id within one', () => {
+test('rows are held in one order: records by table name and id, then rows of links tables by table name', () => {
   const [companies, contacts, tags] = [
     objectTable('companies'),
     objectTable('contacts'),
     objectTable('tags'),
   ]
 
+  const [contactTags, partners] = [table('contacts', 'tags'), table('contacts', 'partners')]
+
   expect(
     inHoldOrder([
+      { links: contactTags, rows: eq('targetId', 't1') },
       { table: tags, id: 't1' },
       { table: contacts, id: 'c2' },
+      { links: partners, rows: eq('sourceId', 'c1') },
       { table: companies, id: 'k1' },
       { table: contacts, id: 'c1' },
+      { links: contactTags, rows: eq('sourceId', 'c1') },
       { table: contacts, id: 'c2' },
-    ]).map((held) => [held.table.name, held.ids]),
+    ]),
   ).toEqual([
-    ['companies', ['k1']],
-    ['contacts', ['c1', 'c2']],
-    ['tags', ['t1']],
+    { table: companies, filter: oneOf('id', ['k1']) },
+    { table: contacts, filter: oneOf('id', ['c1', 'c2']) },
+    { table: tags, filter: oneOf('id', ['t1']) },
+    { table: partners, filter: eq('sourceId', 'c1') },
+    { table: contactTags, filter: or(eq('targetId', 't1'), eq('sourceId', 'c1')) },
   ])
 })
 

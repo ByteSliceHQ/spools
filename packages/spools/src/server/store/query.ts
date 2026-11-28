@@ -120,10 +120,28 @@ export type Match<Row> = { readonly [K in keyof Row]?: Row[K] }
 /** Which rows: every condition of `where`, and `filter` as well. */
 export type Which<Row> = { readonly where?: Match<Row>; readonly filter?: Predicate }
 
+/**
+ * The first rows of each group: at most `limit` of the rows that share a value
+ * of the column `by`. Rows that have nothing in that column are a group too.
+ */
+export type PerGroup<Column extends string = string> = {
+  readonly by: Column
+  readonly limit: number
+}
+
 export type Query<Row, Selected extends keyof Row = keyof Row> = Which<Row> & {
   readonly order?: readonly Order[]
   readonly limit?: number
   readonly offset?: number
+  /**
+   * Bring back at most so many rows for each value of a column, in one read:
+   * the first hundred links of each of fifty records, say. Which rows are a
+   * group's first is settled by `order`, so give one that leaves no ties;
+   * without an order they are whichever the database likes. The rows come back
+   * in `order`, not group by group, and `limit` and `offset` then apply to all
+   * of them together.
+   */
+  readonly perGroup?: PerGroup<keyof Row & string>
   /** Bring back only these columns. */
   readonly select?: readonly Selected[]
   /** Records that relations lead to, by relation: the whole record, or some of its columns (and its id). */

@@ -29,7 +29,9 @@
         "company": { "type": "relation", "to": "companies" },
         "tags": { "type": "relations", "to": "tags", "label": "Tags" },
         "teams": { "type": "relations", "to": "teams" },
-        "mentors": { "type": "relations", "to": "people" }
+        "mentors": { "type": "relations", "to": "people" },
+        "interests": { "type": "relations", "to": "tags" },
+        "mentees": { "type": "relations", "to": "people", "inverse": "mentors" }
       },
       "views": [
         {
@@ -61,6 +63,7 @@
       "titleField": "name",
       "fields": {
         "name": { "type": "text", "required": true, "searchable": true },
+        "interested": { "type": "relations", "to": "people", "inverse": "interests" },
         "people": { "type": "relations", "to": "people", "inverse": "tags" }
       },
       "views": [

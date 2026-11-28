@@ -19,8 +19,11 @@ import { relationsContract, relationsDatabaseUrl } from './relations-database'
 
 /**
  * A Spool of its own for the tests of many-to-many relations: people who have
- * tags (shown from both sides), are on several teams and have mentors. It is on
- * the store TEST_STORE names, as the preload file's Spool is:
+ * tags (shown from both sides), are on several teams and have mentors (who list
+ * their mentees). People and tags are joined a second time, by interests, with
+ * the two pairs of fields in opposite orders on the two objects: what the tests
+ * of changes that meet from both sides need. It is on the store TEST_STORE
+ * names, as the preload file's Spool is:
  *
  *   pglite     (default) a PGlite of its own, whose tables the adapter makes
  *   postgres   the fixture's database beside DATABASE_URL (relations-database.ts)
@@ -94,7 +97,20 @@ async function empty(): Promise<void> {
  */
 export const reads: string[] = []
 
-/** The same store, noting the table of each read in `reads`. */
+/**
+ * The limit of each read of the first rows of each group (`perGroup`) since the list was
+ * last emptied: how a test sees how many links of each record a page's work asked for.
+ */
+export const groupLimits: number[] = []
+
+/**
+ * What was held and written since the list was last emptied (`writes.length = 0`), in the
+ * order it happened: "hold people", "insert people_tags", "remove people". How a test sees
+ * that a change holds its records before it writes their links.
+ */
+export const writes: string[] = []
+
+/** The same store, noting each read in `reads` and `groupLimits`, and each hold and write in `writes`. */
 const noted = (adapter: StoreAdapter): StoreAdapter => ({
   ...adapter,
   layer: Layer.effect(
@@ -102,6 +118,11 @@ const noted = (adapter: StoreAdapter): StoreAdapter => ({
     Store.use((store) => {
       const find: StoreShape['find'] = (table, query) => {
         reads.push(table.name)
+
+        if (query?.perGroup) {
+          groupLimits.push(query.perGroup.limit)
+        }
+
         return store.find(table, query)
       }
 
@@ -110,7 +131,28 @@ const noted = (adapter: StoreAdapter): StoreAdapter => ({
         return store.countValues(table, column, which)
       }
 
-      return Effect.succeed(Store.of({ ...store, find, countValues }))
+      const lock: StoreShape['lock'] = (table, which) =>
+        // Noted when it runs, which may be later than when it was asked for.
+        Effect.suspend(() => {
+          writes.push(`hold ${table.name}`)
+          return store.lock(table, which)
+        })
+
+      const insert: StoreShape['insert'] = (table, values) =>
+        // Noted when it runs, which may be later than when it was asked for.
+        Effect.suspend(() => {
+          writes.push(`insert ${table.name}`)
+          return store.insert(table, values)
+        })
+
+      const remove: StoreShape['remove'] = (table, which) =>
+        // Noted when it runs, which may be later than when it was asked for.
+        Effect.suspend(() => {
+          writes.push(`remove ${table.name}`)
+          return store.remove(table, which)
+        })
+
+      return Effect.succeed(Store.of({ ...store, find, countValues, lock, insert, remove }))
     }),
   ).pipe(Layer.provide(adapter.layer)),
 })

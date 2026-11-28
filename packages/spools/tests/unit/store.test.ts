@@ -12,18 +12,21 @@ import { crmConfigSchema } from '../../src/crm/config-schema'
 import { httpLayer } from '../../src/server/runtime/http'
 import { objectTables } from '../../src/server/store/objects'
 import {
+  asc,
   contains,
   desc,
+  neq,
   oneOf,
   or,
   type OrderBy,
   type Predicate,
+  type Query,
   search,
   some,
 } from '../../src/server/store/query'
 import { allTables, schemaSql } from '../../src/server/store/schema-sql'
 import { placeholders, relatedOrderText, selectSql, updateSql } from '../../src/server/store/sql'
-import { Store, type StoreShape } from '../../src/server/store/store'
+import { type Backend, makeStore, Store, type StoreShape } from '../../src/server/store/store'
 import { createdAt, defineTable, id, optional, text, updatedAt } from '../../src/server/store/table'
 import { GuideProgress, Integration, Note, SequenceRun, Task } from '../../src/server/store/tables'
 import { testRuntime } from '../../src/testing/run'
@@ -259,6 +262,151 @@ describe('a store', () => {
   })
 })
 
+describe('the first rows of each group', () => {
+  // Nine tasks of three people, one of them nobody, each due a day after the one before.
+  const batch = 'per-group'
+  const due = ['A1', 'B1', 'N1', 'A2', 'B2', 'N2', 'A3', 'N3', 'A4']
+  const assignee = { A: 'ann', B: 'bob', N: null }
+
+  beforeAll(async () => {
+    for (const [day, title] of due.entries()) {
+      await use((s) =>
+        s.insert(Task, {
+          title,
+          createdBy: batch,
+          dueDate: `2026-03-0${day + 1}`,
+          assigneeId: title.startsWith('A')
+            ? assignee.A
+            : title.startsWith('B')
+              ? assignee.B
+              : assignee.N,
+        }),
+      )
+    }
+  })
+
+  const titles = async (query: Query<NonNullable<typeof Task.row>>) =>
+    (
+      await use((s) =>
+        s.find(Task, {
+          where: { createdBy: batch },
+          order: [asc('dueDate'), asc('id')],
+          ...query,
+        }),
+      )
+    ).map((task) => task.title)
+
+  test('no more than the limit for each value of the column, and a row with none is in a group too', async () => {
+    // Two of each of the three, in the order asked for and not group by group.
+    expect(await titles({ perGroup: { by: 'assigneeId', limit: 2 } })).toEqual([
+      'A1',
+      'B1',
+      'N1',
+      'A2',
+      'B2',
+      'N2',
+    ])
+
+    // A group with fewer than the limit gives what it has.
+    expect(await titles({ perGroup: { by: 'assigneeId', limit: 3 } })).toEqual([
+      'A1',
+      'B1',
+      'N1',
+      'A2',
+      'B2',
+      'N2',
+      'A3',
+      'N3',
+    ])
+
+    expect(await titles({ perGroup: { by: 'assigneeId', limit: 0 } })).toEqual([])
+  })
+
+  test("which rows are a group's first follows the order", async () => {
+    expect(
+      await titles({
+        order: [desc('dueDate'), asc('id')],
+        perGroup: { by: 'assigneeId', limit: 1 },
+      }),
+    ).toEqual(['A4', 'N3', 'B2'])
+  })
+
+  test('conditions choose the rows before the first of each group are taken', async () => {
+    expect(
+      await titles({ filter: neq('title', 'A1'), perGroup: { by: 'assigneeId', limit: 1 } }),
+    ).toEqual(['B1', 'N1', 'A2'])
+  })
+
+  test('limit and offset count the rows that are left, all groups together', async () => {
+    expect(await titles({ perGroup: { by: 'assigneeId', limit: 2 }, limit: 3, offset: 1 })).toEqual(
+      ['B1', 'N1', 'A2'],
+    )
+  })
+
+  test('the rows are as the table describes them, with the columns and related records asked for', async () => {
+    const company = await use((s) => s.insert(object('companies'), { name: 'Grouped Co' }))
+
+    for (const title of ['Grouped 1', 'Grouped 2', 'Grouped 3']) {
+      await use((s) =>
+        s.insert(object('deals'), { title, companyId: company.id, value: '1250.50' }),
+      )
+    }
+
+    const rows = await use((s) =>
+      s.find(object('deals'), {
+        select: ['title', 'value', 'createdAt'],
+        include: { company: ['name'] },
+        filter: contains('title', 'Grouped '),
+        order: [asc('title')],
+        perGroup: { by: 'companyId', limit: 2 },
+      }),
+    )
+
+    expect(rows.map((r) => [r['title'], r['value'], r['company']])).toEqual([
+      ['Grouped 1', '1250.50', { id: company.id, name: 'Grouped Co' }],
+      ['Grouped 2', '1250.50', { id: company.id, name: 'Grouped Co' }],
+    ])
+
+    expect(rows[0]?.createdAt).toBeInstanceOf(Date)
+  })
+
+  test("a backend that ignores it is stopped: more rows than the limit for one group is the adapter's bug", async () => {
+    const unused = Effect.die(new Error('Not used by this test'))
+
+    // Every row of the group, as a backend written before `perGroup` would answer.
+    const deaf: Backend<never> = {
+      find: () =>
+        Effect.succeed([
+          { id: '1', assigneeId: 'ann' },
+          { id: '2', assigneeId: 'ann' },
+          { id: '3', assigneeId: 'bob' },
+        ]),
+      count: () => unused,
+      countValues: () => unused,
+      insert: () => unused,
+      update: () => unused,
+      remove: () => unused,
+      refreshDates: () => unused,
+      lock: () => unused,
+      transaction: (program) => program,
+      ping: unused,
+    }
+
+    const store = makeStore(deaf)
+
+    expect(
+      Effect.runPromise(store.find(Task, { perGroup: { by: 'assigneeId', limit: 1 } })),
+    ).rejects.toThrow(
+      'ignored "perGroup" on tasks: it gave back more rows for one "assigneeId" than the limit of 1',
+    )
+
+    // Within the limit, the rows are the backend's.
+    expect(
+      await Effect.runPromise(store.find(Task, { perGroup: { by: 'assigneeId', limit: 2 } })),
+    ).toHaveLength(3)
+  })
+})
+
 describe('a transaction', () => {
   const titled = (title: string) => use((s) => s.count(Note, { where: { title } }))
 
@@ -379,6 +527,7 @@ describe('SQL', () => {
       order: undefined,
       limit: undefined,
       offset: undefined,
+      perGroup: undefined,
       select: ['id'],
       include: undefined,
     })
@@ -414,6 +563,7 @@ describe('SQL', () => {
         order: [desc(by)],
         limit: undefined,
         offset: undefined,
+        perGroup: undefined,
         select: ['id'],
         include: undefined,
       }),
@@ -447,6 +597,41 @@ describe('SQL', () => {
     expect(relatedOrderText(object('deals'), { ...by, where: oneOf('name', []) }).parts[1]).toBe(
       ' AND FALSE)',
     )
+  })
+
+  test('the first rows of each group are one statement: the rows numbered within their group, then cut', () => {
+    const { text, params } = placeholders(
+      selectSql(Task, {
+        predicate: oneOf('assigneeId', ['ann', 'bob']),
+        order: [asc('dueDate', 'last'), asc('id')],
+        limit: 50,
+        offset: undefined,
+        perGroup: { by: 'assigneeId', limit: 2 },
+        select: ['id', 'title'],
+        include: undefined,
+      }),
+    )
+
+    expect(text).toBe(
+      'SELECT t0."id" AS "id", t0."title" AS "title" FROM ' +
+        '(SELECT t1.*, row_number() OVER (PARTITION BY t1."assignee_id" ORDER BY t1."due_date" ASC NULLS LAST, t1."id" ASC) AS "place_in_group" ' +
+        'FROM "public"."tasks" t1 WHERE t1."assignee_id" IN ($1::text, $2::text)) t0 ' +
+        'WHERE t0."place_in_group" <= 2 ORDER BY t0."due_date" ASC NULLS LAST, t0."id" ASC LIMIT 50',
+    )
+
+    expect(params).toEqual(['ann', 'bob'])
+
+    expect(() =>
+      selectSql(Task, {
+        predicate: undefined,
+        order: undefined,
+        limit: undefined,
+        offset: undefined,
+        perGroup: { by: 'nope', limit: 1 },
+        select: undefined,
+        include: undefined,
+      }),
+    ).toThrow('No column')
   })
 })
 

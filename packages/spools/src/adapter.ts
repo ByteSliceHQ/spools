@@ -52,8 +52,16 @@ export { currentSession } from './server/runtime/session'
 export { type Cipher, Vault, type VaultAdapter } from './server/runtime/vault'
 export * as query from './server/store/query'
 export { allTables, schemaSql } from './server/store/schema-sql'
-export { placeholders, type Sql } from './server/store/sql'
-export { type RunSql, sqlBackend, sqlStore } from './server/store/sql-store'
+export { placeholders, selectSql, type Sql } from './server/store/sql'
+export {
+  type DriverRow,
+  findWith,
+  type ReadRows,
+  rowsOf,
+  type RunSql,
+  sqlBackend,
+  sqlStore,
+} from './server/store/sql-store'
 export {
   type Backend,
   callbackTransaction,

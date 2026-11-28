@@ -146,6 +146,35 @@ with no condition of its own for an adapter to learn. A row's TypeScript type fo
 table, and `update`, `remove` and `lock` refuse to run with no condition of the caller's own,
 whoever is asking.
 
+### The first rows of each group
+
+`perGroup` asks for no more than so many rows for each value of a column, in one read:
+
+```ts
+// The three tasks due soonest for each of these people.
+const soonest =
+  yield *
+  store.find(Task, {
+    filter: oneOf('assigneeId', people),
+    order: [asc('dueDate', 'last'), asc('id')],
+    perGroup: { by: 'assigneeId', limit: 3 },
+  })
+```
+
+- The rows that share a value of `by` are a group, and rows with nothing in that column
+  are a group too.
+- `order` settles which rows are a group's first. End it with a column that leaves no
+  ties (the id), or which of two equal rows comes back is the database's choice.
+- The rows come back in `order`, all groups together, and `limit` and `offset` then count
+  those rows. `where`, `filter`, `select` and `include` mean what they always do.
+
+Use it where the alternative is one query for each row of a page. A list of fifty tags
+reads the first hundred contacts of each this way: two reads of the links table (how
+many each tag has, then these rows) whether a tag has three contacts or thirty thousand.
+The answer is bounded, at the limit times the number of groups. The work the database
+does is not: it passes over every row that matches, as a count does, so keep the
+conditions to the groups you are showing.
+
 Writes that belong together go in a transaction: everything in it is kept, or none of it.
 
 ```ts
@@ -165,8 +194,11 @@ A failure, a bug or the request going away undoes what the program had written. 
 row and then writing something that depends on it can't be interleaved with someone else
 doing the same. One call takes its rows in the order of their ids. A transaction that holds
 rows of several tables must take the tables in the same order as every other that holds the
-same rows (`holdRecord` in `records.ts` goes by table name), or two of them can each wait
-for the other. On Postgres a statement that fails ends its transaction, so inside one a
+same rows, or two of them can each wait for the other. Everything that writes links goes by
+table name, then id, in `records.ts`. First the records (`holdRecords`): a change holds its
+record and the records it names, a new record the records it names, a delete its record.
+Then the links whose other end is not among those (`holdLinks`): the ones a list that
+replaces lets go of, and all of a deleted record's. Only then is anything written. On Postgres a statement that fails ends its transaction, so inside one a
 unique index is not something to run into and catch: hold what the new row depends on, look
 for it, then add it. Creating, changing and deleting a record are each a transaction: a record is
 never saved without its line on the timeline. Keep a transaction to store calls: code that

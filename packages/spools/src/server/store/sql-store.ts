@@ -76,15 +76,18 @@ const heldHere = (table: AnyTable, name: string): Effect.Effect<Relation> => {
     : Effect.die(new Error(`Can't include "${name}" of ${table.name}`))
 }
 
-/**
- * A store's backend from two things a Postgres driver can do: run one
- * statement, and run a program as a transaction (`callbackTransaction` in
- * store.ts makes the second from a driver's `begin(async (tx) => ...)`).
- */
-export function sqlBackend<E>(run: RunSql<E>, transaction: Transact): Backend<E> {
-  const select = (table: AnyTable, query: RawQuery): Effect.Effect<RawRow[], E> =>
-    Effect.map(run(selectSql(table, query)), (rows) => rows.map((row) => decodeRow(table, row)))
+/** Reads the rows of one table that a query asks for, without the records its `include` names. */
+export type ReadRows<E = DatabaseError> = (
+  table: AnyTable,
+  query: RawQuery,
+) => Effect.Effect<RawRow[], E>
 
+/**
+ * A backend's `find` from a way to read one table's rows: the rows, then the
+ * records each included relation leads to, in one more read per relation for
+ * every 500 of them.
+ */
+export function findWith<E>(read: ReadRows<E>): Backend<E>['find'] {
   /** The records one relation of these rows leads to, put on each row. */
   const include = Effect.fn('sqlStore.include')(function* (
     table: AnyTable,
@@ -106,11 +109,12 @@ export function sqlBackend<E>(run: RunSql<E>, transaction: Transact): Backend<E>
     const found = yield* Effect.forEach(
       chunks,
       (values) =>
-        select(target, {
+        read(target, {
           predicate: { op: 'in', column: target.primary, values },
           order: undefined,
           limit: undefined,
           offset: undefined,
+          perGroup: undefined,
           select: wanted === 'all' ? undefined : [...new Set([target.primary, ...wanted])],
           include: undefined,
         }),
@@ -124,18 +128,33 @@ export function sqlBackend<E>(run: RunSql<E>, transaction: Transact): Backend<E>
     }
   })
 
+  return Effect.fn('sqlStore.find')(function* (table: AnyTable, query: RawQuery) {
+    const rows = yield* read(table, query)
+
+    yield* Effect.forEach(
+      Object.entries(query.include ?? {}),
+      ([name, wanted]) => include(table, rows, name, wanted),
+      { concurrency: 'unbounded', discard: true },
+    )
+
+    return rows
+  })
+}
+
+/** A driver's rows for a statement `selectSql` wrote, as the table describes them. */
+export const rowsOf = (table: AnyTable, rows: readonly DriverRow[]): RawRow[] =>
+  rows.map((row) => decodeRow(table, row))
+
+/**
+ * A store's backend from two things a Postgres driver can do: run one
+ * statement, and run a program as a transaction (`callbackTransaction` in
+ * store.ts makes the second from a driver's `begin(async (tx) => ...)`).
+ */
+export function sqlBackend<E>(run: RunSql<E>, transaction: Transact): Backend<E> {
   return {
-    find: Effect.fn('sqlStore.find')(function* (table: AnyTable, query: RawQuery) {
-      const rows = yield* select(table, query)
-
-      yield* Effect.forEach(
-        Object.entries(query.include ?? {}),
-        ([name, wanted]) => include(table, rows, name, wanted),
-        { concurrency: 'unbounded', discard: true },
-      )
-
-      return rows
-    }),
+    find: findWith((table, query) =>
+      Effect.map(run(selectSql(table, query)), (rows) => rowsOf(table, rows)),
+    ),
     count: (table, predicate) =>
       Effect.map(run(countSql(table, predicate)), (rows) => Number(rows[0]?.['n'] ?? 0)),
     countValues: (table, column, predicate, atLeast) =>

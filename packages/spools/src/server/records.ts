@@ -25,11 +25,12 @@ import { compileFilters, containsText } from './filter-query'
 import { Invalid } from './runtime/errors'
 import { asSystem } from './scopes'
 import { crmConfig, getObject, objectTable } from './spool'
-import { inHoldOrder } from './store/hold'
+import { holdAll, type Wanted } from './store/hold'
 import {
   type CrmRecord,
   type CrmValue,
   type LinkSide,
+  type LinkTable,
   linkSide,
   linkTables,
   objectTables,
@@ -527,11 +528,10 @@ const byTitle = (a: TitleOption, b: TitleOption) => {
  * of them (the ones linked first), so a tag on ten thousand contacts costs a
  * list no more than a tag on a hundred: the count says when there are more.
  *
- * Three ordinary reads per field for the rows that hold no more than that: how
- * many links each row has, the links, and the titles of the records they lead
- * to (from the related object's own table). A row that holds more is read on
- * its own, with the limit, so it costs one read more: the store has no way to
- * ask for the first few rows of each of several groups in one read.
+ * Two reads of a field's links for every 500 rows, however many each row
+ * holds: how many links each row has, then the first `links` of each row's
+ * (`perGroup`). After them come the titles of the records they lead to, from
+ * the related object's own table, 500 to a read.
  */
 const withLinks = Effect.fn('records.withLinks')(function* (
   objectKey: string,
@@ -554,6 +554,7 @@ const withLinks = Effect.fn('records.withLinks')(function* (
       Effect.gen(function* () {
         const { table } = side.link
         const counts = new Map<string, number>()
+        const held = new Map<string, string[]>()
 
         for (const chunk of chunked(ids)) {
           const found = yield* store.countValues(table, side.near, {
@@ -564,15 +565,21 @@ const withLinks = Effect.fn('records.withLinks')(function* (
           for (const { value, count } of found) {
             counts.set(value, count)
           }
-        }
 
-        // Rows with few links are read together; one with more than it may bring back is read alone, with a limit.
-        const few = ids.filter((id) => (counts.get(id) ?? 0) <= limit && counts.has(id))
-        const many = ids.filter((id) => (counts.get(id) ?? 0) > limit)
-        const held = new Map<string, string[]>()
+          const linked = chunk.filter((id) => counts.has(id))
 
-        const keep = (found: readonly { sourceId: string; targetId: string }[]) => {
-          for (const link of found) {
+          if (linked.length === 0) {
+            continue
+          }
+
+          // The first of each row's links, whether a row has three or thirty thousand.
+          const first = yield* store.find(table, {
+            filter: oneOf(side.near, linked),
+            order: [asc('createdAt'), asc('id')],
+            perGroup: { by: side.near, limit },
+          })
+
+          for (const link of first) {
             const sofar = held.get(link[side.near])
 
             if (sofar) {
@@ -581,20 +588,6 @@ const withLinks = Effect.fn('records.withLinks')(function* (
               held.set(link[side.near], [link[side.far]])
             }
           }
-        }
-
-        for (const chunk of chunked(few)) {
-          keep(yield* store.find(table, { filter: oneOf(side.near, chunk) }))
-        }
-
-        for (const id of many) {
-          keep(
-            yield* store.find(table, {
-              filter: eq(side.near, id),
-              order: [asc('createdAt'), asc('id')],
-              limit,
-            }),
-          )
         }
 
         const titles = yield* recordTitlesOf(side.to, [...held.values()].flat())
@@ -682,8 +675,9 @@ function splitLinks(objectKey: string, input: RecordValues) {
  *
  * A record is never linked to itself: a person is not their own mentor.
  *
- * A set that replaces is refused when the record holds more than a read
- * brings back: whoever sent it can't have seen what they would be removing.
+ * A set that replaces lets go of records the change doesn't name, which are
+ * not held. Their links are, by `holdLinks`, before any field is written
+ * (`changeRecord`), once `replaceable` has said the set is small enough.
  */
 const writeLinks = Effect.fn('records.writeLinks')(function* (
   objectKey: string,
@@ -706,14 +700,6 @@ const writeLinks = Effect.fn('records.writeLinks')(function* (
   }
 
   if ('set' in change) {
-    const count = yield* store.count(table, { filter: mine })
-
-    if (count > LINKS_READ) {
-      return yield* new Invalid({
-        message: `${name}: ${label} holds ${count} records here, more than one write can replace. Send { "add": [...], "remove": [...] } to change some of them.`,
-      })
-    }
-
     const held = (yield* store.find(table, { filter: mine })).map((link) => link[side.far])
     const [has, wants] = [new Set(held), new Set(change.set)]
     add = change.set.filter((other) => !has.has(other))
@@ -767,18 +753,74 @@ const writeLinks = Effect.fn('records.writeLinks')(function* (
   return changed
 })
 
-/** Remove every link to or from a record, on each links table it has an end in. */
+/**
+ * Refuses a set that replaces what a relations field holds when the record
+ * holds more than a read brings back: whoever sent it can't have seen what
+ * they would be removing. Otherwise, says how many it holds.
+ */
+const replaceable = Effect.fn('records.replaceable')(function* (
+  id: string,
+  { key, label, side }: LinkField,
+) {
+  const store = yield* Store
+  const count = yield* store.count(side.link.table, { filter: eq(side.near, id) })
+
+  if (count > LINKS_READ) {
+    return yield* new Invalid({
+      message: `${idsKey(key)}: ${label} holds ${count} records here, more than one write can replace. Send { "add": [...], "remove": [...] } to change some of them.`,
+    })
+  }
+
+  return count
+})
+
+/** Rows of a links table, by a condition on it. */
+type LinkRows = { table: LinkTable; rows: Predicate }
+
+/**
+ * Holds rows of links tables until the transaction this is called in ends,
+ * always in the one order (`inHoldOrder` in store/hold.ts): after every record,
+ * table by table in the order of the tables' names, and within a table by id,
+ * everything wanted of one table in one statement (`lock`). It is for links
+ * whose other end is not held: the ones a set that replaces lets go of, and all
+ * of a record that is being deleted. Two changes that meet over several such
+ * links (a pair joined by two fields, emptied from both sides; two records that
+ * hold each other, deleted together) then take them the same way round,
+ * whichever field or record each started from.
+ *
+ * Call it with the records held (`holdRecords`), and before the first link is
+ * written.
+ */
+const holdLinks = Effect.fn('records.holdLinks')(function* (wanted: readonly LinkRows[]) {
+  const store = yield* Store
+  yield* holdAll(
+    store.lock,
+    wanted.map(({ table, rows }) => ({ links: table, rows })),
+  )
+})
+
+/**
+ * Remove every link to or from a record, on each links table it has an end in.
+ * Call it with the record held (`deleteRecord`). The records at the other ends
+ * are not held, so the links are (`holdLinks`), all of them before the first is
+ * removed.
+ */
 const removeLinks = Effect.fn('records.removeLinks')(function* (objectKey: string, id: string) {
   const store = yield* Store
 
-  for (const link of linkTables(crmConfig())) {
-    if (link.source.objectKey === objectKey) {
-      yield* store.remove(link.table, { where: { sourceId: id } })
-    }
+  const mine = linkTables(crmConfig()).flatMap((link): LinkRows[] => {
+    const ends = [
+      ...(link.source.objectKey === objectKey ? [eq('sourceId', id)] : []),
+      ...(link.target.objectKey === objectKey ? [eq('targetId', id)] : []),
+    ]
 
-    if (link.target.objectKey === objectKey) {
-      yield* store.remove(link.table, { where: { targetId: id } })
-    }
+    return ends.length > 0 ? [{ table: link.table, rows: or(...ends) }] : []
+  })
+
+  yield* holdLinks(mine)
+
+  for (const { table, rows } of mine) {
+    yield* store.remove(table, { filter: rows })
   }
 })
 
@@ -837,14 +879,11 @@ export const createRecord = Effect.fn('records.createRecord')(function* (
   // The record and its links: all of it is kept, or none.
   const record = yield* store.transaction(
     Effect.gen(function* () {
-      // With record scopes the guard holds each record the new one points at or is linked to
-      // while it checks it. They are taken here first, all in the one order (`holdRecord`).
-      if (crmConfig().scopes) {
-        for (const { table, ids } of inHoldOrder(namedBy(objectKey, input))) {
-          yield* store.lock(table, { filter: oneOf('id', ids) })
-        }
-      }
-
+      // The records it points at (with record scopes) and will be linked to are held first, in
+      // the order every change holds them. Linked one by one in the order they were given, this
+      // would wait for a change that holds the same records the other way round, and that
+      // change for this.
+      yield* holdRecords(namedBy(objectKey, input))
       const made = yield* insert
 
       for (const { field, change } of linked) {
@@ -873,8 +912,14 @@ export const changeRecord = Effect.fn('records.changeRecord')(function* (
   const store = yield* Store
   const parsed = splitLinks(objectKey, yield* parseInput(objectKey, data, true))
   let input = parsed.values
+  const replaced = parsed.changes.filter(({ change }) => 'set' in change)
 
   const change = Effect.gen(function* () {
+    // Refused before anything is held or written.
+    for (const { field } of replaced) {
+      yield* replaceable(id, field)
+    }
+
     if (touchesDependents(obj.fields, Object.keys(input))) {
       const previous = yield* store.first(table, { where: { id } })
 
@@ -889,6 +934,16 @@ export const changeRecord = Effect.fn('records.changeRecord')(function* (
     if ((yield* store.update(table, { where: { id } }, input)) === 0) {
       return null
     }
+
+    // The links a set that replaces may let go of are held before any field is written, all
+    // fields' together and in one order: field by field, a change from the other side of two
+    // of them would take them the other way round.
+    yield* holdLinks(
+      replaced.map(({ field }) => ({
+        table: field.side.link.table,
+        rows: eq(field.side.near, id),
+      })),
+    )
 
     const links: LinksChanged[] = []
 
@@ -922,9 +977,9 @@ export const updateRecord = Effect.fn('records.updateRecord')(function* (
  * and, in a Spool with record scopes, the scoped records its relation fields
  * point at, which the guard holds while it checks them (store/scope.ts).
  */
-function namedBy(objectKey: string, data: RecordInput) {
+function namedBy(objectKey: string, data: RecordInput): Wanted[] {
   const obj = getObject(objectKey)
-  const named: { table: ReturnType<typeof objectTable>; id: string }[] = []
+  const named: Wanted[] = []
 
   for (const { key, side } of linkFields(objectKey)) {
     const field = obj.fields[key]
@@ -960,19 +1015,31 @@ function namedBy(objectKey: string, data: RecordInput) {
 }
 
 /**
+ * Holds records until the transaction this is called in ends, always in the
+ * one order everything holds rows in (`inHoldOrder` in store/hold.ts): object
+ * by object in the order of their tables' names, and within a table by id.
+ * Everything that writes links (creating, changing and deleting a record)
+ * holds what it needs through here before it writes, and the scope guard holds
+ * what it checks in the same order, so no two of them can each hold a record
+ * the other is waiting for.
+ */
+const holdRecords = Effect.fn('records.holdRecords')(function* (wanted: readonly Wanted[]) {
+  const store = yield* Store
+  yield* holdAll(store.lock, wanted)
+})
+
+/**
  * Holds a record until the transaction this is called in ends, and says whether
  * it exists. Two changes to one record then happen one after the other.
  *
  * Given the values about to be written (`data`), it also holds every record
  * they name (`namedBy`): the one at the other end of each link and, with record
  * scopes, the scoped records its relations point at. All of them are taken in
- * one order, whichever record the change is to (store/hold.ts): object by
- * object in the order of their tables' names, and within a table by id. A tag
- * added to a person and that person added to the tag, at the same moment, then
- * wait for each other in turn. Held any other way (each change its own record
- * first) they would each wait for the other for ever, and the database would
- * end one. The scope guard holds what it checks in the same order, so what it
- * takes afterwards is held already.
+ * one order, whichever record the change is to (`holdRecords`). A tag added to
+ * a person and that person added to the tag, at the same moment, then wait for
+ * each other in turn. Held any other way (each change its own record first)
+ * they would each wait for the other for ever, and the database would end one.
+ * What the scope guard takes afterwards is held already.
  */
 export const holdRecord = Effect.fn('records.holdRecord')(function* (
   objectKey: string,
@@ -981,11 +1048,7 @@ export const holdRecord = Effect.fn('records.holdRecord')(function* (
 ) {
   const store = yield* Store
   const own = objectTable(objectKey)
-
-  for (const { table, ids } of inHoldOrder([{ table: own, id }, ...namedBy(objectKey, data)])) {
-    // One statement holds a table's rows in the order of their ids (`lock`).
-    yield* store.lock(table, { filter: oneOf('id', ids) })
-  }
+  yield* holdRecords([{ table: own, id }, ...namedBy(objectKey, data)])
 
   // Held already, if it is there: this only asks whether it is.
   return (yield* store.lock(own, { where: { id } })) > 0
@@ -1055,39 +1118,41 @@ const mustNotBeNeeded = Effect.fn('records.mustNotBeNeeded')(function* (
   return undefined
 })
 
+/**
+ * Delete a record, with its links, its timeline and the row that says which
+ * folder was its own: all of it, or none. The record is held before anything
+ * of it is removed, as a change to it holds it: removing its links first would
+ * leave a change from the other side of one of them (which holds the record,
+ * then wants the link) and this (which has the link, then wants the record)
+ * each waiting for the other.
+ */
 export const deleteRecord = Effect.fn('records.deleteRecord')(function* (
   objectKey: string,
   id: string,
 ) {
   const store = yield* Store
 
-  const remove = Effect.gen(function* () {
-    yield* mustNotBeNeeded(objectKey, id)
-    // Its links first, on every links table it has an end in. (The foreign keys would delete them too.)
-    yield* removeLinks(objectKey, id)
-    yield* store.remove(objectTable(objectKey), { where: { id } })
-    // Activities aren't foreign-keyed (they span every object), so clear them explicitly.
-    yield* store.remove(Activity, { where: { objectKey, recordId: id } })
-  })
+  // All of it, or none: with record scopes the guard may refuse the record's delete once its
+  // links are gone (a link out of the deleter's reach is left, and counted).
+  yield* store.transaction(
+    Effect.gen(function* () {
+      yield* holdRecords([{ table: objectTable(objectKey), id }])
+      // Held while it is asked whether other records need it, so none is pointed at it meanwhile.
+      yield* mustNotBeNeeded(objectKey, id)
+      // Its links, on every links table it has an end in. (The foreign keys would delete them too.)
+      yield* removeLinks(objectKey, id)
+      yield* store.remove(objectTable(objectKey), { where: { id } })
+      // Activities aren't foreign-keyed (they span every object), so clear them explicitly.
+      yield* store.remove(Activity, { where: { objectKey, recordId: id } })
 
-  // Forget which folder was the record's. The folder and its files stay in the file store (see
-  // files.ts). In a Spool with record scopes the row is kept: it is what says whose the folder
-  // is, and without it the folder and its files would be everyone's.
-  if (!crmConfig().scopes) {
-    // Held while it is asked whether other records need it, so none is pointed at it meanwhile.
-    yield* requiredBy(objectKey).length > 0
-      ? store.transaction(Effect.andThen(holdRecord(objectKey, id), remove))
-      : remove
-
-    yield* store.remove(RecordFolder, { where: { objectKey, recordId: id } })
-    return
-  }
-
-  // With record scopes the guard may refuse the record's delete once its links are gone (a link
-  // out of the deleter's reach is left, and counted): so all of it is one transaction, kept or
-  // not. The record is held first. A change to it holds it before it touches its links
-  // (`holdRecord`), and a delete that took the links first would wait on that change for ever.
-  yield* store.transaction(Effect.andThen(holdRecord(objectKey, id), remove))
+      // Forget which folder was the record's. The folder and its files stay in the file store
+      // (see files.ts). In a Spool with record scopes the row is kept: it is what says whose the
+      // folder is, and without it the folder and its files would be everyone's.
+      if (!crmConfig().scopes) {
+        yield* store.remove(RecordFolder, { where: { objectKey, recordId: id } })
+      }
+    }),
+  )
 })
 
 export type TitleOption = { id: string; title: string }

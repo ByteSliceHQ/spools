@@ -22,8 +22,8 @@ import type starter from '../crm.config.json'
  * (e2e/spool.server.ts).
  */
 
-/** The starter's own config, as its file holds it. */
-type Crm = typeof starter
+/** A config scopes can be laid over: the starter's own, or that with the harness's tags (e2e/tags.ts). */
+type Scopable = { objects: Record<keyof (typeof starter)['objects'], { fields: object }> }
 
 export const SCOPED = process.env['E2E_SCOPES'] === '1'
 
@@ -54,7 +54,7 @@ export const scopes: DevScopes = {
 const SCOPED_OBJECTS = ['companies', 'contacts', 'deals']
 
 /** The config with `scopes`, and a `branch` field on each object that is scoped. */
-export function scoped(crm: Crm) {
+export function scoped<C extends Scopable>(crm: C) {
   const branch = {
     type: 'select' as const,
     label: 'Branch',

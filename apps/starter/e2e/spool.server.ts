@@ -14,6 +14,7 @@ import contract from '../prisma/schema.json' with { type: 'json' }
 import { stubAgents } from './assistant-stub'
 import extensions from './extensions'
 import { people, scoped, SCOPED, scopes } from './scoped'
+import { withTags } from './tags'
 
 const teammates = SCOPED
   ? people
@@ -50,11 +51,18 @@ const session: typeof dev.session = async (request) => {
 /**
  * The app with sign-in stubbed (vite.config.e2e.ts uses this in place of
  * src/spool.server.ts). The app's own access list still decides who gets in.
- * With `E2E_SCOPES=1` it is the same app with record scopes laid over its
- * config (e2e/scoped.ts).
+ *
+ * `E2E_TAGS=on` adds the objects and fields the browser tests of many-to-many
+ * relations need (e2e/tags.ts). e2e/serve.ts sets it, always on PGlite, which
+ * makes their tables itself. Without it (`bun run demo`, `bun run dev:e2e`)
+ * the config is the starter's, as its database and its Prisma contract are.
+ * With `E2E_SCOPES=1` record scopes are laid over whichever of the two it is
+ * (e2e/scoped.ts).
  */
+const base = process.env['E2E_TAGS'] === 'on' ? withTags(crm) : crm
+
 export default defineSpool({
-  crm: SCOPED ? scoped(crm) : crm,
+  crm: SCOPED ? scoped(base) : base,
   extensions,
   database: databaseUrl(process.env) ? prisma({ contract }) : pglite(),
   files: flashdrive(),

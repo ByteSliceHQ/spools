@@ -4,7 +4,8 @@
  * harness build of the app on a database of its own.
  *
  * PGlite keeps its data in `.data/pglite` under the directory the process runs
- * in, so this runs in `e2e/.data/<E2E_NAME>`: emptied, then seeded, each time.
+ * in, so this runs in `e2e/.data/<E2E_NAME>`: emptied, then seeded (the
+ * starter's records, then the tags of e2e/seed.ts), each time.
  * The database a developer uses (`apps/starter/.data`) and their `.env` are
  * never read. It serves what `vite build --config vite.config.e2e.ts` left in
  * `dist/`.
@@ -29,23 +30,30 @@ const env = {
   POSTGRES_URL: '',
   CLERK_SECRET_KEY: '',
   HOST: 'localhost',
+  // The tags the tests of many-to-many relations use (e2e/tags.ts): in the config, then seeded below.
+  E2E_TAGS: 'on',
   CRM_GUIDES: process.env['CRM_GUIDES'] || 'off',
   BUN_RUNTIME_TRANSPILER_CACHE_PATH: '0',
 }
 
-// The scoped server has records in two branches, made with its own config (e2e/scoped.ts).
-const seeding = process.env['E2E_SCOPES'] === '1' ? 'e2e/seed-scoped.ts' : 'scripts/seed.ts'
+// The starter's own records first, then the harness's tags on some of them. The scoped server
+// has records in two branches instead, made with its own config (e2e/scoped.ts). One at a
+// time: PGlite is one process's.
+const seeds =
+  process.env['E2E_SCOPES'] === '1' ? ['e2e/seed-scoped.ts'] : ['scripts/seed.ts', 'e2e/seed.ts']
 
-const seed = Bun.spawnSync(['bun', join(starter, seeding)], {
-  cwd: dir,
-  env,
-  stdout: 'inherit',
-  stderr: 'inherit',
-})
+for (const script of seeds) {
+  const seed = Bun.spawnSync(['bun', join(starter, script)], {
+    cwd: dir,
+    env,
+    stdout: 'inherit',
+    stderr: 'inherit',
+  })
 
-if (seed.exitCode !== 0) {
-  console.error('The test database could not be seeded.')
-  process.exit(1)
+  if (seed.exitCode !== 0) {
+    console.error(`The test database could not be seeded (${script}).`)
+    process.exit(1)
+  }
 }
 
 const server = Bun.spawn(['bun', join(starter, 'server.prod.ts')], {
