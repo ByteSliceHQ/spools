@@ -131,6 +131,10 @@ export type Sighting = {
   actor: string | null
   /** The names of the contacts the app's code could list through `@swirls/spools/extensions`. */
   contacts: string[]
+  /** Why the app's code was not given the list, when it was refused it. */
+  refused?: string
+  /** The name of the record a handler was run for, as its code could read it there: null when it could not. */
+  own?: string | null
 }
 
 export const sightings: Sighting[] = []
@@ -138,16 +142,34 @@ export const sightings: Sighting[] = []
 /** Each `before` hook the framework called: the app's code ran, whatever came of the change. */
 export const befores: string[] = []
 
-const sight = async (where: string, actor: { id: string } | null) => {
-  const contacts = await api.listRecords({ objectKey: 'contacts', limit: 500, relations: 'none' })
-  sightings.push({ where, actor: actor?.id ?? null, contacts: contacts.map((c) => String(c.name)) })
+const sight = async (
+  where: string,
+  actor: { id: string } | null,
+  about?: { objectKey: string; id: string },
+) => {
+  const seen: Sighting = { where, actor: actor?.id ?? null, contacts: [] }
+
+  try {
+    const contacts = await api.listRecords({ objectKey: 'contacts', limit: 500, relations: 'none' })
+    seen.contacts = contacts.map((c) => String(c.name))
+  } catch (error) {
+    seen.refused = error instanceof Error ? error.message : String(error)
+  }
+
+  if (about) {
+    const record = await api.getRecord(about.objectKey, about.id).catch(() => null)
+    seen.own = record ? String(record.name) : null
+  }
+
+  sightings.push(seen)
 }
 
 /** The app's own code. Each piece notes what it could see, as an app's hook that lists records would. */
 const extensions = defineExtensions({
   handlers: {
     async probe(ctx) {
-      await sight(`handler:${ctx.trigger}`, ctx.actor)
+      const about = { objectKey: ctx.objectKey, id: ctx.record.id }
+      await sight(`handler:${ctx.trigger}`, ctx.actor, about)
       return { message: 'Looked' }
     },
   },

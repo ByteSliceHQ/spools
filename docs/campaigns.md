@@ -26,8 +26,9 @@ In a Spool with [record scopes](security.md#record-scopes), an enrolment (a row 
   each email with the reach of that run's own scope and nothing more: it reads that record,
   and writes on that record's timeline.
 - **Held runs.** A run with no scope is not sent. That is a run enrolled before scopes were
-  turned on: nothing says whose record it is for, and sending it as the system would be a
-  way round the scopes. Held runs are left out of what a tick takes, so however many there
+  turned on, or one enrolled while its object was shared and so marked as everyone's, which
+  means nothing once the object is scoped: nothing says whose record it is for, and sending
+  it as the system would be a way round the scopes. Held runs are left out of what a tick takes, so however many there
   are, and however long they have been due, they never stand in the way of a run that can be
   sent. The log says how many were held, each tick (counted up to a thousand). Run
   `bun run db:scopes` (`spools scopes backfill`) and they go out at the next tick; a run

@@ -1,6 +1,6 @@
 import { Effect, Predicate as Is } from 'effect'
 
-import { EVERY_SCOPE, type ScopeAccess } from '../../crm/scopes'
+import { EVERY_SCOPE, type ScopeAccess, sharedObjectKeys } from '../../crm/scopes'
 import { type BoundRecord, CurrentAccess, CurrentRecord } from '../runtime/access'
 import { DatabaseError, ScopeRefused, type Timeout } from '../runtime/errors'
 import { inHoldOrder } from './hold'
@@ -42,6 +42,12 @@ import { systemTables } from './tables'
  *   no related record;
  * - a new row takes the active scope, a row that hangs off a record takes that
  *   record's, and a scope that isn't held is refused whoever sends it;
+ * - "*" on a row that hangs off a record means everyone's, and is only taken at
+ *   its word while that record's object is a shared one now (`everyones`). On a
+ *   record of an object that has since been named in `scopes.objects` it is a
+ *   stale copy: the row is out of reach of everyone but a role that reaches
+ *   every scope, until `spools scopes backfill` has given it its record's scope.
+ *   And "*" in a record's own scope field is no scope at all (`ownScope`);
  * - a relation between two scoped objects must stay inside one scope, and a
  *   record can't move to another scope while scoped records point at it;
  * - a link of a many-to-many relation (a row of a links table, objects.ts)
@@ -49,8 +55,9 @@ import { systemTables } from './tables'
  *   reads both records and written by whoever writes both, two scoped records
  *   it joins must be of one scope, and a record doesn't move or go while links
  *   of its would be left across scopes or be removed out of the caller's reach;
- * - with no access set, a scoped table refuses the call: work with nobody
- *   signed in must say it is the system's (`asSystem` in src/server/scopes.ts).
+ * - with no access set, a scoped table refuses the call, and so does a change
+ *   to any record, a shared object's included: work with nobody signed in must
+ *   say it is the system's (`asSystem` in src/server/scopes.ts).
  *
  * In a Spool without `scopes` every call goes through as it was given.
  *
@@ -148,11 +155,11 @@ export const SCOPE_DECISIONS = {
   count: 'narrowed to what can be read',
   countValues: 'narrowed to what can be read',
   insert:
-    'takes the active scope (or its record’s, read with the record held); a scope that is not held, "*", a value the scope field doesn’t offer and a relation out of the scope are refused; a record it points at is held until it is written. A link is written by whoever writes each scoped record it joins, with those records held, and never joins two scopes',
+    'takes the active scope (or its record’s, read with the record held); a scope that is not held, "*", a value the scope field doesn’t offer and a relation out of the scope are refused; a record it points at is held until it is written. A link is written by whoever writes each scoped record it joins, with those records held, and never joins two scopes. With nobody said, no record is added, a shared object’s included',
   update:
-    'narrowed to what can be written; a move to a scope that is not held or is no scope, a relation out of the scope and a change of a record’s id are refused; a move and its rows’ new scope are one transaction, and it is refused while the record’s links would be left across scopes. The records a link joins are never changed',
+    'narrowed to what can be written; with nobody said no record is changed, a shared object’s included; a move to a scope that is not held or is no scope, a relation out of the scope and a change of a record’s id are refused; a move and its rows’ new scope are one transaction, and it is refused while the record’s links would be left across scopes. The records a link joins are never changed',
   remove:
-    'narrowed to what can be written; refused while records the caller can’t write point at the record or are linked to it (the database would clear their relation, and remove their links), and for anyone while records take their scope from it',
+    'narrowed to what can be written; with nobody said no record is deleted, a shared object’s included; refused while records the caller can’t write point at the record or are linked to it (the database would clear their relation, and remove their links), and for anyone while records take their scope from it',
   refreshDates: 'one record: only when it can be read; every record: only as the system',
   transaction: 'passes: the access set outside it is still set inside it',
   lock: 'narrowed to what can be written; the guard’s own holds are taken in one order (hold.ts)',
@@ -174,8 +181,9 @@ const label = () => (scopesOf()?.label ?? 'scope').toLowerCase()
 /** How a table is scoped, in a Spool with scopes. */
 const markerOf = (table: AnyTable): TableScope | undefined => (scopesOf() ? table.scope : undefined)
 
-const NOBODY = (table: AnyTable) =>
-  `Nothing said whose work this is, so ${table.name} can't be reached. Work with nobody signed in runs inside asSystem(...), or carries a grant.`
+/** What a call is told when nobody said whose work it is. A shared object's records are read then, and not changed. */
+const NOBODY = (table: AnyTable, changing = false) =>
+  `Nothing said whose work this is, so ${table.name} can't be ${changing && !markerOf(table) ? 'changed' : 'reached'}. Work with nobody signed in runs inside asSystem(...), or carries a grant.`
 
 const NOT_FOUND = 'Record not found'
 
@@ -215,8 +223,45 @@ function scopeText(value: Scalar | RawRow | undefined): string | null {
   return Is.isNumber(value) ? String(value) : null
 }
 
+/**
+ * A record's own scope, as its row holds it. "*" is no scope: it stands for
+ * every scope, so a record that held it (text typed before scopes were turned
+ * on) would be read as everyone's, and hand its timeline, tasks and notes to
+ * everyone with it. It reads as a record with no scope, which only a role that
+ * reaches every scope sees, until someone gives it one.
+ */
+function ownScope(value: Scalar | RawRow | undefined): string | null {
+  const scope = scopeText(value)
+  return scope === EVERY_SCOPE ? null : scope
+}
+
 const holds = (held: ScopeAccess['read'], scope: string | null): boolean =>
-  held === 'all' || (scope !== null && held.includes(scope))
+  held === 'all' || (scope !== null && scope !== EVERY_SCOPE && held.includes(scope))
+
+/** The scopes held, by name. "*" names none: no record is filed under it (`ownScope`). */
+const named = (held: readonly string[]): string[] => held.filter((scope) => scope !== EVERY_SCOPE)
+
+/** The keys of the objects that are shared now (src/crm/scopes.ts). */
+const sharedObjects = (): string[] => {
+  const config = globalThis.spoolsSpool?.config
+  return config ? sharedObjectKeys(config) : []
+}
+
+type OwnerMarker = Extract<TableScope, { kind: 'owner' }>
+
+/**
+ * The rows of a hanging table that are everyone's: stamped "*", and either on
+ * no record or on a record of an object that is shared now. The stamp alone is
+ * not enough. A row was given "*" because its record's object was shared when
+ * the row was written; once that object is named in `scopes.objects` the stamp
+ * is a stale copy, and taking it at its word would show every scope a note on
+ * one scope's record. So is "*" on a row whose object the config doesn't have.
+ */
+const everyones = (marker: OwnerMarker): Predicate =>
+  and(
+    eq(marker.column, EVERY_SCOPE),
+    or(isNull(marker.object), isNull(marker.record), oneOf(marker.object, sharedObjects())),
+  )
 
 const writesNothing = (access: ScopeAccess) => access.write !== 'all' && access.write.length === 0
 
@@ -231,14 +276,15 @@ function reach(table: AnyTable, held: ScopeAccess['read']): Predicate | undefine
   // A link is reached by whoever reaches each scoped record it joins. A shared object's record is everyone's.
   if (marker.kind === 'link') {
     const rules = linkEnds(table, marker).flatMap((end) =>
-      end.column === undefined ? [] : [some(end.name, oneOf(end.column, [...held]))],
+      end.column === undefined ? [] : [some(end.name, oneOf(end.column, named(held)))],
     )
 
     return rules.length > 1 ? and(...rules) : rules[0]
   }
 
-  // A row that hangs off a shared object's record is everyone's.
-  return oneOf(marker.column, marker.kind === 'owner' ? [...held, EVERY_SCOPE] : [...held])
+  const theirs = oneOf(marker.column, named(held))
+  // A row that hangs off a shared object's record is everyone's, for as long as the object is shared.
+  return marker.kind === 'owner' ? or(theirs, everyones(marker)) : theirs
 }
 
 type LinkMarker = Extract<TableScope, { kind: 'link' }>
@@ -439,11 +485,10 @@ const scoped = (table: AnyTable, which: AnyQuery, mode: 'read' | 'write') =>
         return Effect.succeed(which)
       }
 
+      // With nobody said, a shared object's records are still read. They are not changed: every
+      // write of a record is somebody's, or the system's, and says so.
       if (!access) {
-        // Work with nobody signed in may still change a shared object's records.
-        return markerOf(table) || touches(table, which)
-          ? refuse(NOBODY(table))
-          : Effect.succeed(which)
+        return refuse(NOBODY(table, mode === 'write'))
       }
 
       const marker = markerOf(table)
@@ -519,7 +564,7 @@ function relatedInReach(table: AnyTable, include: AnyQuery['include'], access: S
           continue
         }
 
-        if (!holds(access.read, scopeText(related[column]))) {
+        if (!holds(access.read, ownScope(related[column]))) {
           row[name] = null
         } else if (added) {
           delete related[column]
@@ -557,10 +602,7 @@ const tableOf = (objectKey: string): AnyTable | undefined => {
 }
 
 /** Whether a hanging row is on a scoped object's record: the one case where its record has to be held. */
-const onScopedRecord = (
-  marker: Extract<TableScope, { kind: 'owner' }>,
-  values: RawChanges,
-): boolean => {
+const onScopedRecord = (marker: OwnerMarker, values: RawChanges): boolean => {
   const objectKey = scopeText(values[marker.object])
   const owner = objectKey === null ? undefined : tableOf(objectKey)
   return scopeText(values[marker.record]) !== null && !!owner && markerOf(owner)?.kind === 'own'
@@ -610,7 +652,7 @@ export function guard(store: RawStore): Guarded {
         }),
       )
 
-      const theirs = found ? scopeText(found[marker.column]) : null
+      const theirs = found ? ownScope(found[marker.column]) : null
       const allowed = scope === undefined ? holds(access.read, theirs) : theirs === scope
 
       if (!found || !allowed) {
@@ -636,9 +678,14 @@ export function guard(store: RawStore): Guarded {
       ? store.transaction(write)
       : write
 
-  /** The scope of the record a hanging row is on: the record's own, or everyone's for a shared object's. */
+  /**
+   * The scope of the record a hanging row is on: the record's own, or everyone's
+   * for a shared object's. A row on an object the config doesn't have is on no
+   * record anyone can be shown to reach: it is refused, and for a role that
+   * writes every scope it is kept with no scope, never as everyone's.
+   */
   const ownerScope = Effect.fn('scope.ownerScope')(function* (
-    marker: Extract<TableScope, { kind: 'owner' }>,
+    marker: OwnerMarker,
     values: RawChanges,
     access: ScopeAccess,
   ) {
@@ -647,13 +694,18 @@ export function guard(store: RawStore): Guarded {
 
     // On no record: it belongs to the scope it is made in.
     if (objectKey === null || recordId === null) {
-      return access.active
+      return access.active === EVERY_SCOPE ? null : access.active
     }
 
     const owner = tableOf(objectKey)
     const theirs = owner && markerOf(owner)
 
-    if (!owner || theirs?.kind !== 'own') {
+    if (!owner) {
+      const held = marker.personal ? access.read : access.write
+      return held === 'all' ? null : yield* refuse(NOT_FOUND)
+    }
+
+    if (theirs?.kind !== 'own') {
       return EVERY_SCOPE
     }
 
@@ -668,7 +720,7 @@ export function guard(store: RawStore): Guarded {
       }),
     )
 
-    const scope = record ? scopeText(record[theirs.column]) : null
+    const scope = record ? ownScope(record[theirs.column]) : null
     const held = marker.personal ? access.read : access.write
 
     // A record out of reach reads as one that isn't there.
@@ -686,7 +738,7 @@ export function guard(store: RawStore): Guarded {
    * shared object's record, or on none, has nothing to hold.
    */
   const hung = <A>(
-    marker: Extract<TableScope, { kind: 'owner' }>,
+    marker: OwnerMarker,
     values: RawChanges,
     write: GuardedWrite<A>,
   ): GuardedWrite<A> => (onScopedRecord(marker, values) ? store.transaction(write) : write)
@@ -746,7 +798,7 @@ export function guard(store: RawStore): Guarded {
             }),
           )
 
-          const theirs = found ? scopeText(found[column]) : null
+          const theirs = found ? ownScope(found[column]) : null
 
           // A record out of reach reads as one that isn't there.
           if (!found || !holds(access.read, theirs)) {
@@ -787,15 +839,16 @@ export function guard(store: RawStore): Guarded {
 
     const access = yield* CurrentAccess
 
-    // A shared object's record: anyone who can write something may add one. With nobody said, as before.
-    if (!marker && scopedRelations(table).length === 0) {
-      return access && writesNothing(access)
-        ? yield* refuse('You can look at these records, but not add to them.')
-        : yield* store.insert(table, values)
+    // Every record is somebody's to add, or the system's: with nobody said, none is.
+    if (!access) {
+      return yield* refuse(NOBODY(table, true))
     }
 
-    if (!access) {
-      return yield* refuse(NOBODY(table))
+    // A shared object's record: anyone who can write something may add one.
+    if (!marker && scopedRelations(table).length === 0) {
+      return writesNothing(access)
+        ? yield* refuse('You can look at these records, but not add to them.')
+        : yield* store.insert(table, values)
     }
 
     if (!marker) {
@@ -998,7 +1051,7 @@ export function guard(store: RawStore): Guarded {
       const moved: string[] = []
 
       for (const row of matched) {
-        const current = scopeText(row[marker.column])
+        const current = ownScope(row[marker.column])
         const next = moves ? scopeText(changes[marker.column]) : current
         const id = scopeText(row[table.primary]) ?? ''
 

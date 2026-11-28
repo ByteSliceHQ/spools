@@ -23,9 +23,17 @@ import { fieldLabel } from '../crm/naming'
 import { reconcileDependents, touchesDependents } from '../crm/options'
 import { compileFilters, containsText } from './filter-query'
 import { Invalid } from './runtime/errors'
+import { asSystem } from './scopes'
 import { crmConfig, getObject, objectTable } from './spool'
 import { inHoldOrder } from './store/hold'
-import { type CrmRecord, type CrmValue, type LinkSide, linkSide, linkTables } from './store/objects'
+import {
+  type CrmRecord,
+  type CrmValue,
+  type LinkSide,
+  linkSide,
+  linkTables,
+  objectTables,
+} from './store/objects'
 import {
   and,
   asc,
@@ -983,6 +991,70 @@ export const holdRecord = Effect.fn('records.holdRecord')(function* (
   return (yield* store.lock(own, { where: { id } })) > 0
 })
 
+/**
+ * The objects whose records must have one of this object's: each has a
+ * relation to it that is `required`, which the database keeps with ON DELETE
+ * RESTRICT. By the label staff know the object by, and the column that holds the key.
+ */
+const requiredBy = (objectKey: string) => {
+  const own = objectTable(objectKey)
+  const tables = Object.entries(objectTables(crmConfig()))
+
+  return Object.values(own.relations).flatMap((back) => {
+    if (back.kind !== 'many') {
+      return []
+    }
+
+    const from = back.table()
+
+    // A relation an object's scope is kept in is the scope guard's to refuse, in its own words
+    // and for everyone (store/scope.ts).
+    const keyed = from.scope?.kind === 'own' && from.scope.column === back.column
+
+    const needs =
+      !keyed &&
+      Object.values(from.relations).some(
+        (relation) =>
+          relation.kind === 'one' &&
+          relation.column === back.column &&
+          relation.table() === own &&
+          relation.onDelete === 'restrict',
+      )
+
+    const key = tables.find(([, table]) => table === from)?.[0]
+    return needs && key !== undefined ? [{ from, column: back.column, key }] : []
+  })
+}
+
+/**
+ * Refuses a delete the database would refuse: a record that others must have
+ * (a `required` relation) can't go while any of them points at it. Said here in
+ * words for staff, since the database's own name its foreign key. The record is
+ * held by the caller, so nothing new is pointed at it between this and the
+ * delete: the database makes whoever adds one wait, and then refuses it.
+ *
+ * Counted as the system. A record that needs this one may be out of the
+ * deleter's reach, and it holds the delete back all the same: the message says
+ * which kind of record is in the way, as the other refusals of a delete do, and
+ * never how many or which.
+ */
+const mustNotBeNeeded = Effect.fn('records.mustNotBeNeeded')(function* (
+  objectKey: string,
+  id: string,
+) {
+  const store = yield* Store
+
+  for (const { from, column, key } of requiredBy(objectKey)) {
+    if ((yield* asSystem(store.count(from, { where: { [column]: id } }))) > 0) {
+      return yield* new Invalid({
+        message: `This ${getObject(objectKey).label.toLowerCase()} can't be deleted while ${getObject(key).labelPlural.toLowerCase()} need it. Move or delete those first.`,
+      })
+    }
+  }
+
+  return undefined
+})
+
 export const deleteRecord = Effect.fn('records.deleteRecord')(function* (
   objectKey: string,
   id: string,
@@ -990,6 +1062,7 @@ export const deleteRecord = Effect.fn('records.deleteRecord')(function* (
   const store = yield* Store
 
   const remove = Effect.gen(function* () {
+    yield* mustNotBeNeeded(objectKey, id)
     // Its links first, on every links table it has an end in. (The foreign keys would delete them too.)
     yield* removeLinks(objectKey, id)
     yield* store.remove(objectTable(objectKey), { where: { id } })
@@ -1001,7 +1074,11 @@ export const deleteRecord = Effect.fn('records.deleteRecord')(function* (
   // files.ts). In a Spool with record scopes the row is kept: it is what says whose the folder
   // is, and without it the folder and its files would be everyone's.
   if (!crmConfig().scopes) {
-    yield* remove
+    // Held while it is asked whether other records need it, so none is pointed at it meanwhile.
+    yield* requiredBy(objectKey).length > 0
+      ? store.transaction(Effect.andThen(holdRecord(objectKey, id), remove))
+      : remove
+
     yield* store.remove(RecordFolder, { where: { objectKey, recordId: id } })
     return
   }

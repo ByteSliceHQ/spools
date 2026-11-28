@@ -127,6 +127,28 @@ await asSystem(() => createRecord('contacts', { name: 'Ada', branch: 'north' }, 
 `asSystem` reaches every scope. Use it in scripts, and in a hook only where the work really
 is the business's and not the person's.
 
+Three things follow from "whoever caused it":
+
+- **Nobody caused it, nothing is changed.** Code that runs with nobody signed in (a script, a
+  webhook, an endpoint of your own behind `publicRoute` or `cronRoute`) reads shared objects
+  and changes no record at all, a shared object's included, until it says it is the system.
+  A `before` hook is not called for a change that is going to be refused: not for a
+  read-only person's, not for one that names a scope its maker can't write, and not for one
+  nobody is behind.
+- **A workflow's write-back is about one record, and so is what it sets off.** A workflow
+  started for a record calls the tool API under a grant made for that record
+  ([Swirls](swirls.md#record-scopes)). When its `update` runs your `afterUpdate` hook or an
+  automation's handler, that code is bound to the same record: `getRecord`, `updateRecord`,
+  `deleteRecord`, `addActivity`, `listActivities`, `listTasks`, `createTask`, `listNotes`,
+  `createNote`, `recordFolder` and `runTarget` work when they are about that record, and
+  `listRecords`, `countMatching`, `createRecord`, `updateTask`, `deleteTask` and
+  `shareRecordFolder` are refused, with a message that says why. `asSystem` lifts the one
+  record with the scope. A change a person makes in the CRM is bound to no record.
+- **Reaching past these functions is your own.** `@swirls/spools/server/*` exports the
+  server's modules for code written with Effect. A program built from them and run with
+  `runServer` inside a hook works with the caller's whole access, grant or not: the binding
+  to one record is what the functions above do.
+
 ## Scopes: who holds what
 
 When your sign-in provider doesn't say which scopes a person holds, say it yourself:
@@ -147,8 +169,15 @@ scopes: {
 
 Its answer for a person is kept for a minute, so a change takes that long to show. Returning
 nothing for a person shows them no scoped record. A resolver here wins over the sign-in
-provider's. `list` is also what a record's scope is checked against when it is saved: with
-one, a scope it doesn't name is refused; without one, any text is taken (never `*`).
+provider's.
+
+A scope `grants` returns counts only when it is one of this Spool's: an option of a scoped
+object's scope field where that field is a select, and for a scope field kept as text or as
+a relation, one that `list` names. So `list` is not only for the switcher. Where a scope
+field is text or a relation, a resolver without `list` gives nobody a scope, and the server
+says so when it starts. `list` is also what a record's scope is checked against when it is
+saved: a scope it doesn't name is refused. A grant whose role is marked `all` is head
+office's and is not a scope's: it counts as you return it.
 
 A run target, a handler or an automation runs for whoever may change the record it is run
 for. Someone who only reads the record starts none of them.

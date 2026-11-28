@@ -4,9 +4,9 @@ import { Effect } from 'effect'
 
 import { enroll } from '../../src/server/campaigns'
 import * as records from '../../src/server/records'
-import { asUser } from '../../src/server/scopes'
+import { asSystem, asUser } from '../../src/server/scopes'
 import * as service from '../../src/server/service'
-import { objectTable } from '../../src/server/spool'
+import { objectTable, spool } from '../../src/server/spool'
 import { asc } from '../../src/server/store/query'
 import { Store } from '../../src/server/store/store'
 import { SequenceRun } from '../../src/server/store/tables'
@@ -82,6 +82,53 @@ test('deleting a shared record is refused while records of a scope the caller ca
   } finally {
     await sys(records.deleteRecord('deals', northDeal))
     await sys(records.deleteRecord('deals', southDeal))
+    await sys(remove('products', product))
+  }
+})
+
+test('a record that others must have is refused in words for staff, not the database’s about its foreign key', async () => {
+  // A part must have a product (`required`), which the database keeps with ON DELETE RESTRICT.
+  const product = await make('products', { name: 'Hinge', sku: 'HG-1' })
+  const part = await make('parts', { name: 'Hinge pin', productId: product })
+
+  const said =
+    'This product can’t be deleted while parts need it. Move or delete those first.'.replace(
+      '’',
+      "'",
+    )
+
+  try {
+    // Whoever asks: someone who writes one branch, head office, the server itself.
+    for (const refused of [
+      await refusal('sam', service.deleteRecord('products', product, sam)),
+      await refusal('hana', service.deleteRecord('products', product, hana), null),
+      await failure(asSystem(service.deleteRecord('products', product, null))),
+    ]) {
+      expect(refused._tag).toBe('Invalid')
+      expect(refused.message).toBe(said)
+    }
+
+    // And in a Spool without record scopes, where nothing stands between a delete and the database.
+    const config = spool().config
+    const { scopes } = config
+    config.scopes = undefined
+
+    try {
+      const refused = await failure(service.deleteRecord('products', product, sam))
+      expect(refused._tag).toBe('Invalid')
+      expect(refused.message).toBe(said)
+    } finally {
+      config.scopes = scopes
+    }
+
+    expect(await sys(records.getRecord('products', product))).not.toBeNull()
+    expect((await sys(records.getRecord('parts', part)))?.productId).toBe(product)
+
+    // Once nothing needs it, it goes.
+    await sys(records.deleteRecord('parts', part))
+    expect(await as('sam', service.deleteRecord('products', product, sam))).toBe(true)
+  } finally {
+    await sys(remove('parts', part))
     await sys(remove('products', product))
   }
 })

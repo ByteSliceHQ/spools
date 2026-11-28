@@ -1,15 +1,17 @@
 #!/usr/bin/env bun
 /**
  * Record scopes, for a database that had records before `scopes` was added to
- * crm.config.json:
+ * crm.config.json, and after every change to `scopes.objects` since:
  *
  *   spools scopes backfill   give the rows that hang off records (timeline,
  *                            tasks, notes, favourites, folders, uploads,
  *                            sequence runs) their record's scope
  *
- * Until it has run, those rows are only there for a role that reaches every
- * scope. Give every record of a scoped object its scope first: a row on a
- * record without one is left as it is. Safe to run again.
+ * It settles rows with no scope, rows marked as everyone's on a record of an
+ * object that is scoped now, and rows that still carry a scope on a record of
+ * an object that is shared now. Until it has run, the first two are only there
+ * for a role that reaches every scope. Give every record of a scoped object its
+ * scope first: a row on a record without one is left as it is. Safe to run again.
  */
 import { disposeRuntime, runServer } from '../server/runtime/app'
 import { backfillScopes } from '../server/scope-backfill'
@@ -37,7 +39,7 @@ try {
   // Every scope is read and written here: this is the system's own work.
   for (const { table, stamped, left } of await runServer(asSystem(backfillScopes()))) {
     const rest = left > 0 ? `, ${left} left (on no record, or on a record with no scope)` : ''
-    console.log(`✓ ${table}: ${stamped} given a scope${rest}`)
+    console.log(`✓ ${table}: ${stamped} given their record's scope${rest}`)
   }
 } catch (err) {
   failed = true

@@ -146,6 +146,102 @@ test('a saved view shared by another scope gives away no titles', async () => {
   }
 })
 
+test('saved views: whoever writes nothing changes no view everyone shares, and keeps views of their own', async () => {
+  const { ned, otto } = people
+  const made: string[] = []
+
+  const keys = await as(
+    'sam',
+    views.createView('contacts', { label: 'Key accounts', type: 'table' }, sam.id),
+  )
+
+  made.push(keys)
+
+  const view = async (id: string) =>
+    (await sys(views.resolveViews('contacts'))).find((v) => v.id === id)
+
+  const [config] = await sys(views.resolveViews('contacts'))
+  const configId = config?.id ?? ''
+
+  try {
+    // Ned reads North and writes nothing. Otto holds nothing at all.
+    for (const [who, person] of [
+      ['ned', ned],
+      ['otto', otto],
+    ] as const) {
+      // A view everyone shares: not renamed, not re-filtered, not deleted.
+      await expect(
+        as(who, views.saveView('contacts', keys, { label: 'Renamed by a reader' }, person.id)),
+      ).rejects.toThrow('not change the views everyone shares')
+
+      await expect(
+        as(
+          who,
+          views.saveView(
+            'contacts',
+            keys,
+            { filters: [[{ field: 'name', op: 'contains', value: 'x' }]] },
+            person.id,
+          ),
+        ),
+      ).rejects.toThrow('not change the views everyone shares')
+
+      await expect(as(who, views.deleteView('contacts', keys, person.id))).rejects.toThrow(
+        'not change the views everyone shares',
+      )
+
+      // A view the config declares: no override row is written for everyone, and none is reset.
+      await expect(
+        as(who, views.saveView('contacts', configId, { columns: ['name'] }, person.id)),
+      ).rejects.toThrow('not change the views everyone shares')
+
+      await expect(as(who, views.deleteView('contacts', configId, person.id))).rejects.toThrow(
+        'not change the views everyone shares',
+      )
+
+      // And no new one is made for everyone.
+      await expect(
+        as(who, views.createView('contacts', { label: 'Reader view', type: 'table' }, person.id)),
+      ).rejects.toThrow('not change the views everyone shares')
+
+      // A view only they see is theirs: made, changed and deleted.
+      const own = await as(
+        who,
+        views.createView(
+          'contacts',
+          { label: 'My reading list', type: 'table', private: true },
+          person.id,
+        ),
+      )
+
+      made.push(own)
+      await as(who, views.saveView('contacts', own, { label: 'My list' }, person.id))
+
+      const labels = async (reader: 'ned' | 'otto' | 'sam') =>
+        (await as(reader, views.resolveViews('contacts', people[reader].id))).map((v) => v.label)
+
+      expect(await labels(who)).toContain('My list')
+      // A change can't make it everyone's.
+      await as(who, views.saveView('contacts', own, { private: false }, person.id))
+      expect(await labels('sam')).not.toContain('My list')
+      await as(who, views.deleteView('contacts', own, person.id))
+    }
+
+    const kept = await view(keys)
+    expect(kept?.label).toBe('Key accounts')
+    expect(kept?.settings.filters).toEqual([])
+    expect((await view(configId))?.customised).toBe(false)
+
+    // Someone who writes somewhere still changes a shared view.
+    await as('nora', views.saveView('contacts', keys, { label: 'Top accounts' }, nora.id))
+    expect((await view(keys))?.label).toBe('Top accounts')
+  } finally {
+    for (const id of made) {
+      await sys(views.deleteView('contacts', id, sam.id)).catch(() => undefined)
+    }
+  }
+})
+
 test('favourites: only those of the scope are listed, and none is made outside it', async () => {
   const mine = workspace.listFavorites(bo.id)
   expect(column(await as('bo', mine, 'north'), 'title')).toEqual(['Nina Alder'])

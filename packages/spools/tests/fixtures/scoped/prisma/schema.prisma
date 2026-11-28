@@ -83,6 +83,7 @@ model Product {
   name String
   sku String?
   dealsViaProduct Deal[] @relation("Deal_product")
+  partsViaProduct Part[] @relation("Part_product")
   labelsLinks ProductLabels[] @relation("ProductLabels_source")
 
   @@map("products")
@@ -103,6 +104,22 @@ model Kit {
   stockistsLinks KitStockists[] @relation("KitStockists_source")
 
   @@map("kits")
+  @@rls
+}
+
+model Part {
+  id String @id @onCreate(uuid())
+  createdAt DateTime @default(now()) @onCreate(now()) @map("created_at")
+  updatedAt temporal.UpdatedAt @map("updated_at")
+  createdBy String? @map("created_by")
+  lastActivityAt DateTime? @map("last_activity_at")
+  lastContactedAt DateTime? @map("last_contacted_at")
+  nextTaskDue DateString? @map("next_task_due")
+  name String
+  productId String @map("product_id")
+  product Product @relation("Part_product", fields: [productId], references: [id], onDelete: Restrict)
+
+  @@map("parts")
   @@rls
 }
 

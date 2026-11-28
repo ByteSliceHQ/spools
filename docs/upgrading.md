@@ -21,6 +21,48 @@ about them. Your own files (`crm.config.json`, `src/`, `swirls/`) never change u
 - New pages and endpoints are new route files. The changelog gives them to you to copy;
   until you do, the feature is off.
 
+## Record scopes
+
+A Spool without `scopes` in `crm.config.json` needs the schema change and nothing more
+(`bun run crm:gen`, `bun run db:push`): seven system tables gain a `scope` column that stays
+empty. Before you add `scopes`, and each time you change it:
+
+- **Run `bun run db:scopes` after every change to `scopes.objects`**, not only the first
+  time. It gives the rows that hang off records (timeline, tasks, notes, favourites, folders,
+  uploads, sequence runs) their record's scope, where they have none or carry one from
+  before the change. Until it has run, rows on a newly scoped object's records are only
+  there for a role with `all`, and their sequence runs are held. A server that stays up says
+  at start-up when rows are waiting. See [Security](security.md#record-scopes).
+- **Code with nobody signed in changes no record until it says it is the system.** With
+  scopes on, a script, a webhook or an endpoint of your own that creates or changes records
+  with nobody behind it is refused, for a shared object's records too. Wrap the work in
+  `asSystem` from `@swirls/spools/extensions`.
+- **A workflow's write-back binds your hooks to its record.** With scopes on, a hook or an
+  automation's handler set off by a tool call made under a grant reaches, through
+  `@swirls/spools/extensions`, the one record the grant was made for. One that lists or
+  creates other records there needs `asSystem`. See
+  [Extending](extending.md#hooks-and-record-scopes).
+- **Send the grant back.** Workflows that write through the tool API send the `grant` from
+  their input as the `X-Spools-Grant` header. See [Swirls](swirls.md#record-scopes).
+- **Name the scopes there are.** A scope a person holds counts only when it is one of this
+  Spool's: an option of the scope field where that is a select, and otherwise one the
+  resolver lists. With Clerk organizations, name the ones that are scopes with
+  `clerk({ scopes: 'organizations', scopesFrom: ['org_...'] })`; without it no organization
+  is a scope. A resolver of your own needs `list` where a scope field is text or a relation.
+  The server says at start-up when nothing is listed. See [Signing in](auth.md#record-scopes).
+- **Someone who can change no record changes nothing else.** With scopes on, a read-only
+  person and someone who holds no scope read Marketing and Integrations and are refused
+  every change there: posts, the website's check and profile, ad results, and the accounts
+  the team shares. If the people who run your marketing hold no scope, give them one with a
+  role that writes.
+- **Change a scope field with the server stopped.** If you move an object's scope to another
+  field, run `bun run db:scopes` before anyone signs in again: until it has run, rows on a
+  record are still read by the scope the old field gave them.
+
+For code of yours that imported the server's modules: what `sendEmailFn` does is now
+`sendRecordEmail` in `@swirls/spools/server/workspace`, and a store method can fail with
+`ScopeRefused` beside `DatabaseError`.
+
 ## From a copy of the repository
 
 Before Spools was a package, a CRM was a copy of the whole repository that merged updates from it. Moving

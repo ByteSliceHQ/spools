@@ -9,8 +9,9 @@
  * never read. It serves what `vite build --config vite.config.e2e.ts` left in
  * `dist/`.
  *
- *   E2E_NAME   the data folder, one per server (default `staff`)
- *   PORT       where it listens, on localhost only
+ *   E2E_NAME     the data folder, one per server (default `staff`)
+ *   PORT         where it listens, on localhost only
+ *   E2E_SCOPES   "1" for the starter with record scopes (e2e/scoped.ts), seeded in two branches
  */
 import { mkdirSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
@@ -32,7 +33,10 @@ const env = {
   BUN_RUNTIME_TRANSPILER_CACHE_PATH: '0',
 }
 
-const seed = Bun.spawnSync(['bun', join(starter, 'scripts/seed.ts')], {
+// The scoped server has records in two branches, made with its own config (e2e/scoped.ts).
+const seeding = process.env['E2E_SCOPES'] === '1' ? 'e2e/seed-scoped.ts' : 'scripts/seed.ts'
+
+const seed = Bun.spawnSync(['bun', join(starter, seeding)], {
   cwd: dir,
   env,
   stdout: 'inherit',

@@ -118,6 +118,8 @@ function TableView(props: ViewProps) {
   const reach = useWriteReach()
   const writable = rows.filter((r) => reach.record(object, r))
   const allSelected = writable.length > 0 && writable.every((r) => selected.has(textOf(r.id)))
+  // Columns and footer calculations are saved to the view: offered to whoever may change it.
+  const layout = reach.any || view.settings.private === true
 
   const hidden = [...Object.keys(obj.fields), ...Object.keys(SYSTEM_COLUMNS)].filter(
     (k) => !columns.includes(k),
@@ -233,7 +235,7 @@ function TableView(props: ViewProps) {
                         <ListFilter className="text-c-fg2 size-3.5" /> Filter by this column
                       </MenuItem>
                     )}
-                    {!first && (
+                    {!first && layout && (
                       <MenuItem
                         onSelect={() => {
                           onViewChange({ columns: columns.filter((k) => k !== c) })
@@ -249,7 +251,7 @@ function TableView(props: ViewProps) {
             )
           })}
           <th className={cx(line, 'sticky top-0 z-20 w-full bg-c-bg p-0 text-left font-normal')}>
-            {hidden.length > 0 && (
+            {hidden.length > 0 && layout && (
               <div className="relative inline-block">
                 <button
                   type="button"
@@ -422,8 +424,9 @@ function TableView(props: ViewProps) {
                   <div className="relative">
                     <button
                       type="button"
+                      disabled={!layout}
                       onClick={() => setMenu(menu === `calc:${c}` ? null : `calc:${c}`)}
-                      className="text-c-fg3 hover:bg-c-hov hover:text-c-fg flex h-8 w-full items-center justify-end gap-1 px-2.5"
+                      className="text-c-fg3 enabled:hover:bg-c-hov enabled:hover:text-c-fg flex h-8 w-full items-center justify-end gap-1 px-2.5"
                     >
                       {kind ? (
                         <>
@@ -433,9 +436,11 @@ function TableView(props: ViewProps) {
                           <span>{calculationLabels[kind].toLowerCase()}</span>
                         </>
                       ) : (
-                        <span className="flex items-center gap-1 opacity-0 group-hover/foot:opacity-100">
-                          <Plus className="size-3" /> Add calculation
-                        </span>
+                        layout && (
+                          <span className="flex items-center gap-1 opacity-0 group-hover/foot:opacity-100">
+                            <Plus className="size-3" /> Add calculation
+                          </span>
+                        )
                       )}
                     </button>
                     {menu === `calc:${c}` && (

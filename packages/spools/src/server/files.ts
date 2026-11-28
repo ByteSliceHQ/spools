@@ -9,7 +9,7 @@ import { addActivity, getRecord, valueText } from './records'
 import { CurrentAccess } from './runtime/access'
 import { FilesError, fromHook, type StaffError } from './runtime/errors'
 import { type FileChange, FileStore, type FolderChange, type StoredFolder } from './runtime/files'
-import { asSystem, recordScope, scopesOn } from './scopes'
+import { asSystem, hungScope, mustWrite, recordScope, scopesOn } from './scopes'
 import { crmConfig, getObject, objectTable, spool } from './spool'
 import { neq, oneOf } from './store/query'
 import { Store } from './store/store'
@@ -218,14 +218,15 @@ const ownersOf = Effect.fn('files.ownersOf')(function* (folders: readonly Placed
 
     const rows = yield* asSystem(
       db.find(RecordFolder, {
-        select: ['folderId', 'scope'],
+        select: ['folderId', 'scope', 'objectKey', 'recordId'],
         filter: oneOf('folderId', [...batch.map((f) => f.id), ...byPath.keys()]),
       }),
     )
 
     for (const row of rows) {
       const id = byPath.get(row.folderId) ?? row.folderId
-      owners.set(id, [...(owners.get(id) ?? []), row.scope])
+      // "*" is taken at its word only while the record's object is shared (`hungScope`).
+      owners.set(id, [...(owners.get(id) ?? []), hungScope(row)])
     }
   }
 
@@ -463,11 +464,12 @@ export const listFolder = Effect.fn('files.listFolder')(function* (folderId: str
   const db = yield* Store
   const drive = yield* files.drive
 
+  // Before the library is made: a caller who is given nothing makes nothing in the store.
+  yield* folderInReach(folderId, 'read')
+
   if (folderId === null) {
     yield* ensureLibrary()
   }
-
-  yield* folderInReach(folderId, 'read')
 
   // Everything the page needs is asked for at once: the way here, what is inside, and whose folder this is.
   const [trail, inside, record] = yield* Effect.all(
@@ -1020,6 +1022,18 @@ export const startUpload = Effect.fn('files.startUpload')(function* (
   const name = safeName(input.name, 'File')
   yield* folderInReach(input.folderId, 'write')
 
+  // The record whose timeline the file is put on has to be one this person may change. The row
+  // below is refused otherwise, but by then the store has been asked to take the file.
+  if (input.record && scopesOn()) {
+    const record = yield* getRecord(input.record.objectKey, input.record.recordId)
+
+    if (!record) {
+      return yield* notThere()
+    }
+
+    yield* mustWrite(input.record.objectKey, record)
+  }
+
   // Tidy up this teammate's uploads that never finished.
   const now = yield* Clock.currentTimeMillis
   const mine = yield* db.find(FileUpload, { where: { uploadedBy: user.id }, limit: 500 })
@@ -1068,7 +1082,12 @@ export const startUpload = Effect.fn('files.startUpload')(function* (
   return ticket
 })
 
-/** An upload this teammate started and hasn't finished. */
+/**
+ * An upload this teammate started and hasn't finished, into a folder they may
+ * still add to. Asked again each time, before the store is handed the bytes or
+ * told to keep them: someone who could add to the folder when the upload began
+ * and can't now adds nothing.
+ */
 const pendingUpload = Effect.fn('files.pendingUpload')(function* (id: string, user: CrmUser) {
   const db = yield* Store
   const row = yield* db.first(FileUpload, { where: { id } })
@@ -1077,6 +1096,7 @@ const pendingUpload = Effect.fn('files.pendingUpload')(function* (id: string, us
     return yield* fail('That upload was not found.')
   }
 
+  yield* folderInReach(row.folderId, 'write')
   return row
 })
 

@@ -23,9 +23,9 @@ import type {
 } from '@internal/contract/types';
 
 export type StorageHash =
-  StorageHashBase<'762107dae71852ae212f1d6c8eba4df217b2b74a7de36872b32fd97b66b8c12a'>;
+  StorageHashBase<'d10477cb18398e3009f98fd6bad270c4b3311f7f73717b96f86f463a0c59970e'>;
 export type ExecutionHash =
-  ExecutionHashBase<'1626684fa89d5197eddcfbd1e37553618aeb1eaf18967644beb6e7931474a1b4'>;
+  ExecutionHashBase<'d93681919f1dea61847893845404a567246ffa2bec9d2560e95f458affa4837d'>;
 export type ProfileHash =
   ProfileHashBase<'3916f444a8a17ad749191acf9e08dad97d1a327b88c2f1d45d12f240296aa8b2'>;
 
@@ -569,6 +569,19 @@ export namespace Models {
     updatedAt: FieldOutputTypes['public']['Note']['updatedAt'];
     readonly [RelationKeys]?: never;
   };
+  export type public_Part = {
+    createdAt: FieldOutputTypes['public']['Part']['createdAt'];
+    createdBy: FieldOutputTypes['public']['Part']['createdBy'];
+    id: FieldOutputTypes['public']['Part']['id'];
+    lastActivityAt: FieldOutputTypes['public']['Part']['lastActivityAt'];
+    lastContactedAt: FieldOutputTypes['public']['Part']['lastContactedAt'];
+    name: FieldOutputTypes['public']['Part']['name'];
+    nextTaskDue: FieldOutputTypes['public']['Part']['nextTaskDue'];
+    productId: FieldOutputTypes['public']['Part']['productId'];
+    updatedAt: FieldOutputTypes['public']['Part']['updatedAt'];
+    product: public_Product;
+    readonly [RelationKeys]?: 'product';
+  };
   export type public_Product = {
     createdAt: FieldOutputTypes['public']['Product']['createdAt'];
     createdBy: FieldOutputTypes['public']['Product']['createdBy'];
@@ -581,7 +594,8 @@ export namespace Models {
     updatedAt: FieldOutputTypes['public']['Product']['updatedAt'];
     dealsViaProduct: public_Deal[];
     labelsLinks: public_ProductLabels[];
-    readonly [RelationKeys]?: 'dealsViaProduct' | 'labelsLinks';
+    partsViaProduct: public_Part[];
+    readonly [RelationKeys]?: 'dealsViaProduct' | 'labelsLinks' | 'partsViaProduct';
   };
   export type public_ProductLabels = {
     createdAt: FieldOutputTypes['public']['ProductLabels']['createdAt'];
@@ -700,6 +714,7 @@ export declare const models: {
     MarketingPost: Models.public_MarketingPost;
     MarketingSite: Models.public_MarketingSite;
     Note: Models.public_Note;
+    Part: Models.public_Part;
     Product: Models.public_Product;
     ProductLabels: Models.public_ProductLabels;
     RecordFolder: Models.public_RecordFolder;
@@ -2450,6 +2465,93 @@ type ContractBase = Omit<
               ];
               foreignKeys: readonly [];
             };
+            readonly parts: {
+              columns: {
+                readonly created_at: {
+                  readonly dataType: 'pg/timestamptz';
+                  readonly codecId: 'pg/timestamptz-date@1';
+                  readonly nullable: false;
+                  readonly default: { readonly kind: 'function'; readonly expression: 'now()' };
+                  readonly typeParams: { readonly precision: 3 };
+                  readonly many: false;
+                };
+                readonly created_by: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly id: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: false;
+                  readonly many: false;
+                };
+                readonly last_activity_at: {
+                  readonly dataType: 'pg/timestamptz';
+                  readonly codecId: 'pg/timestamptz-date@1';
+                  readonly nullable: true;
+                  readonly typeParams: { readonly precision: 3 };
+                  readonly many: false;
+                };
+                readonly last_contacted_at: {
+                  readonly dataType: 'pg/timestamptz';
+                  readonly codecId: 'pg/timestamptz-date@1';
+                  readonly nullable: true;
+                  readonly typeParams: { readonly precision: 3 };
+                  readonly many: false;
+                };
+                readonly name: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: false;
+                  readonly many: false;
+                };
+                readonly next_task_due: {
+                  readonly dataType: 'pg/date';
+                  readonly codecId: 'pg/date-string@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly product_id: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: false;
+                  readonly many: false;
+                };
+                readonly updated_at: {
+                  readonly dataType: 'pg/timestamptz';
+                  readonly codecId: 'pg/timestamptz-date@1';
+                  readonly nullable: false;
+                  readonly typeParams: { readonly precision: 3 };
+                  readonly many: false;
+                };
+              };
+              primaryKey: { readonly columns: readonly ['id'] };
+              uniques: readonly [];
+              indexes: readonly [
+                {
+                  readonly name: 'parts_product_id_idx_22a2b7d2';
+                  readonly prefix: 'parts_product_id_idx';
+                  readonly columns: readonly ['product_id'];
+                  readonly unique: false;
+                },
+              ];
+              foreignKeys: readonly [
+                {
+                  readonly source: {
+                    readonly namespaceId: 'public' & NamespaceId;
+                    readonly tableName: 'parts';
+                    readonly columns: readonly ['product_id'];
+                  };
+                  readonly target: {
+                    readonly namespaceId: 'public' & NamespaceId;
+                    readonly tableName: 'products';
+                    readonly columns: readonly ['id'];
+                  };
+                },
+              ];
+            };
             readonly products: {
               columns: {
                 readonly created_at: {
@@ -3136,6 +3238,7 @@ type ContractBase = Omit<
       readonly model: 'MarketingSite';
     };
     readonly notes: { readonly namespace: 'public' & NamespaceId; readonly model: 'Note' };
+    readonly parts: { readonly namespace: 'public' & NamespaceId; readonly model: 'Part' };
     readonly products: { readonly namespace: 'public' & NamespaceId; readonly model: 'Product' };
     readonly products_labels: {
       readonly namespace: 'public' & NamespaceId;
@@ -4713,6 +4816,91 @@ type ContractBase = Omit<
               };
             };
           };
+          readonly Part: {
+            readonly fields: {
+              readonly createdAt: {
+                readonly nullable: false;
+                readonly type: {
+                  readonly kind: 'scalar';
+                  readonly codecId: 'pg/timestamptz-date@1';
+                  readonly typeParams: { readonly precision: 3 };
+                };
+              };
+              readonly createdBy: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+              readonly id: {
+                readonly nullable: false;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+              readonly lastActivityAt: {
+                readonly nullable: true;
+                readonly type: {
+                  readonly kind: 'scalar';
+                  readonly codecId: 'pg/timestamptz-date@1';
+                  readonly typeParams: { readonly precision: 3 };
+                };
+              };
+              readonly lastContactedAt: {
+                readonly nullable: true;
+                readonly type: {
+                  readonly kind: 'scalar';
+                  readonly codecId: 'pg/timestamptz-date@1';
+                  readonly typeParams: { readonly precision: 3 };
+                };
+              };
+              readonly name: {
+                readonly nullable: false;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+              readonly nextTaskDue: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/date-string@1' };
+              };
+              readonly productId: {
+                readonly nullable: false;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+              readonly updatedAt: {
+                readonly nullable: false;
+                readonly type: {
+                  readonly kind: 'scalar';
+                  readonly codecId: 'pg/timestamptz-date@1';
+                  readonly typeParams: { readonly precision: 3 };
+                };
+              };
+            };
+            readonly relations: {
+              readonly product: {
+                readonly to: {
+                  readonly namespace: 'public' & NamespaceId;
+                  readonly model: 'Product';
+                };
+                readonly cardinality: 'N:1';
+                readonly nullable: false;
+                readonly on: {
+                  readonly localFields: readonly ['productId'];
+                  readonly targetFields: readonly ['id'];
+                };
+              };
+            };
+            readonly storage: {
+              readonly table: 'parts';
+              readonly namespaceId: 'public';
+              readonly fields: {
+                readonly createdAt: { readonly column: 'created_at' };
+                readonly createdBy: { readonly column: 'created_by' };
+                readonly id: { readonly column: 'id' };
+                readonly lastActivityAt: { readonly column: 'last_activity_at' };
+                readonly lastContactedAt: { readonly column: 'last_contacted_at' };
+                readonly name: { readonly column: 'name' };
+                readonly nextTaskDue: { readonly column: 'next_task_due' };
+                readonly productId: { readonly column: 'product_id' };
+                readonly updatedAt: { readonly column: 'updated_at' };
+              };
+            };
+          };
           readonly Product: {
             readonly fields: {
               readonly createdAt: {
@@ -4786,6 +4974,14 @@ type ContractBase = Omit<
                 readonly on: {
                   readonly localFields: readonly ['id'];
                   readonly targetFields: readonly ['sourceId'];
+                };
+              };
+              readonly partsViaProduct: {
+                readonly to: { readonly namespace: 'public' & NamespaceId; readonly model: 'Part' };
+                readonly cardinality: '1:N';
+                readonly on: {
+                  readonly localFields: readonly ['id'];
+                  readonly targetFields: readonly ['productId'];
                 };
               };
             };
@@ -5969,6 +6165,43 @@ type ContractBase = Omit<
           };
           readonly ref: {
             readonly entry: 'notes';
+            readonly field: 'updated_at';
+            readonly namespace: 'public';
+          };
+        },
+        {
+          readonly onCreate: {
+            readonly id: 'timestampNow';
+            readonly kind: 'generator';
+            readonly params: { readonly precision: 3 };
+          };
+          readonly ref: {
+            readonly entry: 'parts';
+            readonly field: 'created_at';
+            readonly namespace: 'public';
+          };
+        },
+        {
+          readonly onCreate: { readonly id: 'uuidv4'; readonly kind: 'generator' };
+          readonly ref: {
+            readonly entry: 'parts';
+            readonly field: 'id';
+            readonly namespace: 'public';
+          };
+        },
+        {
+          readonly onCreate: {
+            readonly id: 'timestampNow';
+            readonly kind: 'generator';
+            readonly params: { readonly precision: 3 };
+          };
+          readonly onUpdate: {
+            readonly id: 'timestampNow';
+            readonly kind: 'generator';
+            readonly params: { readonly precision: 3 };
+          };
+          readonly ref: {
+            readonly entry: 'parts';
             readonly field: 'updated_at';
             readonly namespace: 'public';
           };

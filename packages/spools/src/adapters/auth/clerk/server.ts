@@ -204,15 +204,27 @@ export const organizationScope = (organization: ClerkMembership['organization'])
  * any organization, so such a role held anywhere else gives nothing: not every
  * scope, and not that organization's either. With no organization named, no
  * membership gives a role that reaches every scope.
+ *
+ * `scopesFrom` is the organizations, by id, that are scopes at all. Anyone can
+ * create an organization at Clerk unless that is turned off, and is its admin:
+ * a membership in an organization that isn't named gives nothing. With none
+ * named, no organization is a scope.
  */
 export const toGrants = (
   memberships: readonly ClerkMembership[],
   everyScope: { readonly roles: readonly string[]; readonly from: readonly string[] },
+  scopesFrom: readonly string[],
 ): ScopeGrant[] =>
   memberships.flatMap((m) => {
     const grant = { scope: organizationScope(m.organization), role: m.role.replace(/^org:/, '') }
-    const reachesAll = everyScope.roles.includes(grant.role)
-    return reachesAll && !everyScope.from.includes(grant.scope) ? [] : [grant]
+
+    return everyScope.roles.includes(grant.role)
+      ? everyScope.from.includes(grant.scope)
+        ? [grant]
+        : []
+      : scopesFrom.includes(grant.scope)
+        ? [grant]
+        : []
   })
 
 /** How many of a list Clerk is asked for at a time: the most it gives. */
@@ -249,8 +261,12 @@ const everyScopeRoles = (): string[] =>
     .filter(([, role]) => role.all)
     .map(([name]) => name)
 
-/** Who holds which record scope, from Clerk organizations. `everyScopeFrom` is carried in the layer it is for. */
-const organizations = (everyScopeFrom: readonly string[]) =>
+/**
+ * Who holds which record scope, from Clerk organizations. Which organizations
+ * are scopes (`scopesFrom`), and which a role that reaches every scope counts
+ * from (`everyScopeFrom`), are carried in the layer they are for.
+ */
+const organizations = (everyScopeFrom: readonly string[], scopesFrom: readonly string[]) =>
   Layer.succeed(
     Scopes,
     Scopes.of({
@@ -260,13 +276,17 @@ const organizations = (everyScopeFrom: readonly string[]) =>
             clerkClient().users.getOrganizationMembershipList({ userId: user.id, ...paging }),
           ),
           (memberships) =>
-            toGrants(memberships, { roles: everyScopeRoles(), from: everyScopeFrom }),
+            toGrants(memberships, { roles: everyScopeRoles(), from: everyScopeFrom }, scopesFrom),
         ),
+      // Only the organizations that are scopes: one a person made for themselves is never listed.
       list: Effect.map(
         everyPage('Clerk.organizations', (paging) =>
           clerkClient().organizations.getOrganizationList(paging),
         ),
-        (all) => all.map((o): ScopeInfo => ({ key: organizationScope(o), label: o.name })),
+        (all) =>
+          all
+            .filter((o) => scopesFrom.includes(organizationScope(o)))
+            .map((o): ScopeInfo => ({ key: organizationScope(o), label: o.name })),
       ),
     }),
   )
@@ -276,9 +296,17 @@ export type ClerkOptions = {
    * `"organizations"`: in a Spool with record scopes, a person holds the scope
    * of each Clerk organization they belong to, with their role in it, and the
    * organization active in their session is the scope they are working in. A
-   * scope's key is the organization's id (`org_...`).
+   * scope's key is the organization's id (`org_...`). Only the organizations
+   * named in `scopesFrom` are scopes.
    */
   scopes?: 'organizations'
+  /**
+   * The organizations, by id (`org_...`), that are scopes. A membership in any
+   * other gives nothing: unless you have turned it off, anyone can create an
+   * organization at Clerk and is its admin. Without it no organization is a
+   * scope, and nobody holds one: the server says so when it starts.
+   */
+  scopesFrom?: string[]
   /**
    * The organizations, by id (`org_...`), in which a role that reaches every
    * scope counts: head office. Without it no membership gives such a role, and
@@ -300,10 +328,17 @@ export const everyScopeUnnamed = (
     ? `nobody reaches every scope: the role${roles.length === 1 ? '' : 's'} ${roles.map((r) => `"${r}"`).join(', ')} count${roles.length === 1 ? 's' : ''} from no organization. Name head office's with clerk({ everyScopeFrom: ['org_...'] })`
     : null
 
+/** What to say at start-up when organizations are scopes and none is named: nobody will hold one. */
+export const scopesUnnamed = (from: readonly string[]): string | null =>
+  from.length === 0
+    ? "no organization is a scope, so nobody holds one. Name the ones that are with clerk({ scopesFrom: ['org_...'] })"
+    : null
+
 /** Sign-in with Clerk. */
 export const clerk = (options: ClerkOptions = {}): AuthAdapter => {
   const asScopes = options.scopes === 'organizations'
   const everyScopeFrom = options.everyScopeFrom ?? []
+  const scopesFrom = options.scopesFrom ?? []
 
   return {
     id: 'clerk',
@@ -320,7 +355,7 @@ export const clerk = (options: ClerkOptions = {}): AuthAdapter => {
       // With organizations as scopes, the active one is where this person is working. With none active, the cookie says.
       return asScopes && orgId ? { ...session, scope: orgId } : session
     },
-    scopes: asScopes ? organizations(everyScopeFrom) : undefined,
+    scopes: asScopes ? organizations(everyScopeFrom, scopesFrom) : undefined,
     layer,
     requires: [
       { name: 'CLERK_SECRET_KEY', check: key('sk_') },
@@ -334,6 +369,11 @@ export const clerk = (options: ClerkOptions = {}): AuthAdapter => {
               name: 'Record scopes from Clerk organizations',
               vars: [],
               check: () => everyScopeUnnamed(everyScopeRoles(), everyScopeFrom),
+            },
+            {
+              name: 'Which Clerk organizations are record scopes',
+              vars: [],
+              check: () => scopesUnnamed(scopesFrom),
             },
           ]
         : []),

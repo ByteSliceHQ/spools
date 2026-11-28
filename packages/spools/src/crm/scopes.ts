@@ -27,6 +27,26 @@ export const DEFAULT_GRANT_MINUTES = 15
 /** The scope key a resolver may use for a role that reaches every scope. */
 export const EVERY_SCOPE = '*'
 
+/** The keys of the objects that are shared now: in the config, and not named in `scopes.objects`. */
+export const sharedObjectKeys = (config: ScopedObjects): string[] =>
+  Object.keys(config.objects).filter((key) => !Object.hasOwn(config.scopes?.objects ?? {}, key))
+
+/**
+ * Whether "*" on a row that hangs off a record (a note, a task, a folder) still
+ * means everyone's. The row was given it because its record's object was
+ * shared when the row was written. It stands while the row is on no record, or
+ * on a record of an object that is shared now. Once the object is named in
+ * `scopes.objects`, or is gone from the config, the stamp is a stale copy and
+ * nobody is given the row on its word: `spools scopes backfill` gives it its
+ * record's scope.
+ */
+export const everyonesNow = (
+  config: ScopedObjects,
+  objectKey: string | null,
+  recordId: string | null,
+): boolean =>
+  objectKey === null || recordId === null || sharedObjectKeys(config).includes(objectKey)
+
 /**
  * What one request (or one piece of background work) may reach.
  *
@@ -215,8 +235,58 @@ export const WRITES_EVERYTHING: WriteReach = {
 export type ScopedObjects = {
   readonly scopes?: { readonly objects: Readonly<Record<string, string>> } | undefined
   readonly objects: Readonly<
-    Record<string, { readonly fields: Readonly<Record<string, { readonly type: string }>> }>
+    Record<
+      string,
+      {
+        readonly fields: Readonly<
+          Record<
+            string,
+            { readonly type: string; readonly options?: readonly { readonly value: string }[] }
+          >
+        >
+      }
+    >
   >
+}
+
+/**
+ * Which scopes there are in this Spool: the ones a person can hold. Said in
+ * this one place, and asked before anything a resolver says a person holds
+ * counts for anything (`Scopes.holdable` in src/server/scopes.ts).
+ *
+ * A scope is holdable when it is an option of a scoped object's scope field,
+ * where that field is a select: the config names them. For a scope field kept
+ * as text or as a relation the config names none, so the scopes are the ones
+ * the resolver lists (`listed`): Clerk's organizations named in `scopesFrom`,
+ * the development sign-in's `list`, an app's own `scopes.list`. With no list,
+ * such a field has no scopes, and nobody holds one.
+ *
+ * Without this, any scope a person could get themselves handed would count as
+ * "holding something": an organization they made for themselves at the
+ * sign-in provider holds no record, and would still have let them change every
+ * shared record, since whoever writes some scope may. "*" and "" are never one.
+ */
+export function holdableScopes(
+  config: ScopedObjects,
+  listed: readonly string[],
+): (scope: string) => boolean {
+  const named = new Set<string>()
+  let open = false
+
+  for (const [objectKey, fieldKey] of Object.entries(config.scopes?.objects ?? {})) {
+    const field = config.objects[objectKey]?.fields[fieldKey]
+
+    if (field?.type === 'select') {
+      for (const option of field.options ?? []) {
+        named.add(option.value)
+      }
+    } else if (field) {
+      open = true
+    }
+  }
+
+  return (scope) =>
+    scope !== EVERY_SCOPE && scope !== '' && (named.has(scope) || (open && listed.includes(scope)))
 }
 
 /**

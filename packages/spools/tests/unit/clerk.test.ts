@@ -414,6 +414,8 @@ describe('Clerk, when it says no or has a bad moment', () => {
 
 describe('Clerk organizations as record scopes', () => {
   const ana = { id: 'user_1', email: 'ana@acme.test', name: 'Ana Ortiz' }
+  /** Every organization the stand-in for Clerk has is one of the business's branches. */
+  const scopesFrom = Array.from({ length: 230 }, (_, i) => `org_${i}`)
 
   /** Runs a program on the scopes the adapter provides, as it is set up. */
   const withScopes = <A, E>(
@@ -434,7 +436,7 @@ describe('Clerk organizations as record scopes', () => {
     const path = '/v1/users/user_1/organization_memberships'
 
     const grants = await withScopes(
-      { scopes: 'organizations' },
+      { scopes: 'organizations', scopesFrom },
       Scopes.use((scopes) => scopes.grants(ana)),
     )
 
@@ -453,7 +455,7 @@ describe('Clerk organizations as record scopes', () => {
 
   test('every organization is listed for the switcher, a page at a time', async () => {
     const listed = await withScopes(
-      { scopes: 'organizations' },
+      { scopes: 'organizations', scopesFrom },
       Scopes.use((scopes) => scopes.list),
     )
 
@@ -461,6 +463,45 @@ describe('Clerk organizations as record scopes', () => {
     expect(listed[0]).toEqual({ key: 'org_0', label: 'Branch 0' })
     expect(listed.at(-1)).toEqual({ key: 'org_229', label: 'Branch 229' })
     expect(to('/v1/organizations')).toHaveLength(3)
+  })
+
+  test('an organization that isn’t named is no scope: not held by its members, and not listed', async () => {
+    // Two of Clerk's organizations are the business's. The rest could be anyone's.
+    const named = { scopes: 'organizations' as const, scopesFrom: ['org_3', 'org_7'] }
+
+    expect(
+      await withScopes(
+        named,
+        Scopes.use((scopes) => scopes.grants(ana)),
+      ),
+    ).toEqual([
+      { scope: 'org_3', role: 'member' },
+      { scope: 'org_7', role: 'member' },
+    ])
+
+    expect(
+      await withScopes(
+        named,
+        Scopes.use((scopes) => scopes.list),
+      ),
+    ).toEqual([
+      { key: 'org_3', label: 'Branch 3' },
+      { key: 'org_7', label: 'Branch 7' },
+    ])
+
+    // With none named, organizations are not scopes at all, and the server says so when it starts.
+    const unnamed = { scopes: 'organizations' as const }
+    const held = Scopes.use((scopes) => scopes.grants(ana))
+    const listed = Scopes.use((scopes) => scopes.list)
+
+    expect(await withScopes(unnamed, held)).toEqual([])
+    expect(await withScopes(unnamed, listed)).toEqual([])
+
+    const saying = (options: Parameters<typeof clerk>[0]) =>
+      clerk(options).features?.find((f) => f.name.includes('Which Clerk organizations'))?.check
+
+    expect(saying(unnamed)?.({})).toContain('no organization is a scope')
+    expect(saying(named)?.({})).toBeNull()
   })
 
   test('each adapter keeps its own `everyScopeFrom`: one made later doesn’t change one made before', async () => {

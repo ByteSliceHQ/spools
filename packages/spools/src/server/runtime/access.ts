@@ -45,9 +45,16 @@ export const CurrentRecord = Context.Reference<BoundRecord | null>('spools/acces
  * that knows nothing of the one that called the hook. So the access is carried
  * across in the call's own async context: `fromHook` (errors.ts) puts it there,
  * and `runServer` (app.ts) takes it up. Only the caller's access is ever
- * carried. Outside a hook there is none, and nothing is assumed.
+ * carried, with the one record it is bound to when it came from a grant made
+ * for a record: the app's code is called for that record, and what it does
+ * through `@swirls/spools/extensions` is about that record too
+ * (extension-api.ts). Outside a hook there is none, and nothing is assumed.
  */
-type Carried = { readonly access: ScopeAccess | null; readonly person: string | null }
+type Carried = {
+  readonly access: ScopeAccess | null
+  readonly person: string | null
+  readonly record: BoundRecord | null
+}
 
 declare global {
   /** On the global object so every copy of this module (the app's bundle, the dev server's own) shares one. */
@@ -62,16 +69,20 @@ const carrier = (): AsyncLocalStorage<Carried> => {
 /** The person whose work the app's code this is running in was called for, or null. */
 export const carriedPerson = (): string | null => carrier().getStore()?.person ?? null
 
+/** The one record the app's code this is running in was called for under a grant, or null when it is bound to none. */
+export const carriedRecord = (): BoundRecord | null => carrier().getStore()?.record ?? null
+
 /**
- * Calls the app's code with the caller's access, and the person it is working
- * for, in reach of what it calls back into. Without `person`, whoever was
- * already carried still is.
+ * Calls the app's code with the caller's access, the person it is working for
+ * and the record it is bound to, in reach of what it calls back into. Without
+ * `person` or `record`, whoever and whatever was already carried still is.
  */
 export const carrying = <A>(
   access: ScopeAccess | null,
   call: () => A,
   person: string | null = carriedPerson(),
-): A => carrier().run({ access, person }, call)
+  record: BoundRecord | null = carriedRecord(),
+): A => carrier().run({ access, person, record }, call)
 
 /** The access of whoever called the app's code this is running in, or null. */
 export const carriedAccess = (): ScopeAccess | null => carrier().getStore()?.access ?? null

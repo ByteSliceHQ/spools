@@ -80,7 +80,7 @@ DEV_AUTH_EMAIL=someone@else.test bun run demo            # not on the access lis
 E2E_ASSISTANT=stub bun run --cwd apps/starter dev:e2e    # on :3100
 ```
 
-To test the starter's interface in a browser (Chromium, with Playwright), run `bun run test:e2e` from the root. It builds the starter with the stubbed sign-in, starts it on seeded databases of its own under `apps/starter/e2e/.data`, and runs the tests in `apps/starter/e2e/tests`.
+To test the starter's interface in a browser (Chromium, with Playwright), run `bun run test:e2e` from the root. It builds the starter with the stubbed sign-in, starts it on seeded databases of its own under `apps/starter/e2e/.data`, and runs the tests in `apps/starter/e2e/tests`. One server is the starter with record scopes laid over its config (`e2e/scoped.ts`), for the tests of what each branch's people see.
 The first run needs the browser: `bunx playwright install chromium`.
 
 To run the React Doctor audit:

@@ -9,6 +9,7 @@ import { objectTable } from '../../src/server/spool'
 import { Store, type StoreShape } from '../../src/server/store/store'
 import { Note, Task } from '../../src/server/store/tables'
 import * as workspace from '../../src/server/workspace'
+import { failure } from '../../src/testing/run'
 import {
   as,
   column,
@@ -69,6 +70,7 @@ test('the world holds both branches, as the server itself sees it', async () => 
     deals: 3,
     depots: 0,
     kits: 0,
+    parts: 0,
     products: 1,
     regions: 0,
     tags: 0,
@@ -121,6 +123,7 @@ test('count: totals are of the scope, on every path that counts', async () => {
     deals: 1,
     depots: 0,
     kits: 0,
+    parts: 0,
     products: 1,
     regions: 0,
     tags: 0,
@@ -132,6 +135,7 @@ test('count: totals are of the scope, on every path that counts', async () => {
     deals: 0,
     depots: 0,
     kits: 0,
+    parts: 0,
     products: 1,
     regions: 0,
     tags: 0,
@@ -508,6 +512,43 @@ test('with nobody signed in, a shared object still answers', async () => {
   expect(column(await unattended(records.listRecords({ objectKey: 'products' })), 'name')).toEqual([
     'Crate',
   ])
+})
+
+test('with nobody signed in, a shared object’s records are read and not changed: the store itself refuses', async () => {
+  const products = objectTable('products')
+  const crate = { where: { id: ids.product } }
+
+  // Each straight at the store, with no line on a timeline to be refused in its place: a tool or
+  // a route that wrote a shared record and nothing else would be this.
+  const writes = [
+    Store.use((store) => Effect.asVoid(store.insert(products, { name: 'Orphan crate' }))),
+    Store.use((store) => Effect.asVoid(store.update(products, crate, { name: 'Crate, renamed' }))),
+    Store.use((store) => Effect.asVoid(store.remove(products, crate))),
+    Store.use((store) => Effect.asVoid(store.lock(products, crate))),
+  ]
+
+  try {
+    for (const write of writes) {
+      const refused = await failure(write)
+      expect(refused._tag).toBe('ScopeRefused')
+      expect(refused.message).toContain("products can't be changed")
+      expect(refused.message).toContain('asSystem')
+    }
+
+    expect(column(await sys(records.listRecords({ objectKey: 'products' })), 'name')).toEqual([
+      'Crate',
+    ])
+
+    // The system's own work says so, and writes.
+    const made = await sys(Store.use((store) => store.insert(products, { name: 'System crate' })))
+
+    expect(
+      await sys(Store.use((store) => store.remove(products, { where: { id: made.id } }))),
+    ).toBe(1)
+  } finally {
+    await sweep('products', 'crate,')
+    await sweep('products', 'Orphan')
+  }
 })
 
 test('a record can’t move to another scope while scoped records point at it, or stay pointed at one it left', async () => {

@@ -127,7 +127,18 @@ and nothing in a tool call's body (which a model writes) can switch one.
   read, and to write only if whoever started the workflow could. It is made for that one
   record: `get`, `update` and `add_note` answer about it and no other record of the scope,
   and `search` and `create`, which reach the rest of the scope, are refused. `describe` and
-  the marketing tools reach no scoped record and work as before.
+  the marketing tools reach no scoped record and work as before. A hook or an automation's
+  handler that an `update` sets off is bound to the same record: see
+  [Extending](extending.md#hooks-and-record-scopes).
+- **With no grant** a call reads shared objects and changes no record, a shared object's
+  included. The change is refused before any hook of yours runs.
+- **Marketing is not written under a grant, or from a chat.** `draft_post`,
+  `save_site_profile`, `post_result` and `save_ads` are refused for a call that carries a
+  grant made for a record: what they write is read by every scope. The marketing workflows
+  (`site_profile`, `publish_<network>`, `ads_<network>`) are started for no record, carry no
+  grant, and answer through them as before. With scopes on, `draft_post` is also refused
+  with no grant at all, which is how the assistant's chat calls it: a person writes the post
+  on the Marketing page.
 - **Whose it is.** A grant is made for the person whose work started the workflow, and is
   refused once that person is off the access list. Each call is given no more than that
   person holds when it is made: if they have lost the record's scope since, the grant is

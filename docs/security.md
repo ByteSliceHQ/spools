@@ -29,34 +29,48 @@ may connect and disconnect an account shared with the team, when its provider sa
 With [`scopes`](configuration.md#scopes) in the config, each record of a scoped object belongs
 to one scope, and a person reaches only the scopes they hold.
 
-| Who                                            | Can do                                                                                                                                                                    |
-| ---------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| A person who holds a scope with a writing role | Read and change that scope's records, and what hangs off them: timeline, tasks, notes, files, sequence runs                                                               |
-| A person whose roles are all read-only         | Read what they hold, and shared objects. Any change is refused: scoped records, shared objects' records, folders and files. They start no action, workflow or sequence    |
-| A person whose role has `all`                  | The same, in every scope                                                                                                                                                  |
-| A person on the access list who holds nothing  | Read shared objects and the shared file library, which are everyone's by the config's own word. They change nothing, and see no scoped record and nobody on the team list |
-| A workflow calling the tool API                | What its signed grant says, and no more than the person who started it holds when the call is made: the one record it was started for. With no grant, no scoped record    |
-| A cron job, a webhook, a script                | Nothing scoped, unless the code that runs says it is the system (`asSystem`)                                                                                              |
+| Who                                            | Can do                                                                                                                                                                                                                                                                                           |
+| ---------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| A person who holds a scope with a writing role | Read and change that scope's records, and what hangs off them: timeline, tasks, notes, files, sequence runs                                                                                                                                                                                      |
+| A person whose roles are all read-only         | Read what they hold, shared objects, Marketing and Integrations. Any change is refused: scoped records, shared objects' records, folders and files, shared views, marketing posts, the team's connections. They start no action, workflow or sequence, and nothing is sent or published for them |
+| A person whose role has `all`                  | The same, in every scope                                                                                                                                                                                                                                                                         |
+| A person on the access list who holds nothing  | Read shared objects, the shared file library, Marketing and Integrations, which are everyone's by the config's own word. They change nothing of the business's, as a read-only person changes nothing, and see no scoped record and nobody on the team list                                      |
+| A workflow calling the tool API                | What its signed grant says, and no more than the person who started it holds when the call is made: the one record it was started for. With no grant, it reads shared objects and changes no record at all                                                                                       |
+| A cron job, a webhook, a script                | Read shared objects. Nothing scoped, and no change to any record, a shared object's included, unless the code that runs says it is the system (`asSystem`)                                                                                                                                       |
 
 **Where it is kept.** In one place, under everything: every store is behind a guard
 (`packages/spools/src/server/store/scope.ts`) that narrows each read, count, change and delete
 to the scopes of whoever the request is for. Pages, search, reports, exports, imports, saved
 views, the assistant's tools and your own extensions all reach the database through it, on
 every database adapter. A record of another scope is not found; it is never "forbidden". With
-nobody said, a scoped table refuses the call, so new code that forgets fails closed. A refusal
+nobody said, a scoped table refuses the call, and so does a change to any record, so new code
+that forgets fails closed. A refusal
 is a failure of its own (`ScopeRefused`), with words for staff, and is never reported as a
 database failure: code that expects one (a unique index keeping one row) doesn't mistake a
 refusal for it.
 
 **What to know.**
 
-- **With Clerk organizations, a scope is the organization's id, and head office has to be
-  named.** A role marked `all` counts only from the organizations listed in `everyScopeFrom`,
-  by id. Without that list nobody reaches every scope, and the server says so when it starts:
-  Clerk's own `org:admin` is held by whoever runs any organization, and whoever creates an
-  organization can give themselves any role in it, so such a role is never taken on an
-  organization's word. Turn organization creation by users off as well. Scopes are keyed by
-  the organization's id (`org_...`) and never by its slug, because an organization's
+- **A scope counts only when it is one of this Spool's.** Whatever a sign-in provider or a
+  resolver says a person holds, a scope gives them something only when it is holdable here:
+  an option of a scoped object's scope field, where that field is a select, and for a field
+  kept as text or as a relation, a scope the resolver lists. This is asked in one place,
+  before anything else is worked out from what a person holds. It matters beyond that
+  scope's own records, because whoever writes some scope may change what is shared:
+  shared objects' records, shared views, the file library, Marketing, the team's
+  connections. A scope nobody defined would otherwise be a way to all of that. With no list,
+  a text or relation scope field has no scopes, nobody holds one, and the server says so
+  when it starts.
+- **With Clerk organizations, the organizations that are scopes have to be named, and so
+  does head office.** At Clerk, unless you have turned it off, anyone can create an
+  organization, and is its admin there. So an organization is a scope only when its id is in
+  `scopesFrom`: a membership in any other gives nothing at all, whatever its role, and such
+  an organization is never listed. Without `scopesFrom` no organization is a scope and
+  nobody holds one, and the server says so when it starts. A role marked `all` counts only
+  from the organizations listed in `everyScopeFrom`, by id, for the same reason: Clerk's own
+  `org:admin` is held by whoever runs any organization. Turning organization creation by
+  users off at Clerk is good housekeeping, and nothing here depends on it. Scopes are keyed
+  by the organization's id (`org_...`) and never by its slug, because an organization's
   administrators can rename its slug, to one that another scope's records were filed under.
   See [Signing in](auth.md#record-scopes).
 - **What a person holds is kept for a minute.** A scope taken away at the provider stops
@@ -115,10 +129,11 @@ refusal for it.
   relation). And nobody changes a record's id.
 - **What can be a scope.** A record can't be given `*` as its scope, by anyone: it stands for
   every scope, and the record's timeline, tasks and notes would be everyone's. A select
-  field's scopes are its options. For a text or relation field, a scope the resolver doesn't
-  list is refused when a record is saved; a resolver of your own that lists none
-  ([Extending](extending.md#scopes-who-holds-what)) is not asked, and then a mistyped scope
-  makes a record only a role marked `all` sees.
+  field's scopes are its options. For a text or relation field they are the ones the
+  resolver lists, and a scope it doesn't list is refused when a record is saved. A resolver
+  of your own that lists none ([Extending](extending.md#scopes-who-holds-what)) leaves such
+  a field with no scopes: nobody holds one, and its records are only there for a role marked
+  `all`.
 - **Records that crossed before scopes were turned on.** A relation that already pointed
   into another scope is left as it is. The related record's title is not shown, filters can't
   ask about it, and a list sorted by that relation sorts the row as one with no related
@@ -137,10 +152,58 @@ refusal for it.
 - **Rows written before scopes were turned on** have no scope and are only there for a role
   with `all`, until `bun run db:scopes` (`spools scopes backfill`) has given them their
   record's. A task or note on no record stays with head office: nothing says whose it was.
+- **Changing which objects are scoped.** Each row that hangs off a record (a line on its
+  timeline, a task, a note, a favourite, its folder, an upload, a sequence run) keeps a copy of
+  its record's scope, and a row on a shared object's record is marked as everyone's. That copy
+  was true when the row was written, so after any change to `scopes.objects` run
+  `bun run db:scopes` again. Until it has run:
+  - _An object that was shared and is now scoped._ Its records are scoped at once. The rows
+    already on them are still marked as everyone's, and that mark is no longer taken at its
+    word: they are out of reach of every scope, their own included, and are only there for a
+    role with `all`. Their folders and files are too, and a sequence run among them is held,
+    not sent. The backfill gives each its record's scope.
+  - _An object that was scoped and is now shared._ Its records are everyone's at once, by the
+    config's own word. The rows already on them stay with the scope they had, read and
+    changed by that scope's people only. The backfill gives them to everyone, as a new row on
+    a shared object's record is.
+  - _An object taken out of the config._ The rows that were on its records keep what they
+    carry: one that has a scope stays that scope's, and one marked as everyone's is only there
+    for a role with `all`. The backfill leaves them as they are.
+  - _A scope field changed for another._ The records take their scope from the new field at
+    once. The rows already on them keep the scope the old field gave. Where the two fields
+    use the same scope names for different records, **this is exposed until the backfill has
+    run**: the people of the scope a row still carries read and change that row, a line on
+    the record's timeline, a task, a note, its folder and the files in it, though the record
+    itself is no longer theirs and they can't open it. The guard can't close this by itself.
+    A row's copy is all it has to go by, and that copy is a scope someone really holds. So
+    change a scope field with the server stopped, or run `bun run db:scopes` in the same
+    deploy, before anyone signs in. The backfill gives every such row its record's scope, and
+    takes away the scope of a row whose record has none.
+  - A server that stays up says at start-up when rows are waiting for the backfill, and in
+    which tables. For rows that carry another scope than their record's it holds a few
+    hundred rows of each table against their records and says so in a line of its own,
+    naming what is exposed. That is a sample: finding none is not proof there are none. A
+    serverless host does not look each time it starts: run the backfill there without being
+    told.
+  - The backfill never leaves a row behind a record that moves beside it. For a row that
+    carries anything but its record's scope it holds the record, reads its scope again, and
+    writes the row in that same transaction, which is how a move itself takes a record's rows
+    with it. A move that is under way is waited for, and a move that comes after waits and
+    takes the rows on.
+  - Synced mail and meetings are lines on a record's timeline, and follow these rules with
+    the rest of it. Which mailbox was read up to where is each person's own and belongs to no
+    record. Marketing posts, ad results and connected accounts hang off no record.
+- **`*` is never a record's scope.** A record that has `*` in its scope field (text typed
+  before scopes were turned on) is a record with no scope: only a role with `all` sees it,
+  and what is hung on it has no scope either. Give it a real one.
 - **Owners and assignees.** A `user` field can name anyone, including someone who can't open
   the record. The pickers only offer people who share the scope.
 - **Saved views are shared by everyone who uses the object**, whatever their scope: a view's
-  name and its filters are seen by all. The titles of records a filter names are not.
+  name and its filters are seen by all. The titles of records a filter names are not. A view
+  everyone shares is renamed, re-filtered, rearranged and deleted only by someone who can
+  change something: a read-only person, and someone who holds nothing, are refused, and so
+  is their resetting a view the config declares. They still sort and filter what is on their
+  own screen, and make, change and delete views only they see.
 - **Files.** The file store knows nothing of scopes, so the CRM checks every folder and file
   it is asked about: a record's folder, and everything under it, is only reached by those who
   reach the record. A file is opened, renamed, moved or deleted through the folder it is in
@@ -152,23 +215,65 @@ refusal for it.
   `APP_SECRET` (HMAC-SHA256, compared in constant time). It states the record's scope, the
   record, who started the work and when it ends: fifteen minutes later unless
   `scopes.grantMinutes` says. The tool API answers a call that carries it about that record
-  only, and refuses it once that person is off the access list. Each time it is used it is
+  only, and refuses it once that person is off the access list. That one record goes with the
+  call into your own code: a hook, a handler or a run target that a change made under a grant
+  sets off reads and changes, through `@swirls/spools/extensions`, that record and no other
+  (`getRecord`, `updateRecord`, its timeline, tasks, notes and folder), and is refused
+  `listRecords`, `createRecord` and the rest that reach further. Code that must reach further
+  says so with `asSystem`. This is what those functions do, not a wall around your code: an
+  extension that goes past them to the server's own modules is working with the grant's whole
+  scope, as it always could. Each time it is used it is
   cut down to what that person holds at that moment: someone who has lost the scope has lost
   the grant with it, and someone who may now only read it has a grant that only reads. As
   with everything a person holds, that is within the minute. Whoever holds a grant has its
   reach until then, so workflows must keep it out of prompts and messages. See
   [Swirls](swirls.md#record-scopes).
-- **Actions, automations and sequences are changes.** Running an action on a record, and
-  anything else that starts a workflow, the app's own handler or an email sequence for it,
-  needs the right to change that record. It is checked before anything is started, so a
-  read-only person's click starts no workflow.
+- **Actions, automations, sequences and email are changes.** Running an action on a record,
+  writing to its email address, and anything else that starts a workflow, the app's own
+  handler or an email sequence for it, needs the right to change that record. It is checked
+  before anything is started or sent, so a read-only person's click starts no workflow and
+  sends no email. The same goes for everything the server does outside its database: the
+  app's `before` hooks run, and the file store is asked to take, move or delete something,
+  only for someone who may make that change, and with nobody said none of it happens. A test
+  reads the server's source for every such place and fails when one is added without saying
+  what settles who may do it (`packages/spools/tests/unit/effects-after-checks.test.ts`).
 - **The assistant.** Its chats must be each person's own, which needs federation with your
   sign-in provider: with a project API key everyone would read everyone's chats, so the
   assistant is refused and says so. And the assistant's record tools are refused in chat,
   because a chat has no way to carry a grant that the model can't relay; see
   [Swirls](swirls.md#record-scopes). Workflows started from a record do carry one.
 - **Marketing, integrations and guides** are not scoped: the Marketing page and its posts
-  are the whole business's.
+  are the whole business's, and everyone on the access list reads them. Changing them is for
+  someone who can change something. A person who can change no record, because their roles
+  are all read-only or because they hold nothing, reads Marketing and Integrations and
+  changes neither: they don't draft, edit, schedule, publish, take back or delete a post,
+  have the website checked or read, or have ad results read again, and they don't connect,
+  replace or disconnect an account the team or a group shares. Each is refused before
+  anything is written, started or sent ("You can look at Marketing, but not change it."),
+  and the pages show them no control for it. What is their own stays theirs: a mailbox or
+  another account of their own, the guides they have seen, their favourites, the views only
+  they see. A post that someone who may scheduled goes out at its time with nobody signed
+  in, as before. A Spool without scopes is as it was: every CRM user does all of this.
+- **Marketing is written by nobody on a record's behalf.** What is on the Marketing page is
+  read by every scope, and by people who hold none. So a call to the tool API under a grant
+  made for one record is refused the tools that write there (`draft_post`,
+  `save_site_profile`, `post_result`, `save_ads`): a workflow that can read one scope's
+  record could otherwise be talked into copying it to where everyone reads, by text on that
+  record's timeline. The marketing workflows that answer through those tools are started for
+  no record and carry no grant. And the assistant drafts no post in a chat: a chat's call
+  can't say whose draft it would be, and the person chatting may be one who can change
+  nothing. A person writes it on the Marketing page.
+- **A credential is not bound to a record.** `getAccessToken` and `findConnections` in
+  `@swirls/spools/extensions` answer a hook that runs under a grant made for one record as
+  they answer any other. A hook that a workflow's write-back sets off is where an app sends
+  a changed record to the books, and a token for another service is no way into the CRM's
+  records. What your code sends with it is your code's to decide.
+- **What a refusal gives away.** A record that can't be deleted or moved says why, and the
+  reason can be records its reader can't see: "deals of a branch you can't change point at
+  it", "it is linked to contacts of a branch you can't change", "parts need it". So someone
+  who may change a record learns that some record of that kind, out of their reach, points at
+  it. That is all they learn: never how many, which, or of which scope. It is kept on purpose.
+  The alternative is a delete that fails with no reason, which nobody could act on.
 - **Connections are shared across scopes, and a group is not a scope.** An account connected
   on the Integrations page is used the same way whatever scope a person works in: a
   teammate's own by that teammate, one shared with the team or with a group by everyone on
@@ -181,12 +286,21 @@ refusal for it.
 - **Read-only people are shown no edit controls.** Someone who writes nothing gets no
   buttons to add, import or delete records, no editing in a table cell, a board card or a
   record's details, no record actions, and nothing to add a task, a note, a logged call or an
-  email, or to upload, rename, move or delete a file. Someone who writes some scopes and only
-  reads others gets them record by record. This is the page being tidy, not the rule: the
-  server refuses each change itself, and says why, whatever a page shows. Starring a favourite
-  is a person's own and stays, and so do saved views, which are shared by everyone.
-- **Every store is tested.** The scope tests run on PGlite, on Postgres through Effect SQL
-  and through Prisma, in CI. The ones that set two changes against each other (a move and a
+  email, or to upload, rename, move or delete a file. Nor anything to rename, rearrange or
+  delete a view everyone shares: they are offered "Save as my view" instead. Someone who
+  writes some scopes and only reads others gets them record by record. This is the page being
+  tidy, not the rule: the server refuses each change itself, and says why, whatever a page
+  shows. Starring a favourite is a person's own and stays, and so are the views only they see.
+- **A record others must have.** A `required` relation is kept by the database (`ON DELETE
+  RESTRICT`): the record it points at can't be deleted while any record needs it. Staff are
+  told so in words ("This product can't be deleted while parts need it"), with or without
+  scopes, and not shown the database's own, which name its foreign key.
+- **Every store is tested, and so is a browser.** The scope tests run on PGlite, on Postgres through Effect SQL
+  and through Prisma, in CI. The browser tests run the starter with scopes laid over its
+  config and two branches' records: lists, search, relation pickers, a record's linked
+  records, notes, tasks and files, the address of another branch's record, a read-only
+  person's page and a change sent past it, and head office switching branch and moving a
+  record. The ones that set two changes against each other (a move and a
   new link, a delete and a new link, for relations and for many-to-many links) run as two
   connections on a real Postgres, and so does one that sets changes holding the same records
   from different ends against each other. A database

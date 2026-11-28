@@ -7,6 +7,8 @@ import {
   accessFrom,
   DEFAULT_GRANT_MINUTES,
   EVERY_SCOPE,
+  everyonesNow,
+  holdableScopes,
   NO_ACCESS,
   type ScopeAccess,
   type ScopeGrant,
@@ -23,6 +25,7 @@ import {
   type ExtensionError,
   fromHook,
   Invalid,
+  ScopeRefused,
   type Timeout,
 } from './runtime/errors'
 import { crmConfig, objectTable, spool } from './spool'
@@ -110,6 +113,56 @@ export class Scopes extends Context.Service<
       }),
     ).pipe(Layer.provide(inner))
 
+  /**
+   * The same answers, with only the scopes there are in this Spool
+   * (`holdableScopes` in src/crm/scopes.ts): a scope a person holds counts
+   * only when it is one, and the list is only of those. Every resolver is
+   * behind this (runtime/app.ts), so nothing downstream has to ask again, and a
+   * scope someone got themselves handed at the sign-in provider (an
+   * organization they created) gives them nothing: not its own records, of
+   * which there are none, and not the right to change what is shared, which
+   * goes to whoever writes some scope. A role that reaches every scope is not a
+   * scope's, and counts as the resolver says: where it may be held from is the
+   * resolver's to keep (`everyScopeFrom` for Clerk).
+   */
+  static readonly holdable = (inner: Layer.Layer<Scopes>) =>
+    Layer.effect(
+      Scopes,
+      Effect.gen(function* () {
+        const scopes = yield* Scopes
+
+        return Scopes.of({
+          grants: Effect.fn('Scopes.holdable.grants')(function* (user) {
+            const roles = crmConfig().scopes?.roles ?? {}
+            const granted = yield* scopes.grants(user)
+            const everywhere = (role: string) => Object.hasOwn(roles, role) && roles[role]?.all
+
+            // Nothing to ask the list about when every grant is head office's, or there are none.
+            if (granted.every((grant) => everywhere(grant.role))) {
+              return granted
+            }
+
+            const listed = yield* scopes.list
+
+            const holdable = holdableScopes(
+              crmConfig(),
+              listed.map((each) => each.key),
+            )
+
+            return granted.filter((grant) => everywhere(grant.role) || holdable(grant.scope))
+          }),
+          list: Effect.map(scopes.list, (listed) => {
+            const holdable = holdableScopes(
+              crmConfig(),
+              listed.map((each) => each.key),
+            )
+
+            return listed.filter((each) => holdable(each.key))
+          }),
+        })
+      }),
+    ).pipe(Layer.provide(inner))
+
   /** These people hold these scopes, by user id, and nobody else holds any (tests, the development sign-in). */
   static readonly layerTest = (
     holding:
@@ -144,28 +197,79 @@ export const scopeOnly = (scope: string | null): ScopeAccess =>
 
 /**
  * Refuses a change the person can't make, before anything else is done about
- * it: the app's `before` hooks run only for a change that can go ahead. The
- * store refuses it too; this is so a hook has no side effect on one that
- * can't. `record` is the record being changed, or nothing for a new one.
+ * it: the app's `before` hooks run, a workflow starts and an email is sent
+ * only for a change that can go ahead. The store refuses it too; this is so
+ * nothing outside the database has happened by then. `record` is the record
+ * being changed, or nothing for a new one, and `values` what the change says:
+ * a scope it names (a new record's, or the one a record is moved to) has to be
+ * one the person may write as well.
+ *
+ * With nobody said it refuses, as the store does for every record, a shared
+ * object's included: work with nobody signed in says it is the system's
+ * (`asSystem`), or carries a grant.
  */
 export const mustWrite = Effect.fn('scopes.mustWrite')(function* (
   objectKey: string,
   record?: CrmRecord,
+  values?: RecordInput,
 ) {
-  const access = scopesOn() ? yield* CurrentAccess : null
+  if (!scopesOn()) {
+    return undefined
+  }
 
-  // With nobody said, the store refuses: there is nothing to add here.
-  if (!access || access.write === 'all') {
+  const access = yield* CurrentAccess
+
+  if (!access) {
+    return yield* new ScopeRefused({
+      message: `Nothing said whose work this is, so ${objectKey} can't be changed. Work with nobody signed in runs inside asSystem(...), or carries a grant.`,
+    })
+  }
+
+  if (access.write === 'all') {
     return undefined
   }
 
   const scope = record ? recordScope(objectKey, record) : null
   const writes = scope === null ? access.write.length > 0 : access.write.includes(scope)
 
-  return writes
-    ? undefined
-    : yield* new Invalid({ message: 'You can look at these records, but not change them.' })
+  if (!writes) {
+    return yield* new Invalid({ message: 'You can look at these records, but not change them.' })
+  }
+
+  const marker = Object.hasOwn(crmConfig().objects, objectKey)
+    ? objectTable(objectKey).scope
+    : undefined
+
+  const named = marker?.kind === 'own' && values ? values[marker.column] : undefined
+
+  // What the scope may be is the store's to say ("*", a value the field doesn't offer). Here it
+  // is only whether a scope the store would take is one this person may write.
+  if (Predicate.isString(named) && named !== '' && named !== scope && offered(objectKey, named)) {
+    const label = (crmConfig().scopes?.label ?? 'scope').toLowerCase()
+
+    return access.write.includes(named)
+      ? undefined
+      : yield* new Invalid({
+          message: record
+            ? `You can't move records to that ${label}.`
+            : `You can't add records to that ${label}.`,
+        })
+  }
+
+  return undefined
 })
+
+/** Whether a value could be a record's scope at all: not "*", and one of the options when the scope field is a select. */
+const offered = (objectKey: string, scope: string): boolean => {
+  const crm = crmConfig()
+  const fieldKey = crm.scopes?.objects[objectKey]
+  const field = fieldKey === undefined ? undefined : crm.objects[objectKey]?.fields[fieldKey]
+
+  return (
+    scope !== EVERY_SCOPE &&
+    (field?.type !== 'select' || field.options.some((option) => option.value === scope))
+  )
+}
 
 /**
  * Refuses a scope for a record that the resolver doesn't list: a mistyped key
@@ -204,6 +308,60 @@ export const mustBeScope = Effect.fn('scopes.mustBeScope')(function* (
     : yield* new Invalid({
         message: `There is no ${(crmConfig().scopes?.label ?? 'scope').toLowerCase()} "${scope}".`,
       })
+})
+
+/**
+ * What to say at start-up when an object's scope is kept in a text or relation
+ * field and no scope is listed: the config names none for such a field, so
+ * nobody holds one, and its records are only there for a role that reaches
+ * every scope. Null when there is nothing to say.
+ */
+export const unlistedNotice = (listed: number): string | null => {
+  const crm = crmConfig()
+
+  const open = Object.entries(crm.scopes?.objects ?? {}).flatMap(([objectKey, fieldKey]) =>
+    crm.objects[objectKey]?.fields[fieldKey]?.type === 'select' ? [] : [objectKey],
+  )
+
+  return open.length > 0 && listed === 0
+    ? `[scopes] No scope is listed, and the scope of ${open.join(', ')} is kept in a text or relation field, which names none: nobody holds one of theirs. List the scopes there are (clerk({ scopesFrom }), devAuth({ scopes: { list } }), or "list" in your own scopes resolver).`
+    : null
+}
+
+/** Says so at start-up. A resolver that can't be asked (the provider is down) is not this check's to report. */
+export const reportUnlisted = Effect.fn('scopes.reportUnlisted')(function* () {
+  if (!scopesOn()) {
+    return
+  }
+
+  const listed = yield* (yield* Scopes).list.pipe(Effect.orElseSucceed((): ScopeInfo[] => []))
+  const notice = unlistedNotice(listed.length)
+
+  if (notice !== null) {
+    yield* Effect.logWarning(notice)
+  }
+})
+
+/**
+ * Whether whoever this work is for can change nothing at all, in a Spool with
+ * record scopes: a read-only role, or nobody's role. False when nobody is said
+ * (a schedule's tick, a workflow's answer): there is no person to ask about.
+ */
+export const changesNothing = Effect.map(
+  CurrentAccess,
+  (access) => scopesOn() && !!access && access.write !== 'all' && access.write.length === 0,
+)
+
+/**
+ * Refuses a change to what is no record's (a marketing post, a connection the
+ * team shares) for a person who can change nothing. A role says what someone
+ * may do with records, and someone who may change none of them changes nothing
+ * else of the business's either: they read Marketing and Integrations, and
+ * every write and everything sent out from there is refused before it
+ * happens, in `said`'s words. Nothing to check in a Spool without scopes.
+ */
+export const mustChange = Effect.fn('scopes.mustChange')(function* (said: string) {
+  return (yield* changesNothing) ? yield* new Invalid({ message: said }) : undefined
 })
 
 /** Whether this Spool has scopes at all (`scopes` in crm.config.json). */
@@ -460,15 +618,37 @@ export const withGrant =
       Effect.provideService(CurrentRecord, grant.record),
     )
 
-/** The scope of a record of an object, as its row holds it: null for a shared object's, and for one with none. */
+/**
+ * The scope of a record of an object, as its row holds it: null for a shared
+ * object's, and for one with none. "*" is none: it stands for every scope, and
+ * no record is filed under it (`ownScope` in store/scope.ts).
+ */
 export const recordScope = (objectKey: string, record: CrmRecord) => {
   const marker = Object.hasOwn(crmConfig().objects, objectKey)
     ? objectTable(objectKey).scope
     : undefined
 
   const value = marker?.kind === 'own' ? record[marker.column] : null
-  return Predicate.isString(value) && value !== '' ? value : null
+  return Predicate.isString(value) && value !== '' && value !== EVERY_SCOPE ? value : null
 }
+
+/** What a row that hangs off a record says of itself: its scope, and the record it is on. */
+type Hung = {
+  readonly scope: string | null
+  readonly objectKey: string | null
+  readonly recordId: string | null
+}
+
+/**
+ * The scope a hanging row is to be taken as belonging to. Its own, unless that
+ * is "*" on a record of an object that is no longer shared (`everyonesNow` in
+ * src/crm/scopes.ts): such a row has no scope anyone can be given it by, as a
+ * row written before scopes were turned on has none, until the backfill.
+ */
+export const hungScope = (row: Hung): string | null =>
+  row.scope === EVERY_SCOPE && !everyonesNow(crmConfig(), row.objectKey, row.recordId)
+    ? null
+    : row.scope
 
 /**
  * The grant a workflow started for a record is handed: the record's scope, to

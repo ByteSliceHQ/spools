@@ -3,7 +3,9 @@ import { z } from 'zod'
 
 import { cleanFilters, cleanSort, type Filters, type Sort, SYSTEM_COLUMNS } from '../crm/filters'
 import { countMatching, listRecords } from './records'
-import { NotFound } from './runtime/errors'
+import { CurrentAccess } from './runtime/access'
+import { Invalid, NotFound } from './runtime/errors'
+import { scopesOn } from './scopes'
 import { crmConfig, getObject } from './spool'
 import { asc } from './store/query'
 import { Store } from './store/store'
@@ -166,6 +168,25 @@ export const resolveViews = Effect.fn('views.resolveViews')(function* (
   return views
 })
 
+/**
+ * Refuses a change to a view everyone shares, for someone who can change
+ * nothing (record scopes: a read-only role, or nobody's role at all). A shared
+ * view is what every scope's people open a list with: its name, its filters and
+ * its being there are not a reader's to change. A view only its maker sees is
+ * theirs, as a favourite is, and stays theirs to make, change and delete.
+ * Nothing to check in a Spool without scopes, or for the server's own work.
+ */
+const mustShare = Effect.fn('views.mustShare')(function* (own: boolean) {
+  const access = scopesOn() ? yield* CurrentAccess : null
+
+  return own || !access || access.write === 'all' || access.write.length > 0
+    ? undefined
+    : yield* new Invalid({
+        message:
+          'You can look at these records, but not change the views everyone shares. Save a view only you see instead.',
+      })
+})
+
 /** Merge a change into a view and persist it. Config views get an override row. */
 export const saveView = Effect.fn('views.saveView')(function* (
   objectKey: string,
@@ -181,7 +202,11 @@ export const saveView = Effect.fn('views.saveView')(function* (
     ),
   )
 
-  const { label, ...settingsPatch } = patch
+  // Other people's private views were left out above: one that is private here is this person's own.
+  yield* mustShare(view.source === 'saved' && view.settings.private === true)
+
+  // Whether a view is private is settled when it is made: a change never makes one everyone's.
+  const { label, private: _private, ...settingsPatch } = patch
 
   const settings = JSON.stringify(
     sanitise(objectKey, { ...view.settings, ...settingsPatch }, view.type),
@@ -224,6 +249,8 @@ export const createView = Effect.fn('views.createView')(function* (
   },
   userId: string,
 ) {
+  yield* mustShare(input.private === true)
+
   const source = input.copyFrom
     ? (yield* resolveViews(objectKey, userId)).find((v) => v.id === input.copyFrom)
     : undefined
@@ -265,6 +292,10 @@ export const deleteView = Effect.fn('views.deleteView')(function* (
       () => new NotFound({ what: 'View' }),
     ),
   )
+
+  // A private view that got this far is this person's own. Anything else is everyone's, a
+  // config view's override row included.
+  yield* mustShare(!!saved && parse(saved.settings).private === true)
 
   // A saved view goes; a config view loses its override row, which puts it back as the config says.
   yield* store.remove(SavedView, { where: saved ? { id: viewId } : { objectKey, key: viewId } })

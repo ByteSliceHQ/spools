@@ -1,6 +1,6 @@
 import { Effect, Predicate, Schema } from 'effect'
 
-import { carrying, CurrentAccess, CurrentPerson } from './access'
+import { carrying, CurrentAccess, CurrentPerson, CurrentRecord } from './access'
 
 /**
  * The failures staff can see. Each one's `message` is written for the person
@@ -147,12 +147,15 @@ export const fromHook = <A>(
   call: () => A | PromiseLike<A>,
 ): Effect.Effect<Awaited<A>, ExtensionError> =>
   // The app's code calls back in through `@swirls/spools/extensions`: what it does there is
-  // done with the access of whoever called it, and nothing more (access.ts).
-  Effect.flatMap(Effect.all([CurrentAccess, CurrentPerson]), ([access, person]) =>
-    Effect.tryPromise({
-      try: async (): Promise<Awaited<A>> => await carrying(access, call, person),
-      catch: (cause) => new ExtensionError({ hook, cause }),
-    }),
+  // done with the access of whoever called it, about the one record a grant bound that access
+  // to, and nothing more (access.ts).
+  Effect.flatMap(
+    Effect.all([CurrentAccess, CurrentPerson, CurrentRecord]),
+    ([access, person, record]) =>
+      Effect.tryPromise({
+        try: async (): Promise<Awaited<A>> => await carrying(access, call, person, record),
+        catch: (cause) => new ExtensionError({ hook, cause }),
+      }),
   )
 
 /**

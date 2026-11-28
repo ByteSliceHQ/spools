@@ -5,9 +5,11 @@ import { Effect, Layer } from 'effect'
 import { toolsHandlers } from '../../src/api/tools'
 import type { ScopeAccess } from '../../src/crm/scopes'
 import { runTarget } from '../../src/server/actions'
+import * as api from '../../src/server/extension-api'
 import * as records from '../../src/server/records'
 import { Agents } from '../../src/server/runtime/agents'
 import { Auth } from '../../src/server/runtime/auth'
+import { fromHook } from '../../src/server/runtime/errors'
 import {
   GRANT_HEADER,
   grantFor,
@@ -28,6 +30,7 @@ import {
   northIn,
   people,
   scopedWorld,
+  sightings,
   southIn,
   sys,
   TOOL_TOKEN,
@@ -73,6 +76,22 @@ const nina = async () => {
   }
 
   return found
+}
+
+/**
+ * What the app's own code gets when the framework calls it for work done under
+ * a grant: its answer as text, or why it was refused.
+ */
+const withGrantOf = async (grant: string, work: () => Promise<unknown>): Promise<string> => {
+  const stated = await sys(openGrant(grant))
+
+  if (!stated) {
+    throw new Error('Not a grant this server signed')
+  }
+
+  return unattended(withGrant(stated)(fromHook('probe', work))).then(String, (error: unknown) =>
+    error instanceof Error ? error.message : String(error),
+  )
 }
 
 /** How long a grant has left, in minutes, as it says itself. */
@@ -148,7 +167,31 @@ test('a grant made for one record reaches that record, and no other of its scope
   try {
     expect((await call('get', mine, grant)).ok).toBe(true)
     expect((await call('add_note', { ...mine, body: 'Bound note' }, grant)).ok).toBe(true)
+    sightings.length = 0
     expect((await call('update', { ...mine, values: { status: 'lead' } }, grant)).ok).toBe(true)
+
+    // The update set off the automation on contacts.updated, which runs a handler of the app's.
+    // Its code works under the same grant: it reads the record it was run for, and is not given
+    // the rest of the scope, as the tool call that caused it was not.
+    expect(sightings.map((s) => s.where)).toEqual(['handler:contacts.updated'])
+    expect(sightings[0]?.own).toBe('Nina Alder')
+    expect(sightings[0]?.contacts).toEqual([])
+    expect(sightings[0]?.refused).toContain('one record')
+
+    // And writes nowhere else, through the same functions.
+    const elsewhere = await withGrantOf(grant, () =>
+      api.updateRecord('contacts', ids.north.cross, { status: 'customer' }, null),
+    )
+
+    expect(elsewhere).toContain('one record')
+
+    // Unless the app's code says it is the system's work, which lifts the one record with the scope.
+    expect(
+      await withGrantOf(grant, () =>
+        api.asSystem(() => api.countMatching({ objectKey: 'contacts' })),
+      ),
+    ).toBe('3')
+
     // What the objects are is the config, not a record.
     expect((await call('describe', {}, grant)).ok).toBe(true)
 

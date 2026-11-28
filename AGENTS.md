@@ -96,7 +96,17 @@ In the rest of this file `P` is `packages/spools/src`, and a path that starts wi
   scopes of whoever the request is for (`CurrentAccess`). Don't work around it: code with
   nobody signed in (a cron route, a schedule, a script) runs inside `asSystem(...)` or it is
   refused a scoped table, and a new store method doesn't build until it says what it does
-  about scopes. The file store is checked separately, in `P/server/files.ts`. A control that
+  about scopes. The file store is checked separately, in `P/server/files.ts`. Anything the
+  server does outside its database (an email, a workflow, the app's own code, the file store)
+  comes after the check that says who may: `mustWrite` in `P/server/scopes.ts` for a record,
+  `folderInReach` for a folder. `packages/spools/tests/unit/effects-after-checks.test.ts`
+  lists every such place and fails for one that is new or checks late. A row that hangs off a
+  record carries a copy of its record's scope, which is stale after a change to
+  `scopes.objects` until `spools scopes backfill` (`P/server/scope-backfill.ts`). A scope a
+  resolver says someone holds counts only when it is one of this Spool's (`holdableScopes` in
+  `P/crm/scopes.ts`; every resolver is behind `Scopes.holdable`), and someone who can change
+  no record changes nothing that is the whole business's either: a write to Marketing or to a
+  shared connection starts with `mustChange` (`P/server/scopes.ts`). A control that
   changes something is shown by `useWriteReach()` (`P/crm/ui/write-reach.ts`; the rules are
   `writeReach` in `P/crm/scopes.ts`), so whoever can't make a change isn't offered it. That is
   for the page's sake only: the guard is what refuses.
@@ -166,7 +176,7 @@ bun run check:package      # builds and packs the packages, makes a new Spool fr
 bun run changeset
 ```
 
-`bun run test:e2e` runs the browser tests (Playwright, Chromium) in `apps/starter/e2e/tests` against the stubbed-sign-in build, on seeded databases of their own; it is not part of `verify`, and CI runs it as the `e2e` job.
+`bun run test:e2e` runs the browser tests (Playwright, Chromium) in `apps/starter/e2e/tests` against the stubbed-sign-in build, on seeded databases of their own; it is not part of `verify`, and CI runs it as the `e2e` job. One of its servers is the starter with record scopes laid over its config (`e2e/scoped.ts`, seeded by `e2e/seed-scoped.ts`, tests in `scopes.e2e.ts`); a test is one of its people by the `e2e_as` cookie.
 The first run needs `bunx playwright install chromium`. When a page's roles, labels or wording change, change the tests that read them.
 
 In `apps/starter`:

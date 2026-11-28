@@ -2,7 +2,7 @@ import { describe, expect, test } from 'bun:test'
 
 import { Effect, Layer } from 'effect'
 
-import { everyScopeUnnamed, toGrants } from '../../src/adapters/auth/clerk/server'
+import { everyScopeUnnamed, scopesUnnamed, toGrants } from '../../src/adapters/auth/clerk/server'
 import { crmConfigSchema } from '../../src/crm/config-schema'
 import { createMemory } from '../../src/crm/memory'
 import {
@@ -383,6 +383,7 @@ describe('Clerk organizations as record scopes', () => {
           { role: 'viewer', organization: { id: 'org_3', slug: 'south', name: 'South' } },
         ],
         { roles: [], from: [] },
+        ['org_1', 'org_2', 'org_3'],
       ),
     ).toEqual([
       { scope: 'org_1', role: 'member' },
@@ -391,13 +392,40 @@ describe('Clerk organizations as record scopes', () => {
     ])
   })
 
+  test('only the organizations named are scopes: one a person made for themselves gives nothing', () => {
+    const memberships = [
+      { role: 'org:viewer', organization: { id: 'org_1', slug: 'north', name: 'North' } },
+      // Made at Clerk by the person themselves, who is its admin.
+      { role: 'org:admin', organization: { id: 'org_mine', slug: 'mine', name: 'Mine' } },
+      { role: 'org:member', organization: { id: 'org_also_mine', slug: null, name: 'Also mine' } },
+    ]
+
+    const roles = {
+      viewer: { write: false, all: false },
+      member: { write: true, all: false },
+      admin: { write: true, all: false },
+    }
+
+    const grants = toGrants(memberships, { roles: [], from: [] }, ['org_1'])
+    expect(grants).toEqual([{ scope: 'org_1', role: 'viewer' }])
+    // They read North, as they did, and write nothing: not their own organization, and so nothing shared.
+    expect(accessFrom(roles, grants, null)).toEqual({ read: ['org_1'], write: [], active: null })
+
+    // With none named no organization is a scope, and the server says so when it starts.
+    expect(toGrants(memberships, { roles: [], from: [] }, [])).toEqual([])
+    expect(scopesUnnamed([])).toContain('no organization is a scope')
+    expect(scopesUnnamed(['org_1'])).toBeNull()
+  })
+
   test('a slug is never the scope: renaming an organization to another’s slug takes nothing over', () => {
     // Whoever administers org_9 has renamed its slug to the one North's records were known by.
     const renamed = [
       { role: 'org:member', organization: { id: 'org_9', slug: 'north', name: 'North' } },
     ]
 
-    expect(toGrants(renamed, { roles: [], from: [] })).toEqual([{ scope: 'org_9', role: 'member' }])
+    expect(toGrants(renamed, { roles: [], from: [] }, ['org_9'])).toEqual([
+      { scope: 'org_9', role: 'member' },
+    ])
   })
 })
 
@@ -423,13 +451,15 @@ describe('Clerk: roles that reach every scope', () => {
   test('count only from the organizations named', () => {
     const only = { roles: ['headOffice'], from: ['org_1'] }
 
-    expect(toGrants(memberships, only)).toEqual([
+    expect(toGrants(memberships, only, ['org_2'])).toEqual([
       { scope: 'org_1', role: 'headOffice' },
       { scope: 'org_2', role: 'member' },
     ])
 
     // With the made-up organization alone, the role gives nothing.
-    expect(toGrants(memberships.slice(1), only)).toEqual([{ scope: 'org_2', role: 'member' }])
+    expect(toGrants(memberships.slice(1), only, ['org_2'])).toEqual([
+      { scope: 'org_2', role: 'member' },
+    ])
   })
 
   test('with no organization named, no membership gives one: Clerk’s own admin of any organization is not head office', () => {
@@ -441,7 +471,7 @@ describe('Clerk: roles that reach every scope', () => {
       { role: 'org:member', organization: { id: 'org_8', slug: 'south', name: 'South' } },
     ]
 
-    const grants = toGrants(anyAdmin, { roles: ['admin'], from: [] })
+    const grants = toGrants(anyAdmin, { roles: ['admin'], from: [] }, ['org_7', 'org_8'])
     expect(grants).toEqual([{ scope: 'org_8', role: 'member' }])
 
     expect(accessFrom(roles, grants, null)).toEqual({
@@ -451,7 +481,9 @@ describe('Clerk: roles that reach every scope', () => {
     })
 
     // And the same when the organizations are named and this isn't one of them.
-    expect(toGrants(anyAdmin, { roles: ['admin'], from: ['org_1'] })).toEqual(grants)
+    expect(toGrants(anyAdmin, { roles: ['admin'], from: ['org_1'] }, ['org_7', 'org_8'])).toEqual(
+      grants,
+    )
   })
 
   test('the server says at start-up when nobody can hold a role that reaches every scope', () => {

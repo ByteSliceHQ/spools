@@ -155,7 +155,7 @@ export const createRecord = Effect.fn('service.createRecord')(function* (
   options: { summary?: string; automations?: boolean } = {},
 ) {
   // Before the app's hook: it runs only for a change that can go ahead.
-  yield* mustWrite(objectKey)
+  yield* mustWrite(objectKey, undefined, values)
 
   const next =
     (yield* fromHook('beforeCreate', () => hooks().beforeCreate?.({ objectKey, values, actor }))) ??
@@ -242,7 +242,7 @@ export const updateRecord = Effect.fn('service.updateRecord')(function* (
     return null
   }
 
-  yield* mustWrite(objectKey, before)
+  yield* mustWrite(objectKey, before, values)
 
   const next =
     (yield* fromHook('beforeUpdate', () =>

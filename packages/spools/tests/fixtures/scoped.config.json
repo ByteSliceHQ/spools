@@ -282,6 +282,30 @@
         }
       ]
     },
+    "parts": {
+      "label": "Part",
+      "labelPlural": "Parts",
+      "titleField": "name",
+      "fields": {
+        "name": {
+          "type": "text",
+          "required": true
+        },
+        "product": {
+          "type": "relation",
+          "to": "products",
+          "required": true
+        }
+      },
+      "views": [
+        {
+          "id": "all",
+          "label": "All parts",
+          "type": "table",
+          "columns": ["name", "product"]
+        }
+      ]
+    },
     "regions": {
       "label": "Region",
       "labelPlural": "Regions",

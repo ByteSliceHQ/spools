@@ -1,4 +1,5 @@
 import { Effect } from 'effect'
+import { z } from 'zod'
 
 import {
   activityTable,
@@ -11,9 +12,13 @@ import {
 import type { Filters, Sort } from '../crm/filters'
 import { LINKS_EXPORT, LINKS_SEPARATOR } from '../crm/links'
 import { hasProbabilities, weighted } from '../crm/options'
+import { textToHtml } from './email'
+import { sendFromMailbox } from './mailbox'
 import {
   addActivity,
   type CrmValue,
+  emailSummary,
+  getRecord,
   listRecords,
   recordTitlesOf,
   refreshStats,
@@ -21,11 +26,20 @@ import {
   relatedRecord,
   valueText,
 } from './records'
-import type { DatabaseError, ScopeRefused, Timeout } from './runtime/errors'
+import { Email } from './runtime/email'
+import {
+  type DatabaseError,
+  Invalid,
+  NotFound,
+  type ScopeRefused,
+  type Timeout,
+} from './runtime/errors'
+import { mustWrite } from './scopes'
 import { crmConfig, getObject } from './spool'
 import { and, asc, desc, gte, isNull, lt, oneOf, or } from './store/query'
 import { Store } from './store/store'
 import { Activity, Favorite, Note, Task } from './store/tables'
+import type { CrmUser } from './users'
 
 /**
  * Workspace features that sit beside records: tasks, notes, favourites, reports
@@ -303,6 +317,91 @@ export const logActivity = (input: LogActivityInput, user: { id: string; name: s
     occurredAt: input.occurredAt ?? new Date(),
     outcome: input.outcome ?? null,
   })
+
+// ── One-to-one email ────────────────────────────────────────────────────────
+
+export type RecordEmailInput = {
+  objectKey: string
+  recordId: string
+  /** The email field of the record the message goes to. */
+  field: string
+  subject: string
+  body: string
+  /** Which of their mailboxes to send from, when the teammate has more than one. */
+  from?: { provider: 'google' | 'microsoft'; accountEmail: string } | undefined
+}
+
+/** What an email field must at least hold to be written to. */
+const emailAddress = z.string()
+
+/**
+ * Send a one-to-one email to a record's address and keep it on the timeline.
+ * An email to a record's address is a change to that record: it is sent only
+ * for someone who may change it (`mustWrite`), and that is settled before
+ * anything is sent. The line on the timeline is written afterwards, and by
+ * then it is too late to refuse: the message has gone.
+ */
+export const sendRecordEmail = Effect.fn('workspace.sendRecordEmail')(function* (
+  input: RecordEmailInput,
+  user: CrmUser,
+) {
+  const obj = getObject(input.objectKey)
+
+  if (obj.fields[input.field]?.type !== 'email') {
+    return yield* new Invalid({ message: 'Not an email field' })
+  }
+
+  const record = yield* getRecord(input.objectKey, input.recordId)
+
+  if (!record) {
+    return yield* new NotFound({ what: 'Record' })
+  }
+
+  // Before any mailbox or provider is asked for anything.
+  yield* mustWrite(input.objectKey, record)
+  const to = emailAddress.safeParse(record[input.field]).data
+
+  if (to === undefined || !to.includes('@')) {
+    return yield* new Invalid({ message: 'This record has no email address' })
+  }
+
+  const message = { to, subject: input.subject, text: input.body, html: textToHtml(input.body) }
+  // From one of the teammate's own mailboxes when one may send, so it sits in
+  // their Sent folder; otherwise through the app's email provider.
+  let fallback: string | undefined
+
+  const from = yield* sendFromMailbox(user, message, input.from).pipe(
+    Effect.catchTag('MailboxError', (error) =>
+      Effect.sync(() => {
+        fallback = error.message
+        return null
+      }),
+    ),
+  )
+
+  const sent = from ? true : (yield* Email.use((email) => email.send(message))).sent
+
+  yield* addActivity({
+    objectKey: input.objectKey,
+    recordId: input.recordId,
+    kind: 'email',
+    summary: sent
+      ? emailSummary('sent', input.subject)
+      : `drafted an email (email is not configured, so it was not sent): ${input.subject}`,
+    body: input.body,
+    actor: user.name,
+    actorId: user.id,
+    outcome: sent ? 'sent' : 'not_sent',
+  })
+
+  return {
+    sent,
+    /** The teammate's own address when it went from their mailbox. */
+    from: from?.accountEmail ?? null,
+    /** Why their mailbox wasn't used, when it should have been. */
+    fallback: fallback ?? null,
+  }
+})
 
 const ACTIVITY_REPORT_LIMIT = 20_000
 

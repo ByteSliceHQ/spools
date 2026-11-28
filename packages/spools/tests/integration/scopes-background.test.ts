@@ -871,7 +871,7 @@ test('a read-only person starts nothing: a target is refused before it runs, not
   }
 })
 
-test('the backfill gives a scope only to a row that still has none: a row moved meanwhile keeps where it went', async () => {
+test('the backfill never puts a row back where its record has moved from: a record that moves while it runs keeps its rows', async () => {
   const values = { name: 'Alder backfilled', branch: 'north' }
   const id = (await sys(records.createRecord('contacts', values, 'seed'))).id
 
@@ -889,8 +889,8 @@ test('the backfill gives a scope only to a row that still has none: a row moved 
   const scopeOf = async () =>
     (await sys(Store.use((store) => store.first(Note, { where: { id: note.id } }))))?.scope
 
-  // A store that, the moment the backfill has read the record's scope, does what a record
-  // moving South at that moment does: gives the note the scope the record went to.
+  // A store that, the moment the backfill has read the record's scope, moves the record South:
+  // the move takes the note with it.
   let moved = false
 
   const movedMeanwhile = Layer.effect(
@@ -908,7 +908,7 @@ test('the backfill gives a scope only to a row that still has none: a row moved 
               }
 
               moved = true
-              return real.update(Note, { where: { id: note.id } }, { scope: 'south' })
+              return real.update(objectTable('contacts'), { where: { id } }, { branch: 'south' })
             }),
           ),
       })
@@ -926,8 +926,10 @@ test('the backfill gives a scope only to a row that still has none: a row moved 
     await installWorld({ store: movedMeanwhile })
     await sys(backfillScopes())
     expect(moved).toBe(true)
-    // The backfill read "north" for the record. It must not put that over what the move wrote.
+    // The backfill read "north" for the record. It holds the record and reads it again before
+    // it writes, so it finds the record gone South, and the note with it.
     expect(await scopeOf()).toBe('south')
+    expect((await sys(records.getRecord('contacts', id)))?.branch).toBe('south')
   } finally {
     await installWorld()
     await sys(Store.use((store) => store.remove(Note, { where: { id: note.id } })))

@@ -62,6 +62,9 @@ export function ObjectList(): ReactNode {
   const [menu, setMenu] = useState<'io' | 'save' | null>(null)
   // Which controls that add or delete records this person is shown.
   const reach = useWriteReach()
+  // A view everyone shares is changed only by someone who can change something. A view only
+  // its maker sees is theirs, whatever they can write.
+  const ownView = reach.any || view.settings.private === true
 
   // What is on screen differs from the saved view until someone saves it.
   const filters = active.filters
@@ -102,7 +105,8 @@ export function ObjectList(): ReactNode {
       await setSort(nextSort)
     }
 
-    if (Object.keys(layout).length === 0) {
+    // Someone who may not change this view still sorts and filters what is on their own screen.
+    if (Object.keys(layout).length === 0 || !ownView) {
       return
     }
 
@@ -220,23 +224,42 @@ export function ObjectList(): ReactNode {
       />
 
       <div className="flex min-h-11 shrink-0 flex-wrap items-center gap-1.5 px-3 py-1.5">
-        <ViewMenu object={object} views={views} view={view} onChanged={() => router.invalidate()} />
-        <ViewSettingsMenu obj={obj} view={view} onChange={changeView} />
+        <ViewMenu
+          object={object}
+          views={views}
+          view={view}
+          ownView={ownView}
+          canShare={reach.any}
+          onChanged={() => router.invalidate()}
+        />
+        {ownView && <ViewSettingsMenu obj={obj} view={view} onChange={changeView} />}
         {changed && (
           <div className="relative flex items-center gap-1" data-guide="save-view">
-            <Button
-              variant="primary"
-              onClick={saveChanges}
-              title="Save these filters and this sort to the view, for everyone who uses it"
-            >
-              <Save className="size-3.5" /> Save
-            </Button>
-            <Button
-              onClick={() => setMenu(menu === 'save' ? null : 'save')}
-              aria-label="More ways to save"
-            >
-              <ChevronDown className="text-c-fg3 size-3" />
-            </Button>
+            {ownView ? (
+              <Button
+                variant="primary"
+                onClick={saveChanges}
+                title="Save these filters and this sort to the view, for everyone who uses it"
+              >
+                <Save className="size-3.5" /> Save
+              </Button>
+            ) : (
+              <Button
+                variant="primary"
+                onClick={() => saveAsNew(true)}
+                title="Save these filters and this sort as a view only you see"
+              >
+                <Lock className="size-3.5" /> Save as my view
+              </Button>
+            )}
+            {ownView && (
+              <Button
+                onClick={() => setMenu(menu === 'save' ? null : 'save')}
+                aria-label="More ways to save"
+              >
+                <ChevronDown className="text-c-fg3 size-3" />
+              </Button>
+            )}
             <Button variant="ghost" onClick={reset}>
               <RotateCcw className="size-3.5" /> Reset
             </Button>
@@ -244,9 +267,11 @@ export function ObjectList(): ReactNode {
               <MenuItem onSelect={saveChanges}>
                 <Save className="text-c-fg2 size-3.5" /> Save to “{view.label}”
               </MenuItem>
-              <MenuItem onSelect={() => saveAsNew(false)}>
-                <Copy className="text-c-fg2 size-3.5" /> Save as a new view for everyone
-              </MenuItem>
+              {reach.any && (
+                <MenuItem onSelect={() => saveAsNew(false)}>
+                  <Copy className="text-c-fg2 size-3.5" /> Save as a new view for everyone
+                </MenuItem>
+              )}
               <MenuItem onSelect={() => saveAsNew(true)}>
                 <Lock className="text-c-fg2 size-3.5" /> Save as a new view only I see
               </MenuItem>
@@ -420,11 +445,17 @@ function ViewMenu({
   object,
   views,
   view,
+  ownView,
+  canShare,
   onChanged,
 }: {
   object: string
   views: ResolvedView[]
   view: ResolvedView
+  /** Whether this person may rename, change and delete the view that is open. */
+  ownView: boolean
+  /** Whether this person may make and change views everyone shares. Someone who can't makes views only they see. */
+  canShare: boolean
   onChanged: () => Promise<void> | void
 }) {
   const navigate = route.useNavigate()
@@ -444,7 +475,7 @@ function ViewMenu({
     }
 
     const { id } = await createViewFn({
-      data: { objectKey: object, label: label.trim(), type, copyFrom },
+      data: { objectKey: object, label: label.trim(), type, copyFrom, private: !canShare },
     })
 
     await go(id)
@@ -516,23 +547,26 @@ function ViewMenu({
           <Plus className="text-c-fg2 size-3.5" /> New board view
         </MenuItem>
         <MenuDivider />
-        <MenuItem onSelect={rename}>
-          <Pencil className="text-c-fg2 size-3.5" /> Rename
-        </MenuItem>
+        {ownView && (
+          <MenuItem onSelect={rename}>
+            <Pencil className="text-c-fg2 size-3.5" /> Rename
+          </MenuItem>
+        )}
         <MenuItem onSelect={() => create(view.type, view.id)}>
           <Copy className="text-c-fg2 size-3.5" /> Duplicate
         </MenuItem>
-        {view.source === 'saved' ? (
-          <MenuItem danger onSelect={remove}>
-            <Trash2 className="size-3.5" /> Delete view
-          </MenuItem>
-        ) : (
-          view.customised && (
-            <MenuItem onSelect={remove}>
-              <RotateCcw className="text-c-fg2 size-3.5" /> Reset to default
+        {ownView &&
+          (view.source === 'saved' ? (
+            <MenuItem danger onSelect={remove}>
+              <Trash2 className="size-3.5" /> Delete view
             </MenuItem>
-          )
-        )}
+          ) : (
+            view.customised && (
+              <MenuItem onSelect={remove}>
+                <RotateCcw className="text-c-fg2 size-3.5" /> Reset to default
+              </MenuItem>
+            )
+          ))}
       </Popover>
     </div>
   )

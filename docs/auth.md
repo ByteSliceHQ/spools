@@ -114,8 +114,9 @@ A new Spool uses it until you set a real provider's keys. It refuses to run with
 With [`scopes`](configuration.md#scopes) in the config, something has to say which scopes
 each person holds.
 
-- **Clerk organizations.** `clerk({ scopes: 'organizations' })`: a person holds the scope of
-  each organization they belong to, with their role in it. The scope is the organization's
+- **Clerk organizations.** `clerk({ scopes: 'organizations', scopesFrom: ['org_...'] })`: a
+  person holds the scope of each organization named in `scopesFrom` that they belong to, with
+  their role in it. The scope is the organization's
   id (so `org_2abc...` is what a record's scope field holds; for a `select` field, make each
   option's `value` an organization's id and its `label` the name people know it by) and the
   role is the membership's without Clerk's prefix: `org:member` is `member` in
@@ -124,22 +125,35 @@ each person holds.
   organization is read, however many there are. Not run against a live Clerk account yet:
   the mapping and the paging are tested against a stand-in for Clerk's API.
 
-  **Say where head office is, and turn organization creation off.** A role marked `all`
-  reaches every scope. In Clerk, whoever creates an organization is its admin and can give
+  **Say which organizations are scopes, and where head office is.** In Clerk, unless you
+  have turned it off, anyone can create an organization. Whoever does is its admin, can give
   anyone any role in it, and Clerk's built-in `org:admin` is held by whoever runs any
-  organization at all. So such a role counts only from the organizations you name, by id,
-  and in the Clerk dashboard users should not be able to create organizations:
+  organization at all. An organization like that holds no records, but if it counted as a
+  scope its maker would "write a scope", and whoever writes a scope may change what is
+  shared: shared objects' records, shared views, the file library, Marketing, the team's
+  connections. So nothing is taken on an organization's word. You name the organizations
+  that are scopes, and the ones a role marked `all` counts from, by id:
 
   ```ts
-  auth: clerk({ scopes: 'organizations', everyScopeFrom: ['org_2abcHeadOffice'] }),
+  auth: clerk({
+    scopes: 'organizations',
+    scopesFrom: ['org_2abcNorth', 'org_2abcSouth'],
+    everyScopeFrom: ['org_2abcHeadOffice'],
+  }),
   ```
 
-  A role marked `all` held in any other organization gives nothing: not every scope, and not
-  that organization's own either. Without `everyScopeFrom` no membership gives such a role,
-  so nobody reaches every scope, and the server says so when it starts
-  (`[env] Record scopes from Clerk organizations: nobody reaches every scope ...`). An
-  ordinary role in an organization someone made for themselves gives that organization's id
-  as a scope, which no record has unless someone who writes it files one there.
+  A membership in an organization that is not in `scopesFrom` gives nothing, whatever its
+  role, and that organization is never listed as a scope or accepted as a record's. Without
+  `scopesFrom` no organization is a scope and nobody holds one, and the server says so when
+  it starts (`[env] Which Clerk organizations are record scopes: no organization is a scope
+  ...`). A role marked `all` held anywhere but an organization in `everyScopeFrom` gives
+  nothing either: not every scope, and not that organization's own. Without `everyScopeFrom`
+  nobody reaches every scope, and the server says that too. Head office's organization is a
+  scope of its own only if it is in `scopesFrom` as well.
+
+  Adding a branch is adding its organization's id to `scopesFrom` and deploying. Turning
+  organization creation by users off in the Clerk dashboard is still worth doing, so the
+  list of organizations stays yours, but the CRM does not depend on it.
 
   **Why the id and not the slug.** A slug reads better in a config, but it is not Clerk's to
   keep: an organization's administrators can rename it, and a slug let go of (by a rename, or

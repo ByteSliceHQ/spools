@@ -75,6 +75,11 @@ they hold.
   ([Clerk organizations](auth.md#record-scopes), or `devAuth({ scopes })` in development) or
   from a resolver of your own ([Extending](extending.md#scopes-who-holds-what)). Someone on
   the access list who holds nothing sees no scoped record.
+- **Which scopes there are** is the config's to say where it can: a scope a person holds
+  counts only when it is an option of a scope field that is a `select`. For a scope field
+  kept as `text` or as a `relation` the config names none, so they are the ones the resolver
+  lists (`scopesFrom` for Clerk, `list` for the development sign-in and for a resolver of
+  your own). A scope that is neither gives its holder nothing.
 - **The scope's value** is what the field holds: a select option's `value`, the text, or the
   related record's id. With Clerk organizations it is the organization's id (`org_...`). It
   is never `*`, and for a select field it is one of the options. When the field is a
@@ -94,6 +99,12 @@ they hold.
 - **Turning it on for a database that has records:** give every record of a scoped object
   its scope, run `bun run crm:gen` and `bun run db:push`, then `bun run db:scopes` so the
   timeline, tasks, notes, favourites, folders and sequence runs take their record's scope.
+- **Changing `objects` later** is the same step again: run `bun run db:scopes` after adding
+  an object to it or taking one out. Until then the rows on a newly scoped object's records
+  are only there for a role with `all`, and the rows on a newly shared object's records stay
+  with the scope they had. A server that stays up says at start-up when rows are waiting.
+  Changing which field holds an object's scope is not followed: see
+  [Security](security.md#record-scopes).
 
 What it does and doesn't keep apart is in [Security](security.md#record-scopes).
 

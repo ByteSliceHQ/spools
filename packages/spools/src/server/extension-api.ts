@@ -1,4 +1,4 @@
-import { type Effect, Predicate } from 'effect'
+import { Effect, Predicate } from 'effect'
 
 import { SYSTEM_ACCESS } from '../crm/scopes'
 import type { RunContext, RunResult } from './actions'
@@ -6,8 +6,9 @@ import * as actions from './actions'
 import * as files from './files'
 import * as integrations from './integrations'
 import * as records from './records'
-import { carrying } from './runtime/access'
+import { carriedPerson, carrying, CurrentRecord } from './runtime/access'
 import { type AppServices, filesProblems, runServer } from './runtime/app'
+import { Invalid } from './runtime/errors'
 import * as service from './service'
 import { Users } from './users'
 import * as workspace from './workspace'
@@ -38,7 +39,61 @@ export type { CrmUser } from './users'
  *
  *   await asSystem(() => createRecord('contacts', { name: 'Ada', branch: 'north' }, null))
  */
-export const asSystem = <A>(work: () => Promise<A>): Promise<A> => carrying(SYSTEM_ACCESS, work)
+export const asSystem = <A>(work: () => Promise<A>): Promise<A> =>
+  // The system is bound to no record: saying so lifts a grant's one record with its scope.
+  carrying(SYSTEM_ACCESS, work, carriedPerson(), null)
+
+/**
+ * What a function here is about, for work that is bound to one record. A
+ * workflow started for a record calls the tool API under a grant made for that
+ * record, and a change it makes there runs your hooks and automations: what
+ * they do through these functions is about that record too, as the tool call
+ * was (`BOUND_DECISIONS` in tools.ts).
+ *
+ * - a record (its object and id): run when it is the bound one, refused otherwise;
+ * - `others`: it reaches other records, or can't say which it is about, so it is refused;
+ * - `free`: it reaches no record, and writes nothing in the CRM.
+ *
+ * `getAccessToken` and `findConnections` are free, on purpose. They hand your
+ * code a credential for another service, the team's included, and a hook that
+ * a workflow's write-back sets off is exactly where an app pushes a changed
+ * record to the books or the phone system. A token is no way into the CRM's
+ * records, and what your code sends with it is your code's to decide: the
+ * binding keeps the CRM's own records to one, not what leaves for a service
+ * you connected. Nothing here writes to Marketing, which every scope reads.
+ *
+ * Every function has to say, so a new one doesn't build until it does. Work
+ * that is bound to no record (someone signed in, a script, `asSystem`) runs
+ * them all as before.
+ */
+type About =
+  | 'free'
+  | 'others'
+  | { objectKey: string | null | undefined; recordId: string | null | undefined }
+
+const bound = <A, E>(
+  name: string,
+  about: About,
+  program: Effect.Effect<A, E, AppServices>,
+): Effect.Effect<A, E | Invalid, AppServices> =>
+  Effect.gen(function* () {
+    const record = yield* CurrentRecord
+
+    const within =
+      !record ||
+      about === 'free' ||
+      (about !== 'others' &&
+        about.objectKey === record.objectKey &&
+        about.recordId === record.recordId)
+
+    if (!within) {
+      return yield* new Invalid({
+        message: `This work was started under a grant made for one record, and ${name} ${about === 'others' ? 'reaches others' : 'was asked about another'}. It was not run. Work that must reach further says so with asSystem(...).`,
+      })
+    }
+
+    return yield* program
+  })
 
 /** Whether the Spool has a file store and it is set up. Answers at once. */
 export const filesConfigured = (): boolean => filesProblems().length === 0
@@ -47,14 +102,22 @@ export const filesConfigured = (): boolean => filesProblems().length === 0
 export const recordFolder = (
   objectKey: string,
   recordId: string,
-): Promise<{ folderId: string; path: string }> => runServer(files.recordFolder(objectKey, recordId))
+): Promise<{ folderId: string; path: string }> =>
+  runServer(bound('recordFolder', { objectKey, recordId }, files.recordFolder(objectKey, recordId)))
 
 /** Give one record another record's folder (a won deal handing over to a job). */
 export const shareRecordFolder = (from: files.RecordRef, to: files.RecordRef): Promise<void> =>
-  runServer(files.shareRecordFolder(from, to))
+  runServer(bound('shareRecordFolder', 'others', files.shareRecordFolder(from, to)))
 
 /** Everyone who may use the CRM, by name. */
-export const listCrmUsers = () => runServer(Users.use((users) => users.team))
+export const listCrmUsers = () =>
+  runServer(
+    bound(
+      'listCrmUsers',
+      'free',
+      Users.use((users) => users.team),
+    ),
+  )
 
 /** A person some code is acting for: `ctx.actor` in a handler, or their id. `null` is nobody (a script, an automation that ran by itself). */
 type For = string | { id: string } | null
@@ -79,9 +142,13 @@ const idOf = (person: For | undefined) =>
  */
 export const getAccessToken = (connectionId: string, options?: { as: For }): Promise<string> =>
   runServer(
-    options === undefined
-      ? integrations.getAccessToken(connectionId)
-      : integrations.getAccessToken(connectionId, undefined, idOf(options.as)),
+    bound(
+      'getAccessToken',
+      'free',
+      options === undefined
+        ? integrations.getAccessToken(connectionId)
+        : integrations.getAccessToken(connectionId, undefined, idOf(options.as)),
+    ),
   )
 
 /**
@@ -101,53 +168,120 @@ export const findConnections = (
   const { usableBy, ...rest } = filter
 
   return runServer(
-    integrations.findConnections(
-      Object.hasOwn(filter, 'usableBy') ? { ...rest, usableBy: idOf(usableBy) } : rest,
+    bound(
+      'findConnections',
+      'free',
+      integrations.findConnections(
+        Object.hasOwn(filter, 'usableBy') ? { ...rest, usableBy: idOf(usableBy) } : rest,
+      ),
     ),
   )
 }
 
 /** Run a config target (`"swirls:<name>"`, `"campaign:<name>"`, `"local:<name>"`, or an app's own kind). */
 export const runTarget = (target: string, ctx: RunContext): Promise<RunResult> =>
-  runServer(actions.runTarget(target, ctx))
+  runServer(
+    bound(
+      'runTarget',
+      { objectKey: ctx.objectKey, recordId: ctx.record.id },
+      actions.runTarget(target, ctx),
+    ),
+  )
 
 /**
- * A framework function, as a promise. Looked up when called, not when this
- * file loads: src/app/extensions.ts imports this file, and the modules here
- * import extensions.ts, so at load time they may not be ready yet.
+ * A framework function, as a promise, with what it is about for work bound to
+ * one record (`About`). Looked up when called, not when this file loads:
+ * src/app/extensions.ts imports this file, and the modules here import
+ * extensions.ts, so at load time they may not be ready yet.
  */
 const promised =
-  <Args extends unknown[], A, E>(f: () => (...args: Args) => Effect.Effect<A, E, AppServices>) =>
+  <Args extends unknown[], A, E>(
+    name: string,
+    f: () => (...args: Args) => Effect.Effect<A, E, AppServices>,
+    about: (...args: Args) => About,
+  ) =>
   (...args: Args): Promise<A> =>
-    runServer(f()(...args))
+    runServer(bound(name, about(...args), f()(...args)))
+
+/** The record a filter names, or `others` when it names none: a list of everything in reach. */
+const named = (filter?: { objectKey?: string | null; recordId?: string | null }): About =>
+  filter?.objectKey && filter.recordId
+    ? { objectKey: filter.objectKey, recordId: filter.recordId }
+    : 'others'
 
 // ── Records: writes go through the service, so hooks, the timeline and automations run ──
 
 /** Create a record as `actor`: validated against the config, with its hooks, timeline entry and automations. */
-export const createRecord = promised(() => service.createRecord)
+export const createRecord = promised(
+  'createRecord',
+  () => service.createRecord,
+  () => 'others',
+)
+
 /** Change a record as `actor`. Null when it no longer exists. */
-export const updateRecord = promised(() => service.updateRecord)
+export const updateRecord = promised(
+  'updateRecord',
+  () => service.updateRecord,
+  (objectKey, recordId) => ({ objectKey, recordId }),
+)
+
 /** Delete a record as `actor`. False when it was already gone. */
-export const deleteRecord = promised(() => service.deleteRecord)
+export const deleteRecord = promised(
+  'deleteRecord',
+  () => service.deleteRecord,
+  (objectKey, recordId) => ({ objectKey, recordId }),
+)
+
 /** One record with its related records, or null. */
-export const getRecord = promised(() => records.getRecord)
+export const getRecord = promised(
+  'getRecord',
+  () => records.getRecord,
+  (objectKey, recordId) => ({ objectKey, recordId }),
+)
+
 /** A page of an object's records: text search, `where`, filters, sort. */
-export const listRecords = promised(() => records.listRecords)
+export const listRecords = promised(
+  'listRecords',
+  () => records.listRecords,
+  () => 'others',
+)
+
 /** How many records match a query. */
-export const countMatching = promised(() => records.countMatching)
+export const countMatching = promised(
+  'countMatching',
+  () => records.countMatching,
+  () => 'others',
+)
 
 // ── The timeline ────────────────────────────────────────────────────────────
 
 /** Put an entry on a record's timeline. */
-export const addActivity = promised(() => records.addActivity)
+export const addActivity = promised('addActivity', () => records.addActivity, named)
+
 /** A record's timeline, newest first. */
-export const listActivities = promised(() => records.listActivities)
+export const listActivities = promised(
+  'listActivities',
+  () => records.listActivities,
+  (objectKey, recordId) => ({ objectKey, recordId }),
+)
 
 // ── Tasks and notes ─────────────────────────────────────────────────────────
 
-export const listTasks = promised(() => workspace.listTasks)
-export const createTask = promised(() => workspace.createTask)
-export const updateTask = promised(() => workspace.updateTask)
-export const deleteTask = promised(() => workspace.deleteTask)
-export const listNotes = promised(() => workspace.listNotes)
-export const createNote = promised(() => workspace.createNote)
+export const listTasks = promised('listTasks', () => workspace.listTasks, named)
+export const createTask = promised('createTask', () => workspace.createTask, named)
+
+/** By the task's id, which doesn't say whose record it is on: refused for work bound to one record. */
+export const updateTask = promised(
+  'updateTask',
+  () => workspace.updateTask,
+  () => 'others',
+)
+
+export const deleteTask = promised(
+  'deleteTask',
+  () => workspace.deleteTask,
+  () => 'others',
+)
+
+export const listNotes = promised('listNotes', () => workspace.listNotes, named)
+export const createNote = promised('createNote', () => workspace.createNote, named)

@@ -2,19 +2,25 @@ import { expect, test } from 'bun:test'
 
 import { Effect, Layer } from 'effect'
 
+import { runTarget } from '../../src/server/actions'
 import { assistantChat, SHARED_CHATS } from '../../src/server/assistant-chat'
 import * as api from '../../src/server/extension-api'
+import * as files from '../../src/server/files'
 import { apiRoute } from '../../src/server/handlers'
 import * as records from '../../src/server/records'
 import { Agents, type AssistantChat } from '../../src/server/runtime/agents'
 import * as boundary from '../../src/server/runtime/boundary'
-import { Scopes, scopeSession } from '../../src/server/scopes'
+import { Scopes, scopeSession, unlistedNotice } from '../../src/server/scopes'
+import * as service from '../../src/server/service'
 import { Users } from '../../src/server/users'
+import * as views from '../../src/server/views'
+import * as workspace from '../../src/server/workspace'
 import {
   as,
   branches,
   column,
   grants,
+  ids,
   installWorld,
   people,
   requestFrom,
@@ -134,6 +140,141 @@ const counted = async (who: Who | null, scopeCookie?: string) => {
   const response = await frameworkRoute({ request, params: {} })
   return response.status === 200 ? (await response.json()).count : response.status
 }
+
+test('a scope that is not one of this Spool’s gives its holder nothing, whatever role they hold it with', async () => {
+  // As with Clerk organizations left open: Ned, who reads North, and Otto, who holds nothing,
+  // each make an organization of their own at the sign-in provider and are its admin. The
+  // resolver hands that on as a scope held with a role that writes.
+  const before = { ned: grants[ned.id], otto: grants[otto.id] }
+  const own = { title: 'Mine alone', body: '' }
+
+  try {
+    grants[ned.id] = [...(before.ned ?? []), { scope: 'org_ned_made', role: 'member' }]
+    grants[otto.id] = [{ scope: 'org_otto_made', role: 'member' }]
+
+    // It is not a scope, so it is not held: each is told what they were told before.
+    expect(await sys(scopeSession(ned))).toMatchObject({ canWrite: false, writes: [] })
+    expect((await sys(scopeSession(ned)))?.held).toEqual([{ key: 'north', label: 'North' }])
+    expect(await sys(scopeSession(otto))).toMatchObject({ held: [], canWrite: false, writes: [] })
+    expect(await sys(Scopes.use((scopes) => scopes.grants(otto)))).toEqual([])
+
+    // And nobody is given the made-up scope by asking to work in it.
+    expect(await sys(scopeSession(otto, 'org_otto_made'))).toMatchObject({ active: null })
+
+    for (const [who, person] of [
+      ['ned', ned],
+      ['otto', otto],
+    ] as const) {
+      // What is shared is changed by whoever writes some scope. They write none.
+      await expect(
+        as(who, service.createRecord('products', { name: 'Planted crate' }, person)),
+      ).rejects.toThrow('not change them')
+
+      await expect(
+        as(who, service.updateRecord('products', ids.product, { sku: 'TAKEN' }, person)),
+      ).rejects.toThrow('not change them')
+
+      await expect(as(who, service.deleteRecord('products', ids.product, person))).rejects.toThrow(
+        'not change them',
+      )
+
+      await expect(
+        as(who, views.createView('contacts', { label: 'Planted view', type: 'table' }, person.id)),
+      ).rejects.toThrow('not change the views everyone shares')
+
+      await expect(as(who, files.createFolder(null, 'Planted folder'))).rejects.toThrow(
+        'not change them',
+      )
+
+      await expect(
+        as(
+          who,
+          workspace.createNote({ ...own, objectKey: 'products', recordId: ids.product }, person),
+        ),
+      ).rejects.toThrow()
+
+      const crate = await sys(records.getRecord('products', ids.product))
+
+      if (!crate) {
+        throw new Error('The world has no product')
+      }
+
+      await expect(
+        as(
+          who,
+          runTarget('local:probe', {
+            objectKey: 'products',
+            record: crate,
+            actor: person,
+            trigger: 'action:probe',
+          }),
+        ),
+      ).rejects.toThrow('not change them')
+
+      // A record of the made-up scope can't be filed either: it is no branch.
+      await expect(
+        as(
+          who,
+          service.createRecord('contacts', { name: 'Planted', branch: `org_${who}_made` }, person),
+        ),
+      ).rejects.toThrow()
+    }
+
+    expect((await sys(records.getRecord('products', ids.product)))?.sku).toBe('CR-1')
+    expect(await sys(records.listRecords({ objectKey: 'products', q: 'Planted' }))).toEqual([])
+    expect(await sys(records.listRecords({ objectKey: 'contacts', q: 'Planted' }))).toEqual([])
+    expect(JSON.stringify(await sys(views.resolveViews('contacts')))).not.toContain('Planted')
+  } finally {
+    grants[ned.id] = before.ned ?? []
+    grants[otto.id] = before.otto ?? []
+  }
+})
+
+test('the scopes a person can hold are the config’s options, and for a field with none, the ones the resolver lists', async () => {
+  // Branches are a select's options. A depot's scope is a region, a relation: its scopes are
+  // the ones the resolver lists, and no others.
+  const listed = { key: 'region_listed', label: 'Listed region' }
+  const before = grants[otto.id]
+
+  try {
+    grants[otto.id] = [
+      { scope: 'region_listed', role: 'member' },
+      { scope: 'region_unlisted', role: 'member' },
+      { scope: '*', role: 'member' },
+      { scope: '', role: 'member' },
+    ]
+
+    // Not listed yet: neither is a scope.
+    expect(await sys(Scopes.use((scopes) => scopes.grants(otto)))).toEqual([])
+    // The server says at start-up when a field like that has no scopes listed at all.
+    expect(unlistedNotice(0)).toContain('depots')
+    expect(unlistedNotice(2)).toBeNull()
+
+    branches.push(listed)
+
+    expect(await sys(Scopes.use((scopes) => scopes.grants(otto)))).toEqual([
+      { scope: 'region_listed', role: 'member' },
+    ])
+
+    expect((await sys(Scopes.use((scopes) => scopes.list))).map((each) => each.key)).toEqual([
+      'north',
+      'south',
+      'region_listed',
+    ])
+
+    // A role that reaches every scope is not a scope's, and counts as the resolver says.
+    expect(await sys(Scopes.use((scopes) => scopes.grants(hana)))).toEqual([
+      { scope: '*', role: 'headOffice' },
+    ])
+  } finally {
+    grants[otto.id] = before ?? []
+    const at = branches.indexOf(listed)
+
+    if (at >= 0) {
+      branches.splice(at, 1)
+    }
+  }
+})
 
 test('a route still answers nobody who is signed out', async () => {
   expect(await listed(null)).toBe(401)

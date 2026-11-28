@@ -4,14 +4,20 @@
  * They run against the harness build (vite.config.e2e.ts: the development
  * sign-in in place of the auth adapter), served the way a deployment is
  * (server.prod.ts). Who is signed in is decided when a server starts, so there
- * are three servers, each on a seeded database of its own (e2e/serve.ts):
+ * are four servers, each on a seeded database of its own (e2e/serve.ts):
  *
  *   staff         signed in as someone on the access list, assistant stubbed
  *   signed-out    nobody is signed in
  *   not-allowed   signed in as someone the access list refuses
+ *   scoped        the starter with record scopes laid over its config
+ *                 (e2e/scoped.ts), two branches' records, and a file store
+ *                 standing in for the real one. Signed in as head office: a
+ *                 test is someone else by the `e2e_as` cookie (e2e/spool.server.ts)
  *
- * `E2E_PORT` moves the three ports (default 4310, 4311 and 4312). The tests are
- * named `*.e2e.ts`, not `*.spec.ts`, so that `bun test` leaves them alone.
+ * `E2E_PORT` moves the ports (default 4310): the three servers above take the
+ * first three, the scoped one the fifth and its file store the sixth. The
+ * fourth is left for a stand-in service a test connects an account to. The
+ * tests are named `*.e2e.ts`, not `*.spec.ts`, so that `bun test` leaves them alone.
  */
 import { fileURLToPath } from 'node:url'
 
@@ -21,13 +27,32 @@ const starter = fileURLToPath(new URL('..', import.meta.url))
 const firstPort = Number(process.env['E2E_PORT'] || 4310)
 const ci = !!process.env['CI']
 
+const origin = (port: number) => `http://localhost:${port}`
+const scopedPort = firstPort + 4
+const filesPort = firstPort + 5
+
+/**
+ * What the scoped server is given: who everyone is signed in as, and a file
+ * store that is the stand-in the unit tests use, served for a browser. None of
+ * it is a secret: the key is the stand-in's own, and is used nowhere else.
+ */
+const scoped = {
+  E2E_SCOPES: '1',
+  DEV_AUTH_EMAIL: 'hana@example.com',
+  FLASHDRIVE_API_KEY: 'local-fake-key',
+  FLASHDRIVE_DRIVE_ID: '2f0c1c7e-58a1-4d0e-9a53-0f6c1f8f4b11',
+  FLASHDRIVE_BASE_URL: origin(filesPort),
+}
+
 const servers = [
   { name: 'staff', port: firstPort, env: { E2E_ASSISTANT: 'stub' } },
   { name: 'signed-out', port: firstPort + 1, env: { DEV_AUTH_SIGNED_OUT: '1' } },
   { name: 'not-allowed', port: firstPort + 2, env: { DEV_AUTH_EMAIL: 'otto@elsewhere.test' } },
+  { name: 'scoped', port: scopedPort, env: scoped },
 ] as const
 
-const origin = (port: number) => `http://localhost:${port}`
+/** The tests that are one server's alone. The staff server runs every other. */
+const own = /(signed-out|not-allowed|scopes)\.e2e\.ts$/
 
 export default defineConfig({
   testDir: './tests',
@@ -42,24 +67,44 @@ export default defineConfig({
   use: { ...devices['Desktop Chrome'], trace: 'retain-on-failure' },
   projects: servers.map(({ name, port }) => ({
     name,
-    testMatch: name === 'staff' ? /\.e2e\.ts$/ : new RegExp(`${name}\\.e2e\\.ts$`),
-    testIgnore: name === 'staff' ? /(signed-out|not-allowed)\.e2e\.ts$/ : [],
+    testMatch:
+      name === 'staff'
+        ? /\.e2e\.ts$/
+        : name === 'scoped'
+          ? /scopes\.e2e\.ts$/
+          : new RegExp(`${name}\\.e2e\\.ts$`),
+    testIgnore: name === 'staff' ? own : [],
     use: { baseURL: origin(port) },
   })),
   // Started one after another, so only the first has to build.
-  webServer: servers.map(({ name, port, env }, i) => ({
-    name,
-    command:
-      i === 0
-        ? 'bunx --bun vite build --config vite.config.e2e.ts && bun e2e/serve.ts'
-        : 'bun e2e/serve.ts',
-    cwd: starter,
-    url: `${origin(port)}/healthz`,
-    env: { ...env, E2E_NAME: name, PORT: String(port) },
-    reuseExistingServer: false,
-    timeout: 120_000,
-    stdout: 'ignore' as const,
-    stderr: 'pipe' as const,
-    gracefulShutdown: { signal: 'SIGTERM' as const, timeout: 5000 },
-  })),
+  webServer: [
+    ...servers.map(({ name, port, env }, i) => ({
+      name,
+      command:
+        i === 0
+          ? 'bunx --bun vite build --config vite.config.e2e.ts && bun e2e/serve.ts'
+          : 'bun e2e/serve.ts',
+      cwd: starter,
+      url: `${origin(port)}/healthz`,
+      env: { ...env, E2E_NAME: name, PORT: String(port) },
+      reuseExistingServer: false,
+      timeout: 120_000,
+      stdout: 'ignore' as const,
+      stderr: 'pipe' as const,
+      gracefulShutdown: { signal: 'SIGTERM' as const, timeout: 5000 },
+    })),
+    {
+      name: 'files',
+      // The file store the framework's own tests stand in for the real one with, served for a browser.
+      command: `bun ../../packages/spools/src/testing/fake-file-store.ts ${filesPort}`,
+      cwd: starter,
+      // It answers anything without its key with 401, which is an answer.
+      url: `${origin(filesPort)}/healthz`,
+      reuseExistingServer: false,
+      timeout: 30_000,
+      stdout: 'ignore' as const,
+      stderr: 'pipe' as const,
+      gracefulShutdown: { signal: 'SIGTERM' as const, timeout: 5000 },
+    },
+  ],
 })

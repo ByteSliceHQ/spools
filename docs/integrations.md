@@ -66,7 +66,10 @@ which account, the whole team or which group, who connected it and when, and
 "Needs reconnecting" when the provider has turned the stored grant down.
 
 - **Who may connect, reconnect and disconnect.** Anyone on the access list, unless the
-  provider has `canManage`: then only the people it names. Everyone else sees the
+  provider has `canManage`: then only the people it names. In a Spool with
+  [record scopes](security.md#record-scopes), never someone who can change nothing (a
+  read-only role, or no scope at all), whatever `canManage` says: they see the connection,
+  can use it, and manage only accounts of their own. Everyone else sees the
   connection and can use it, without the buttons, and the server refuses them whatever
   they send. Connecting an account that is already connected for the team (or for that
   group) replaces its tokens and records who did it; the connection keeps its id.

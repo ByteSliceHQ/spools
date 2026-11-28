@@ -195,6 +195,15 @@ Add the pages you post to:
 | `facebook` | The page's id                                                                              |
 | `x`        | The handle, for your own reference. The connection decides which account posts             |
 
+In a Spool with [record scopes](security.md#record-scopes), Marketing is read by everyone
+on the access list and changed by whoever can change something. A person whose roles are
+all read-only, or who holds no scope, sees the page without its controls and is refused
+whatever they send: writing, editing, scheduling, publishing or deleting a post, checking
+or reading the website, reading ad results again, and connecting or disconnecting the
+team's accounts. Nothing is sent for them. The assistant drafts no post there either, and a
+workflow started for a record can't write to Marketing: see
+[Security](security.md#record-scopes). Without scopes every teammate does all of it.
+
 A post is a draft until a teammate schedules it or presses **Publish now**. Then:
 
 1. The CRM takes the post in one step that only one request can win, so two people

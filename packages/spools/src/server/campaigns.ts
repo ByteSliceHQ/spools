@@ -17,10 +17,11 @@ import { runtime } from './runtime/app'
 import * as config from './runtime/config'
 import { Email, type OutboundEmail } from './runtime/email'
 import { fromHook, Invalid, messageOf, type StaffError } from './runtime/errors'
+import { withoutStandingScope } from './scope-backfill'
 import { asSystem, scopeOnly, scopesOn, withAccess } from './scopes'
 import { Sequences } from './sequences'
 import { getObject, spool } from './spool'
-import { and, asc, lte, notNull } from './store/query'
+import { and, asc, lte, not } from './store/query'
 import { Store } from './store/store'
 import { SequenceRun } from './store/tables'
 
@@ -405,15 +406,16 @@ export const tick = Effect.fn('campaigns.tick')(function* (
   const store = yield* Store
   const scoped = scopesOn()
 
-  // A run from before scopes were turned on has no scope until the backfill gives it one. It is
-  // held, not sent as the system: nothing says whose record it is for. Held runs are counted
-  // here, on their own and up to a limit, and are never part of a batch below: however many
-  // there are, and however old, they take no place from a run that can be sent.
+  // A run from before scopes were turned on has no scope until the backfill gives it one, and a
+  // run made while its object was shared carries "*", which stands for nothing once the object is
+  // scoped. Either is held, not sent as the system: nothing says whose record it is for. Held
+  // runs are counted here, on their own and up to a limit, and are never part of a batch below:
+  // however many there are, and however old, they take no place from a run that can be sent.
   if (scoped) {
     const held = yield* asSystem(
       store.find(SequenceRun, {
-        where: { status: 'active', scope: null },
-        filter: lte('dueAt', opts.now ?? new Date()),
+        where: { status: 'active' },
+        filter: and(lte('dueAt', opts.now ?? new Date()), withoutStandingScope()),
         select: ['id'],
         limit: HELD_COUNTED,
       }),
@@ -423,7 +425,7 @@ export const tick = Effect.fn('campaigns.tick')(function* (
       result.held = held.length
 
       yield* Effect.logWarning(
-        `[sequences] ${held.length === HELD_COUNTED ? `${HELD_COUNTED} or more` : held.length} run(s) have no record scope and were not sent. Run "spools scopes backfill".`,
+        `[sequences] ${held.length === HELD_COUNTED ? `${HELD_COUNTED} or more` : held.length} run(s) have no record scope, or one from before "scopes.objects" last changed, and were not sent. Run "spools scopes backfill".`,
       )
     }
   }
@@ -437,7 +439,7 @@ export const tick = Effect.fn('campaigns.tick')(function* (
     const due = yield* asSystem(
       store.find(SequenceRun, {
         where: { status: 'active' },
-        filter: scoped ? and(isDue, notNull('scope')) : isDue,
+        filter: scoped ? and(isDue, not(withoutStandingScope())) : isDue,
         order: [asc('dueAt')],
         limit: BATCH,
       }),

@@ -7,7 +7,14 @@ import { SignIns } from '../sign-ins'
 import { spool } from '../spool'
 import { type Store, storeLayer } from '../store/store'
 import { Users } from '../users'
-import { carriedAccess, carriedPerson, CurrentAccess, CurrentPerson } from './access'
+import {
+  carriedAccess,
+  carriedPerson,
+  carriedRecord,
+  CurrentAccess,
+  CurrentPerson,
+  CurrentRecord,
+} from './access'
 import { Agents } from './agents'
 import type { Auth } from './auth'
 import { Email } from './email'
@@ -53,11 +60,14 @@ export function appLayer(
     Layer.provideMerge(Users.layer),
     // Who holds which record scope: the app's own resolver when it has one, else the auth adapter's.
     Layer.provideMerge(
-      swap.scopes ??
-        // Kept for a minute per person, as the access list is: the provider is not asked on every call.
-        Scopes.cached(
-          spool().extensions.scopes ? Scopes.layer : (spool().auth.scopes ?? Scopes.layer),
-        ),
+      // Whatever a resolver says, a scope counts only when it is one of this Spool's.
+      Scopes.holdable(
+        swap.scopes ??
+          // Kept for a minute per person, as the access list is: the provider is not asked on every call.
+          Scopes.cached(
+            spool().extensions.scopes ? Scopes.layer : (spool().auth.scopes ?? Scopes.layer),
+          ),
+      ),
     ),
     Layer.provideMerge(swap.auth ?? spool().auth.layer),
     // Beneath the rest: an adapter may keep tables of its own in the Spool's database.
@@ -136,6 +146,8 @@ export function runServer<A, E>(program: Effect.Effect<A, E, AppServices>): Prom
       ? program.pipe(
           Effect.provideService(CurrentAccess, access),
           Effect.provideService(CurrentPerson, carriedPerson()),
+          // A grant made for one record binds what its work does to that record, here too.
+          Effect.provideService(CurrentRecord, carriedRecord()),
         )
       : program,
   )

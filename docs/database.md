@@ -75,11 +75,13 @@ has [`scopes`](configuration.md#scopes), and an object named there gets an index
 field. Upgrading to the version that added them is one schema change and no data change:
 `bun run crm:gen`, then `bun run db:push` in development, or `bun run db:plan -- --name
 record-scopes` and `bun run db:migrate` for a production database. When you turn scopes on,
-`bun run db:scopes` fills the column in for rows that were already there.
+`bun run db:scopes` fills the column in for rows that were already there, and puts it right
+again after any change to which objects are scoped.
 
 Scopes are kept by a guard every store is behind (`packages/spools/src/server/store/scope.ts`),
 so an adapter you write inherits them by building its store with `makeStore`. Code with nobody
-signed in reaches a scoped table only inside `asSystem(...)`.
+signed in reaches a scoped table only inside `asSystem(...)`, and changes a record of any
+object, a shared one included, only there too.
 
 The guard hands your backend the query already narrowed. One part of that is in the order: a
 sort by a related record's column (`['company', 'name']`) reaches a backend as
