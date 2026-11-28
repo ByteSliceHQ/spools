@@ -1101,6 +1101,23 @@
                   "kind": "scalar"
                 }
               },
+              "connectedAt": {
+                "nullable": true,
+                "type": {
+                  "codecId": "pg/timestamptz-date@1",
+                  "kind": "scalar",
+                  "typeParams": {
+                    "precision": 3
+                  }
+                }
+              },
+              "connectedByName": {
+                "nullable": true,
+                "type": {
+                  "codecId": "pg/text@1",
+                  "kind": "scalar"
+                }
+              },
               "createdAt": {
                 "nullable": false,
                 "type": {
@@ -1112,6 +1129,13 @@
                 }
               },
               "credentials": {
+                "nullable": false,
+                "type": {
+                  "codecId": "pg/text@1",
+                  "kind": "scalar"
+                }
+              },
+              "groupKey": {
                 "nullable": false,
                 "type": {
                   "codecId": "pg/text@1",
@@ -1132,6 +1156,13 @@
                   "kind": "scalar"
                 }
               },
+              "ownerKey": {
+                "nullable": true,
+                "type": {
+                  "codecId": "pg/text@1",
+                  "kind": "scalar"
+                }
+              },
               "provider": {
                 "nullable": false,
                 "type": {
@@ -1140,6 +1171,13 @@
                 }
               },
               "scopes": {
+                "nullable": false,
+                "type": {
+                  "codecId": "pg/text@1",
+                  "kind": "scalar"
+                }
+              },
+              "shared": {
                 "nullable": false,
                 "type": {
                   "codecId": "pg/text@1",
@@ -1177,11 +1215,20 @@
                 "account": {
                   "column": "account"
                 },
+                "connectedAt": {
+                  "column": "connected_at"
+                },
+                "connectedByName": {
+                  "column": "connected_by_name"
+                },
                 "createdAt": {
                   "column": "created_at"
                 },
                 "credentials": {
                   "column": "credentials"
+                },
+                "groupKey": {
+                  "column": "group_key"
                 },
                 "id": {
                   "column": "id"
@@ -1189,11 +1236,17 @@
                 "lastError": {
                   "column": "last_error"
                 },
+                "ownerKey": {
+                  "column": "owner_key"
+                },
                 "provider": {
                   "column": "provider"
                 },
                 "scopes": {
                   "column": "scopes"
+                },
+                "shared": {
+                  "column": "shared"
                 },
                 "status": {
                   "column": "status"
@@ -3373,6 +3426,19 @@
                   "dataType": "pg/text",
                   "nullable": false
                 },
+                "connected_at": {
+                  "codecId": "pg/timestamptz-date@1",
+                  "dataType": "pg/timestamptz",
+                  "nullable": true,
+                  "typeParams": {
+                    "precision": 3
+                  }
+                },
+                "connected_by_name": {
+                  "codecId": "pg/text@1",
+                  "dataType": "pg/text",
+                  "nullable": true
+                },
                 "created_at": {
                   "codecId": "pg/timestamptz-date@1",
                   "dataType": "pg/timestamptz",
@@ -3390,12 +3456,26 @@
                   "dataType": "pg/text",
                   "nullable": false
                 },
+                "group_key": {
+                  "codecId": "pg/text@1",
+                  "dataType": "pg/text",
+                  "default": {
+                    "kind": "literal",
+                    "value": ""
+                  },
+                  "nullable": false
+                },
                 "id": {
                   "codecId": "pg/text@1",
                   "dataType": "pg/text",
                   "nullable": false
                 },
                 "last_error": {
+                  "codecId": "pg/text@1",
+                  "dataType": "pg/text",
+                  "nullable": true
+                },
+                "owner_key": {
                   "codecId": "pg/text@1",
                   "dataType": "pg/text",
                   "nullable": true
@@ -3408,6 +3488,15 @@
                 "scopes": {
                   "codecId": "pg/text@1",
                   "dataType": "pg/text",
+                  "nullable": false
+                },
+                "shared": {
+                  "codecId": "pg/text@1",
+                  "dataType": "pg/text",
+                  "default": {
+                    "kind": "literal",
+                    "value": ""
+                  },
                   "nullable": false
                 },
                 "status": {
@@ -3441,7 +3530,14 @@
                   "columns": [
                     "user_id",
                     "provider",
-                    "account"
+                    "account",
+                    "shared",
+                    "group_key"
+                  ]
+                },
+                {
+                  "columns": [
+                    "owner_key"
                   ]
                 }
               ]
@@ -4397,7 +4493,7 @@
         "kind": "postgres-schema"
       }
     },
-    "storageHash": "a272677f655e29f885f0875bbb9ed94eb804cf674dd0935be07bdf70f414ada4"
+    "storageHash": "caaf1259797791e9e83563e4f2a46cb9d0c906bc07fc25bc80e0c3d4f5857e9d"
   },
   "execution": {
     "executionHash": "3b87d8e540c19faef4ea6cbb1777f24061daf40cbffccf7b67703dcac01ddd4b",

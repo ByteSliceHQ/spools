@@ -23,7 +23,7 @@ import type {
 } from '@internal/contract/types';
 
 export type StorageHash =
-  StorageHashBase<'7e55b600dfe1f20a9aaf238a1c1e4823aa3248e124dce915d4bc170c22b8ff4e'>;
+  StorageHashBase<'61ebea14ee550e49d54f74c4c5cdae4bac0067a032f803f72e451b46d9cc60c3'>;
 export type ExecutionHash =
   ExecutionHashBase<'6d7090666cb60975e6f3c87493df8e44aae2d338b5476dfef213335d8ab453de'>;
 export type ProfileHash =
@@ -429,12 +429,17 @@ export namespace Models {
   };
   export type public_Integration = {
     account: FieldOutputTypes['public']['Integration']['account'];
+    connectedAt: FieldOutputTypes['public']['Integration']['connectedAt'];
+    connectedByName: FieldOutputTypes['public']['Integration']['connectedByName'];
     createdAt: FieldOutputTypes['public']['Integration']['createdAt'];
     credentials: FieldOutputTypes['public']['Integration']['credentials'];
+    groupKey: FieldOutputTypes['public']['Integration']['groupKey'];
     id: FieldOutputTypes['public']['Integration']['id'];
     lastError: FieldOutputTypes['public']['Integration']['lastError'];
+    ownerKey: FieldOutputTypes['public']['Integration']['ownerKey'];
     provider: FieldOutputTypes['public']['Integration']['provider'];
     scopes: FieldOutputTypes['public']['Integration']['scopes'];
+    shared: FieldOutputTypes['public']['Integration']['shared'];
     status: FieldOutputTypes['public']['Integration']['status'];
     updatedAt: FieldOutputTypes['public']['Integration']['updatedAt'];
     userId: FieldOutputTypes['public']['Integration']['userId'];
@@ -1468,6 +1473,19 @@ type ContractBase = Omit<
                   readonly nullable: false;
                   readonly many: false;
                 };
+                readonly connected_at: {
+                  readonly dataType: 'pg/timestamptz';
+                  readonly codecId: 'pg/timestamptz-date@1';
+                  readonly nullable: true;
+                  readonly typeParams: { readonly precision: 3 };
+                  readonly many: false;
+                };
+                readonly connected_by_name: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
                 readonly created_at: {
                   readonly dataType: 'pg/timestamptz';
                   readonly codecId: 'pg/timestamptz-date@1';
@@ -1482,6 +1500,16 @@ type ContractBase = Omit<
                   readonly nullable: false;
                   readonly many: false;
                 };
+                readonly group_key: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: false;
+                  readonly default: {
+                    readonly kind: 'literal';
+                    readonly value: DefaultLiteralValue<'pg/text@1', ''>;
+                  };
+                  readonly many: false;
+                };
                 readonly id: {
                   readonly dataType: 'pg/text';
                   readonly codecId: 'pg/text@1';
@@ -1489,6 +1517,12 @@ type ContractBase = Omit<
                   readonly many: false;
                 };
                 readonly last_error: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly owner_key: {
                   readonly dataType: 'pg/text';
                   readonly codecId: 'pg/text@1';
                   readonly nullable: true;
@@ -1504,6 +1538,16 @@ type ContractBase = Omit<
                   readonly dataType: 'pg/text';
                   readonly codecId: 'pg/text@1';
                   readonly nullable: false;
+                  readonly many: false;
+                };
+                readonly shared: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: false;
+                  readonly default: {
+                    readonly kind: 'literal';
+                    readonly value: DefaultLiteralValue<'pg/text@1', ''>;
+                  };
                   readonly many: false;
                 };
                 readonly status: {
@@ -1527,7 +1571,18 @@ type ContractBase = Omit<
                 };
               };
               primaryKey: { readonly columns: readonly ['id'] };
-              uniques: readonly [{ readonly columns: readonly ['user_id', 'provider', 'account'] }];
+              uniques: readonly [
+                {
+                  readonly columns: readonly [
+                    'user_id',
+                    'provider',
+                    'account',
+                    'shared',
+                    'group_key',
+                  ];
+                },
+                { readonly columns: readonly ['owner_key'] },
+              ];
               indexes: readonly [];
               foreignKeys: readonly [];
             };
@@ -3383,6 +3438,18 @@ type ContractBase = Omit<
                 readonly nullable: false;
                 readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
               };
+              readonly connectedAt: {
+                readonly nullable: true;
+                readonly type: {
+                  readonly kind: 'scalar';
+                  readonly codecId: 'pg/timestamptz-date@1';
+                  readonly typeParams: { readonly precision: 3 };
+                };
+              };
+              readonly connectedByName: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
               readonly createdAt: {
                 readonly nullable: false;
                 readonly type: {
@@ -3395,6 +3462,10 @@ type ContractBase = Omit<
                 readonly nullable: false;
                 readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
               };
+              readonly groupKey: {
+                readonly nullable: false;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
               readonly id: {
                 readonly nullable: false;
                 readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
@@ -3403,11 +3474,19 @@ type ContractBase = Omit<
                 readonly nullable: true;
                 readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
               };
+              readonly ownerKey: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
               readonly provider: {
                 readonly nullable: false;
                 readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
               };
               readonly scopes: {
+                readonly nullable: false;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+              readonly shared: {
                 readonly nullable: false;
                 readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
               };
@@ -3434,12 +3513,17 @@ type ContractBase = Omit<
               readonly namespaceId: 'public';
               readonly fields: {
                 readonly account: { readonly column: 'account' };
+                readonly connectedAt: { readonly column: 'connected_at' };
+                readonly connectedByName: { readonly column: 'connected_by_name' };
                 readonly createdAt: { readonly column: 'created_at' };
                 readonly credentials: { readonly column: 'credentials' };
+                readonly groupKey: { readonly column: 'group_key' };
                 readonly id: { readonly column: 'id' };
                 readonly lastError: { readonly column: 'last_error' };
+                readonly ownerKey: { readonly column: 'owner_key' };
                 readonly provider: { readonly column: 'provider' };
                 readonly scopes: { readonly column: 'scopes' };
+                readonly shared: { readonly column: 'shared' };
                 readonly status: { readonly column: 'status' };
                 readonly updatedAt: { readonly column: 'updated_at' };
                 readonly userId: { readonly column: 'user_id' };
