@@ -133,7 +133,10 @@ of_ them, or holds nothing at all. "Has all of" takes up to 10 records, the
 others up to 100. It works through a relation too (`company.tags`: the contact's
 company has the tag; a contact with no company has none) and inside "has … where"
 (_has contacts where Tags has any of VIP_). It does not reach into the related
-records' own fields: filter by the tags, not by a tag's colour.
+records' own fields: filter by the tags, not by a tag's colour. With
+[record scopes](security.md#record-scopes), a filter never tells about a related record its
+reader can't reach: _has any of_ such a record finds nothing, and _has none of_ it finds
+every row.
 
 A list takes up to 4 sets of filters, 10 filters in a set, 5 conditions inside
 one "has … where", and 40 conditions in all. Past that the Filter button is

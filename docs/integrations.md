@@ -87,6 +87,13 @@ which account, the whole team or which group, who connected it and when, and
   a group's connection can be used by anyone on the access list who asks for that group;
   the CRM has no notion yet of which groups a person belongs to. Limit who may _manage_
   a group's connection with `canManage`, which is told the group.
+- **Record scopes.** Connections are shared across
+  [record scopes](security.md#record-scopes): which scope a person holds or works in changes
+  nothing about which connections they see and use. A group is not a scope, even when both
+  are named after the same branches: a group picks an account, and a scope decides who
+  reaches a record. A handler that uses a connection still reads and writes records with the
+  access of whoever pressed the button, so `group: ctx.record.branch` picks that branch's
+  account for a record the person could already open, and gives them no other record.
 - **Changing your mind.** Whose a connection is was decided when it was made, and is
   stored with it. Adding `shared` to a provider people have already connected for
   themselves does not hand those connections to the team: each stays with its owner,

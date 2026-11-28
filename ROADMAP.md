@@ -21,7 +21,9 @@ What's planned, roughly in order. Open an issue to discuss any of it.
 
 ## Later
 
-- Roles and per-object permissions inside the CRM
+- Finer permissions inside the CRM. Record scopes say which records a person reaches and
+  whether they may change them. Still to come: permissions per object, per field and per
+  action, and groups for shared connections that say who may use each one
 - More view types (calendar, list), column resizing and drag-to-reorder
 - Comments and mentions, notifications
 - Settings pages for the data model, so objects and fields can be edited in the app

@@ -70,6 +70,38 @@ refusal for it.
   as it moves waits and takes the scope the record came to. A record being pointed at is held
   until the record that points at it is saved, so a move and a new link to the same record
   can't pass each other: whichever comes second waits, and is refused.
+- **Many-to-many links belong to the records they join.** A link of a
+  [`relations`](configuration.md#many-related-records) field has no scope of its own: it
+  belongs to the scope of each scoped record it joins. The rules follow from that:
+  - _Two scoped records_ are linked only inside one scope, as a relation is. A link across
+    scopes is refused, for a role marked `all` too.
+  - _A scoped record and a shared object's record_ (a contact's tags): the link is the scoped
+    record's. Whoever reads that record reads the link, and adding or removing it takes the
+    right to change that record. So a tag shows each person the contacts of the scopes they
+    hold, and counts only those.
+  - _Two shared objects' records_: the link is everyone's, and anyone who can change
+    something can change it.
+  - _Reading._ A linked record out of reach is left out everywhere, from either side of the
+    relation: its id, its title and its place in `<field>Count`, in lists, on the record, in
+    the picker, in footer counts, exports, search and the tool API. A filter that asks about
+    one is answered as if the link were not there.
+  - _Writing._ A list of ids that replaces a field's records removes only the links its
+    writer was shown. Someone who writes nothing changes no link. Under a grant made for one
+    record, the tool API adds and removes that record's links and no others.
+  - _Moving._ A record can't move to another scope while it is linked to scoped records that
+    would stay behind: unlink them first, move it, and link it again there. Its links to
+    shared records go with it. A record being linked is held until the link is saved, so a
+    move and a new link can't pass each other.
+  - _Deleting._ The database removes a record's links with it, whoever the record at the
+    other end belongs to. So a record can't be deleted while it is linked to a record of a
+    scope its deleter can't change, a shared record (a tag) included. Someone who can change
+    those records unlinks them first, or a role that writes every scope deletes it.
+  - _Links that crossed before scopes were turned on_ are left as they are. Only someone who
+    holds both scopes is shown one; everyone else sees each record without it. Remove such
+    links when you turn scopes on.
+- **A shared record's timeline is everyone's.** So a line on it never names a scoped record:
+  it says how many records a field gained or lost ("added Contacts: 2"), or that a relation
+  changed ("updated Maker"). A scoped record's timeline is its scope's, and names them.
 - **Deleting a record clears the links to it, so it is refused while that would write another
   scope.** An optional relation is emptied when the record it points at is deleted, by the
   database, whoever the linking record belongs to. So a shared record (a product) can't be
@@ -137,6 +169,15 @@ refusal for it.
   [Swirls](swirls.md#record-scopes). Workflows started from a record do carry one.
 - **Marketing, integrations and guides** are not scoped: the Marketing page and its posts
   are the whole business's.
+- **Connections are shared across scopes, and a group is not a scope.** An account connected
+  on the Integrations page is used the same way whatever scope a person works in: a
+  teammate's own by that teammate, one shared with the team or with a group by everyone on
+  the access list. A provider's group is a label that says which account to use (a branch's
+  books). It is not a permission: holding a scope gives nobody a group, and a group reaches
+  no record. A connection is a token for another service and never a way into the CRM's
+  records: a handler that uses one reads and writes records with the access of whoever it
+  runs for, and code with nobody behind it reaches a scoped record only inside `asSystem`.
+  See [Integrations](integrations.md#shared-connections).
 - **Read-only people are shown no edit controls.** Someone who writes nothing gets no
   buttons to add, import or delete records, no editing in a table cell, a board card or a
   record's details, no record actions, and nothing to add a task, a note, a logged call or an
@@ -146,7 +187,9 @@ refusal for it.
   is a person's own and stays, and so do saved views, which are shared by everyone.
 - **Every store is tested.** The scope tests run on PGlite, on Postgres through Effect SQL
   and through Prisma, in CI. The ones that set two changes against each other (a move and a
-  new link, a delete and a new link) run as two connections on a real Postgres. A database
+  new link, a delete and a new link, for relations and for many-to-many links) run as two
+  connections on a real Postgres, and so does one that sets changes holding the same records
+  from different ends against each other. A database
   adapter of your own inherits the guard; run the integration tests on it (`TEST_STORE`)
   before relying on it.
 

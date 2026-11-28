@@ -95,11 +95,24 @@ A store call can fail with `ScopeRefused` as well as `DatabaseError`: the guard 
 in words for staff. It is a failure of its own, so `Effect.catchTag('DatabaseError', ...)`
 written for a unique index never takes a refusal for a row that was already there.
 
-The guard also asks more of two writes than a store without scopes does. A row that points at
-a scoped record holds that record (`lock`) until the row is written, and deleting a record
-that scoped records point at holds it while they are counted, so both are transactions. Your
-backend's `lock` must be a real row lock (`SELECT ... FOR UPDATE`) for these to mean anything
-with more than one connection.
+The guard also asks more of some writes than a store without scopes does. A row that points
+at a scoped record holds that record (`lock`) until the row is written, a link of a
+many-to-many relation holds each scoped record it joins until it is written, and deleting a
+record that scoped records point at or are linked to holds it while they are counted, so all
+of these are transactions. Your backend's `lock` must be a real row lock
+(`SELECT ... FOR UPDATE`) for these to mean anything with more than one connection.
+
+A links table (`contacts_tags`) has no scope column: a link belongs to the scope of each
+scoped record it joins, so the guard narrows it through its two relations, with the `some`
+condition every backend already answers. A links table with a scoped object at either end
+refuses a call with nobody said, like a scoped object's table.
+
+Rows are held in one order everywhere: table by table in the order of the tables' names, and
+within a table by primary key (`inHoldOrder` in `store/hold.ts`). `holdRecord` takes a
+record, the records its `relations` fields name and, with scopes, the scoped records its
+relation fields point at, all at once in that order, and the guard holds what it checks in
+the same order. Code of your own that holds rows of several tables in one transaction should
+take them through `inHoldOrder` too, or two changes can each end up waiting for the other.
 
 ## Using the store
 

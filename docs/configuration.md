@@ -86,6 +86,11 @@ they hold.
 - **A relation between two scoped objects stays inside one scope.** A record can't move to
   another scope while scoped records point at it. A shared record can't be deleted while
   records of a scope its deleter can't change point at it.
+- **A [`relations`](#many-related-records) field keeps to the same rule.** Two scoped records
+  are linked only inside one scope. A link between a scoped record and a shared one (a
+  contact's tags) belongs to the scoped record: a tag shows each person only the contacts
+  they can reach. A record can't move scope while it is linked to scoped records that would
+  stay behind, or be deleted while it is linked to a record its deleter can't change.
 - **Turning it on for a database that has records:** give every record of a scoped object
   its scope, run `bun run crm:gen` and `bun run db:push`, then `bun run db:scopes` so the
   timeline, tasks, notes, favourites, folders and sequence runs take their record's scope.
@@ -238,6 +243,10 @@ A change to a record's links is a change to that record: it goes through its
 hooks and automations, moves its `updatedAt`, and adds a line to its timeline
 ("added Tags: VIP, Partner"). The records at the other end are not changed: no
 hook runs for them and their timelines say nothing.
+
+With [record scopes](#scopes), a record brings back only the related records its reader can
+reach, and `<field>Count` counts only those. See
+[Security](security.md#record-scopes) for what a link between scopes means.
 
 Each field that owns its links has a table, `<object>_<field>` (`contacts_tags`),
 with one row per pair, made by `bun run crm:gen` and `bun run db:push` like any
