@@ -228,6 +228,35 @@ Four promises are easy to break:
   may be on thirty thousand contacts. A store whose backend gives back more rows for a
   group than the limit stops with an error that says so.
 
+### Under record scopes
+
+A Spool with [record scopes](security.md#record-scopes) puts every store behind a guard
+(`store/scope.ts`). `makeStore` does it, so a store you build with `makeStore` or `sqlBackend`
+has it, and your backend is only ever handed queries the guard has already narrowed. Never
+hand your backend, or anything it is made of (`sqlBackend`, `findWith`, `rowsOf`, a
+`selectSql` statement you run yourself), to code outside the adapter: the framework's own
+code may not import them, and a test fails if it does. What the guard relies on your backend
+for:
+
+- **Conditions through relations, both ways and nested.** `some` and `none` over a relation
+  held on this table (`one`) and over one that points back (`many`), with a condition inside
+  that may itself hold another. A links table is narrowed through its two relations to the
+  records it joins, inside the condition on an object's links.
+- **An order by a related record under a condition** (`{ related, where }`): a row whose
+  related record doesn't meet it sorts as a row with none
+  ([Database](database.md#record-scopes)). Write the condition, or refuse the order.
+- **`perGroup` after the conditions.** The scope is in the conditions. A backend that numbers
+  the rows of each group first and applies the conditions afterwards gives a person the gaps
+  left by rows they can't reach, and one that ignores `perGroup` is stopped by the store.
+- **`countValues` under the same conditions**, which is where a count of links comes from.
+- **`lock` is a real row lock**, taken in the order of primary keys, and held until the
+  transaction ends. The guard holds a record while it checks what points at it.
+- **A transaction inside another is part of the outer one.** The guard wraps a check and
+  its write in one, inside whatever the caller had open.
+
+A backend built on `sqlBackend` does all of it. Run the integration tests on yours
+(`TEST_STORE`): the scope tests run every one of these against the store they are given.
+
 ### Tables of its own
 
 An adapter may keep tables in the Spool's database. Describe them with the table

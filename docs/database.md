@@ -109,12 +109,23 @@ scoped record it joins, so the guard narrows it through its two relations, with 
 condition every backend already answers. A links table with a scoped object at either end
 refuses a call with nobody said, like a scoped object's table.
 
-Rows are held in one order everywhere: table by table in the order of the tables' names, and
-within a table by primary key (`inHoldOrder` in `store/hold.ts`). `holdRecord` takes a
-record, the records its `relations` fields name and, with scopes, the scoped records its
-relation fields point at, all at once in that order, and the guard holds what it checks in
-the same order. Code of your own that holds rows of several tables in one transaction should
-take them through `inHoldOrder` too, or two changes can each end up waiting for the other.
+A read of the first rows of each group ([`perGroup`](#the-first-rows-of-each-group)) is
+narrowed like any other `find`: the scope is part of the condition your backend is handed, and
+the cut comes after the conditions, so a person gets the first rows of each group that they
+can reach, never rows or gaps shaped by ones they can't. A count beside it (`countValues`) is
+narrowed the same way. This is why a backend must never cut the groups before it applies the
+condition, or read every row and cut afterwards. `selectSql` writes the condition inside the
+statement that numbers the rows, and the scope tests check it on every store that ships.
+
+Rows are held in one order everywhere (`inHoldOrder` in `store/hold.ts`): records first, table
+by table in the order of the tables' names and within a table by primary key, then the rows of
+links tables, table by table in the same way. Creating, changing and deleting a record hold
+through it (`holdRecords` and `holdLinks` in `records.ts`), and so does the guard, for the
+record a row points at, the records a link joins, and a record that moves scope or is deleted.
+With scopes, a change also holds the scoped records its relation fields point at, with
+everything else and in that order, so what the guard holds afterwards is held already. Code
+of your own that holds rows of several tables in one transaction should take them with
+`holdAll` from the same file, or two changes can each end up waiting for the other.
 
 ## Using the store
 
@@ -194,8 +205,9 @@ A failure, a bug or the request going away undoes what the program had written. 
 row and then writing something that depends on it can't be interleaved with someone else
 doing the same. One call takes its rows in the order of their ids. A transaction that holds
 rows of several tables must take the tables in the same order as every other that holds the
-same rows, or two of them can each wait for the other. Everything that writes links goes by
-table name, then id, in `records.ts`. First the records (`holdRecords`): a change holds its
+same rows, or two of them can each wait for the other. There is one order
+(`store/hold.ts`), which everything that writes links and the scope guard both go by: table
+name, then id. First the records (`holdRecords` in `records.ts`): a change holds its
 record and the records it names, a new record the records it names, a delete its record.
 Then the links whose other end is not among those (`holdLinks`): the ones a list that
 replaces lets go of, and all of a deleted record's. Only then is anything written. On Postgres a statement that fails ends its transaction, so inside one a

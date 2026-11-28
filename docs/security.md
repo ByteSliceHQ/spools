@@ -98,7 +98,9 @@ refusal for it.
   - _Reading._ A linked record out of reach is left out everywhere, from either side of the
     relation: its id, its title and its place in `<field>Count`, in lists, on the record, in
     the picker, in footer counts, exports, search and the tool API. A filter that asks about
-    one is answered as if the link were not there.
+    one is answered as if the link were not there. A record shows the first hundred of its
+    links: those are the first hundred its reader can reach, not the first hundred there
+    are with the others taken out.
   - _Writing._ A list of ids that replaces a field's records removes only the links its
     writer was shown. Someone who writes nothing changes no link. Under a grant made for one
     record, the tool API adds and removes that record's links and no others.
@@ -302,8 +304,8 @@ refusal for it.
   person's page and a change sent past it, and head office switching branch and moving a
   record. The ones that set two changes against each other (a move and a
   new link, a delete and a new link, for relations and for many-to-many links) run as two
-  connections on a real Postgres, and so does one that sets changes holding the same records
-  from different ends against each other. A database
+  connections on a real Postgres, and so do the ones that set changes holding the same records
+  from different ends against each other, a move of scope among them. A database
   adapter of your own inherits the guard; run the integration tests on it (`TEST_STORE`)
   before relying on it.
 

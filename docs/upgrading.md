@@ -72,6 +72,11 @@ empty. Before you add `scopes`, and each time you change it:
   `@swirls/spools/extensions`, the one record the grant was made for. One that lists or
   creates other records there needs `asSystem`. See
   [Extending](extending.md#hooks-and-record-scopes).
+- **Remove links that cross scopes.** A [`relations`](configuration.md#many-related-records)
+  field between two scoped objects may hold links made before scopes were on that join
+  records of two scopes. They are left as they are and shown only to someone who holds both,
+  and such a record can't move scope or be deleted by someone who holds one. Unlink them as
+  head office.
 - **Send the grant back.** Workflows that write through the tool API send the `grant` from
   their input as the `X-Spools-Grant` header. See [Swirls](swirls.md#record-scopes).
 - **Name the scopes there are.** A scope a person holds counts only when it is one of this
