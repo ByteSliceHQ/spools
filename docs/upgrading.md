@@ -5,12 +5,42 @@ The framework is a package, so an update is a version:
 ```sh
 bun update @swirls/spools
 bun run crm:gen
-bun run db:push                # local; see docs/deployment.md for production
+bun run db:push                # a database you push to; for one you migrate, see below
 bun run check
 ```
 
 Read the [changelog](../packages/spools/CHANGELOG.md) first. Breaking changes are listed with what to do
 about them. Your own files (`crm.config.json`, `src/`, `swirls/`) never change under you.
+
+## When an update changes the tables
+
+The changelog says when a version changes the tables, and what changes. What you run then
+depends on how each of your databases is kept up:
+
+| The database                                     | What to run after `bun run crm:gen`                                                   |
+| ------------------------------------------------ | ------------------------------------------------------------------------------------- |
+| A Postgres you push to (`db:push`)               | `bun run db:push`                                                                     |
+| A Postgres you migrate (`db:plan`, `db:migrate`) | `bun run db:plan -- --name <update>`, commit the migration, then `bun run db:migrate` |
+| PGlite (`.data/pglite`)                          | Nothing. The server brings it up to date when it starts                               |
+
+If you push to a local database and migrate production, plan the migration before you push.
+`db:plan` starts from the `db` ref (`migrations/app/refs/db.json`), and `db:push` moves that
+ref on to the new tables, which leaves the plan nothing to start from. `db:plan` then stops
+with `MIGRATION.HASH_NOT_IN_GRAPH`. It stops with `MIGRATION.PLAN_ORIGIN_UNKNOWN` when there
+is no ref at all, because you have only ever migrated. Either way, say where to start:
+
+```sh
+bun run db:plan -- --name <update> --from <the last migration's folder name>
+```
+
+Read the plan before you apply it: it lists each operation and the SQL. A plan that would
+delete or rename a column is refused until you say so ([Deployment](deployment.md)), and the
+changelog says when an update needs that. Running `db:push` or `db:migrate` a second time
+changes nothing.
+
+PGlite adds what is missing and drops an index a table no longer declares
+([Database](database.md#pglite)). It never drops a table or a column, so there is nothing to
+back up first and nothing to delete.
 
 ## Versioning
 

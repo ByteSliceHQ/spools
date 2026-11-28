@@ -6,12 +6,43 @@ import { databaseUrl } from '@swirls/spools/database/postgres'
 import { prisma } from '@swirls/spools/database/prisma'
 import { resend } from '@swirls/spools/email/resend'
 import { flashdrive } from '@swirls/spools/files/flashdrive'
+import { aes } from '@swirls/spools/vault/aes'
 import { cipherstash } from '@swirls/spools/vault/cipherstash'
 
 import crm from '../crm.config.json' with { type: 'json' }
 import contract from '../prisma/schema.json' with { type: 'json' }
-import extensions from '../src/app/extensions'
 import { stubAgents } from './assistant-stub'
+import extensions from './extensions'
+
+const teammates = [
+  // A teammate on the default allowlist domain, and an outsider who must never be listed.
+  { id: 'user_teammate', name: 'Tess Teammate', email: 'tess@example.com' },
+  { id: 'user_outsider', name: 'Otto Outsider', email: 'otto@elsewhere.test' },
+]
+
+const dev = devAuth({ teammates })
+
+/** The cookie a browser test sets to be one of the teammates instead of the person everyone is signed in as. */
+const AS = 'e2e_as'
+
+/**
+ * Who a request is signed in as: the development sign-in's one person, or the
+ * teammate its `e2e_as` cookie names. A test of what a second person may do
+ * needs a second person on the same database, and the development sign-in has
+ * one. Nobody is signed in who wasn't already: this build lets everyone in.
+ */
+const session: typeof dev.session = async (request) => {
+  const signedIn = await dev.session(request)
+
+  const named = (request.headers.get('cookie') ?? '')
+    .split(';')
+    .map((part) => part.trim())
+    .find((part) => part.startsWith(`${AS}=`))
+    ?.slice(AS.length + 1)
+
+  const teammate = teammates.find((t) => t.id === named)
+  return signedIn && teammate ? { ...signedIn, userId: teammate.id } : signedIn
+}
 
 /**
  * The app with sign-in stubbed (vite.config.e2e.ts uses this in place of
@@ -23,13 +54,8 @@ export default defineSpool({
   database: databaseUrl(process.env) ? prisma({ contract }) : pglite(),
   files: flashdrive(),
   email: resend(),
-  vault: cipherstash(),
+  // With a key of its own (the browser tests set one) accounts can be connected without CipherStash.
+  vault: process.env['VAULT_KEY'] ? aes() : cipherstash(),
   agents: process.env['E2E_ASSISTANT'] === 'stub' ? stubAgents() : swirls(),
-  auth: devAuth({
-    teammates: [
-      // A teammate on the default allowlist domain, and an outsider who must never be listed.
-      { id: 'user_teammate', name: 'Tess Teammate', email: 'tess@example.com' },
-      { id: 'user_outsider', name: 'Otto Outsider', email: 'otto@elsewhere.test' },
-    ],
-  }),
+  auth: { ...dev, session },
 })
