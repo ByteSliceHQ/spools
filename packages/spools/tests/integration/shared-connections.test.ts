@@ -926,39 +926,84 @@ describe('one connection for an account and its owner', () => {
     expect(await rows(ledger)).toEqual([team!])
   })
 
-  test('connections stored twice before there was a key become one when the account is connected again', async () => {
-    const sealedOld = (who: CrmUser) =>
-      run(
+  /**
+   * Two teammates each connected the account while a connection was its teammate's: two rows,
+   * as an earlier version stored them, each with its own grant sealed for its connector.
+   */
+  const storedTwice = async (account: string, expiresAt = Date.now() + 3_600_000) => {
+    for (const who of [ada, bob]) {
+      const row = { userId: who.id, provider: always, account }
+
+      const credentials = await run(
         Vault.use((v) =>
           v.seal(
-            { accessToken: 'old', refreshToken: null, expiresAt: Date.now() + 3_600_000 },
-            ownerOf({ userId: who.id, provider: always, account: 'twice-co' }),
+            { accessToken: 'old', refreshToken: `old-refresh-${who.name}`, expiresAt },
+            ownerOf(row),
           ),
         ),
       )
 
-    // Two teammates each connected the account while a connection was its teammate's.
-    for (const who of [ada, bob]) {
-      await db.insert(Integration, {
-        userId: who.id,
-        provider: always,
-        account: 'twice-co',
-        credentials: await sealedOld(who),
-        scopes: '',
-        status: 'connected',
-      })
+      await db.insert(Integration, { ...row, credentials, scopes: '', status: 'connected' })
     }
 
-    const twice = () =>
+    return () =>
       run(findConnections({ provider: always, shared: 'team' })).then((all) =>
-        all.filter((c) => c.account === 'twice-co'),
+        all.filter((c) => c.account === account),
       )
+  }
 
+  test('connections stored twice before there was a key become one when the account is connected again', async () => {
+    const twice = await storedTwice('twice-co')
     expect(await twice()).toHaveLength(2)
     const one = await connect(bob, always, { company: 'twice-co' })
     expect((await twice()).map((c) => c.id)).toEqual([one.id])
     expect(await run(getAccessToken(one.id, undefined, ada.id))).toMatch(/^access-/)
     expect(await run(disconnect(bob, one.id))).toBe(true)
+  })
+
+  test('until then both work: each renews its own grant, and removing one leaves the other', async () => {
+    // Both grants have run out, so using either renews it.
+    const both = await storedTwice('both-co', Date.now() - 1000)
+    const [adas, bobs] = await both()
+    const renewals = () => calls.filter((call) => call.body.includes('grant_type=refresh_token'))
+    const before = renewals().length
+
+    expect(await run(getAccessToken(adas!.id, undefined, bob.id))).toBe('access-refreshed')
+    expect(await run(getAccessToken(bobs!.id, undefined, ada.id))).toBe('access-refreshed')
+
+    // Each with the refresh token of its own row, and each row is still its connector's, unkeyed.
+    expect(
+      renewals()
+        .slice(before)
+        .map((call) => new URLSearchParams(call.body).get('refresh_token')),
+    ).toEqual(['old-refresh-Ada', 'old-refresh-Bob'])
+
+    expect((await rows(always)).filter((row) => row.account === 'both-co')).toMatchObject([
+      { userId: ada.id, shared: '', ownerKey: null },
+      { userId: bob.id, shared: '', ownerKey: null },
+    ])
+
+    // Either teammate may remove either: they are the team's. The other one goes on working.
+    expect(await run(disconnect(ada, bobs!.id))).toBe(true)
+    expect((await both()).map((c) => c.id)).toEqual([adas!.id])
+    expect(await run(getAccessToken(adas!.id, undefined, bob.id))).toBe('access-refreshed')
+    expect(await run(disconnect(bob, adas!.id))).toBe(true)
+  })
+
+  test('connected again by both at once, they still become one, and neither is refused by the database', async () => {
+    const twice = await storedTwice('both-at-once-co')
+
+    const [first, second] = await Promise.all([
+      connect(ada, always, { company: 'both-at-once-co' }),
+      connect(bob, always, { company: 'both-at-once-co' }),
+    ])
+
+    expect(first.id).toBe(second.id)
+    expect((await twice()).map((c) => c.id)).toEqual([first.id])
+    const [stored] = (await rows(always)).filter((row) => row.account === 'both-at-once-co')
+    expect(stored?.ownerKey).toBe(ownerOf(stored!))
+    expect(await run(getAccessToken(first.id, undefined, ada.id))).toMatch(/^access-/)
+    expect(await run(disconnect(bob, first.id))).toBe(true)
   })
 
   test('disconnecting does not revoke a grant another connection to the same account stands on', async () => {
