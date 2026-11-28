@@ -793,6 +793,7 @@ type LinkRows = { table: LinkTable; rows: Predicate }
  */
 const holdLinks = Effect.fn('records.holdLinks')(function* (wanted: readonly LinkRows[]) {
   const store = yield* Store
+
   yield* holdAll(
     store.lock,
     wanted.map(({ table, rows }) => ({ links: table, rows })),

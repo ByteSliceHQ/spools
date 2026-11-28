@@ -152,7 +152,7 @@ export type Guarded = RawStore<ScopeRefused>
 
 /** What the guard does with each store method. Every method has to say. */
 export const SCOPE_DECISIONS = {
-  find: 'rows are narrowed to what can be read; so are conditions through relations, related records brought back, and the related records an order sorts by',
+  find: 'rows are narrowed to what can be read; so are conditions through relations, related records brought back, and the related records an order sorts by. With `perGroup` the narrowing is part of the condition the backend cuts each group down under, so the first rows of a group are the first that can be read',
   first: 'as find',
   count: 'narrowed to what can be read',
   countValues: 'narrowed to what can be read',

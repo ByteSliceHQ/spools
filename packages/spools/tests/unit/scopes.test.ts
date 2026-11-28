@@ -567,3 +567,46 @@ describe('who holds what is kept for a minute', () => {
     await rt.dispose()
   })
 })
+
+describe('the store underneath the guard', () => {
+  // `makeStore` (and `storeLayer`, which calls it) puts every store behind the scope guard. What
+  // is underneath it (a backend, and the pieces a backend is made of: `sqlBackend`, `findWith`,
+  // `rowsOf`, the statements of sql.ts) reads and writes every row, so only a database adapter
+  // may reach for it. The framework's own code asks for the `Store` service.
+  const src = new URL('../../src/', import.meta.url).pathname
+
+  const underneath = [
+    /from '[^']*\/store\/sql-store'/,
+    /from '[^']*\/store\/sql'/,
+    /\bimport\b[^;]*\b(sqlBackend|findWith|rowsOf)\b[^;]*\bfrom\b/,
+  ]
+
+  const allowed = (path: string) =>
+    path.startsWith('adapters/database/') ||
+    // What an adapter outside this package builds its store from.
+    path === 'adapter.ts' ||
+    // The store itself, and its halves.
+    path.startsWith('server/store/')
+
+  test('only a database adapter and the store itself import it', async () => {
+    const reaching: string[] = []
+
+    for await (const path of new Bun.Glob('**/*.{ts,tsx}').scan(src)) {
+      const text = await Bun.file(`${src}${path}`).text()
+
+      if (!allowed(path) && underneath.some((pattern) => pattern.test(text))) {
+        reaching.push(path)
+      }
+    }
+
+    expect(reaching).toEqual([])
+  })
+
+  test('inside the store, only the adapters’ own halves use a backend’s pieces', async () => {
+    // scope.ts, records and everything else go through the store they are given.
+    for (const path of ['server/store/scope.ts', 'server/store/hold.ts', 'server/store/query.ts']) {
+      const text = await Bun.file(`${src}${path}`).text()
+      expect(underneath.some((pattern) => pattern.test(text))).toBe(false)
+    }
+  })
+})

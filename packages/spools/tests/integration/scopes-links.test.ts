@@ -15,7 +15,7 @@ import * as service from '../../src/server/service'
 import { crmConfig, objectTable, spool } from '../../src/server/spool'
 import { inHoldOrder } from '../../src/server/store/hold'
 import { type LinkTable, linkSide, linkTables } from '../../src/server/store/objects'
-import { eq, oneOf, or } from '../../src/server/store/query'
+import { asc, desc, eq, oneOf, or } from '../../src/server/store/query'
 import { placeholders } from '../../src/server/store/sql'
 import { type DriverRow, sqlBackend } from '../../src/server/store/sql-store'
 import { callbackTransaction, makeStore, Store } from '../../src/server/store/store'
@@ -415,6 +415,83 @@ test('read: footer counts, the CSV export, the search index and related records 
 
   expect(await related('nora', own.north.company)).toEqual(['kits:Bundle'])
   expect(await related('nora', own.south.company)).toEqual([])
+})
+
+test('read: the first links of each record are the first its reader reaches, and the count is of those, though another scope’s were linked first', async () => {
+  // A tag linked to the South contact first, then to two North ones. A read brings back the
+  // first few links of each record (`perGroup`): cut before the scope was looked at, Nora's
+  // one would be the South contact's, which she is then not shown, with a count of three.
+  const zinc = await make('tags', { name: 'Zinc' })
+  const links = table('contacts', 'tags')
+
+  for (const contact of [own.south.contact, own.north.contact, own.north.second]) {
+    await sys(records.updateRecord('tags', zinc, { contactsIds: { add: [contact] } }))
+    await Bun.sleep(15)
+  }
+
+  const first = async (who: Who | 'sys') => {
+    const list = records.listRecords({ objectKey: 'tags', q: 'Zinc', links: 1, limit: 5 })
+    const [tag] = who === 'sys' ? await sys(list) : await as(who, list, null)
+    return { ids: tag?.['contactsIds'], count: tag?.['contactsCount'] }
+  }
+
+  try {
+    expect(await first('sys')).toEqual({ ids: [own.south.contact], count: 3 })
+    expect(await first('nora')).toEqual({ ids: [own.north.contact], count: 2 })
+    expect(await first('ned')).toEqual({ ids: [own.north.contact], count: 2 })
+    expect(await first('sam')).toEqual({ ids: [own.south.contact], count: 1 })
+    expect(await first('bo')).toEqual({ ids: [own.south.contact], count: 3 })
+    expect(await first('otto')).toEqual({ ids: [], count: 0 })
+
+    // The store itself, for code that reads a links table through it.
+    const firstOfEach = (who: Who, limit: number) =>
+      as(
+        who,
+        Store.use((store) =>
+          store.find(links, {
+            filter: oneOf('targetId', [zinc, own.gold]),
+            order: [asc('createdAt'), asc('id')],
+            perGroup: { by: 'targetId', limit },
+          }),
+        ),
+        null,
+      ).then((rows) => rows.map((row) => `${row.targetId}>${row.sourceId}`).toSorted())
+
+    expect(await firstOfEach('nora', 1)).toEqual(
+      [`${zinc}>${own.north.contact}`, `${own.gold}>${own.north.contact}`].toSorted(),
+    )
+
+    expect(await firstOfEach('nora', 5)).toEqual(
+      [
+        `${zinc}>${own.north.contact}`,
+        `${zinc}>${own.north.second}`,
+        `${own.gold}>${own.north.contact}`,
+      ].toSorted(),
+    )
+
+    expect(await firstOfEach('sam', 1)).toEqual(
+      [`${zinc}>${own.south.contact}`, `${own.gold}>${own.south.contact}`].toSorted(),
+    )
+
+    // And a scoped object's own table: the first contact of each status, by name from the end.
+    // "Sofia Birch" is the first of hers for the server, and no South name is anyone's for Nora.
+    const firstByStatus = { order: [desc('name')], perGroup: { by: 'status', limit: 1 } } as const
+    const contacts = objectTable('contacts')
+    const all = await sys(Store.use((store) => store.find(contacts, firstByStatus)))
+
+    const hers = await as(
+      'nora',
+      Store.use((store) => store.find(contacts, firstByStatus)),
+      null,
+    )
+
+    expect(all.map((row) => row['name'])).toContain('Sofia Birch')
+    expect(hers.length).toBeGreaterThan(0)
+    expect(hers.every((row) => row['branch'] === 'north')).toBe(true)
+    expect(southIn(hers)).toEqual([])
+  } finally {
+    await sys(records.updateRecord('tags', zinc, { contactsIds: [] }))
+  }
 })
 
 test('read: a shared record’s timeline counts the scoped records it gained and lost, and never names them', async () => {
@@ -923,6 +1000,11 @@ test('with nobody said, a links table with a scoped record at either end refuses
 
     const calls = {
       find: quiet(Store.use((store) => store.find(links))),
+      firstOfEach: quiet(
+        Store.use((store) =>
+          store.find(links, { order: [asc('id')], perGroup: { by: 'sourceId', limit: 1 } }),
+        ),
+      ),
       first: quiet(Store.use((store) => store.first(links, any))),
       count: quiet(Store.use((store) => store.count(links))),
       countValues: quiet(
@@ -956,6 +1038,18 @@ test('with nobody said, a links table with a scoped record at either end refuses
         objectKey: 'tags',
         filters: [[{ field: 'contacts', op: 'notEmpty' }]],
       }),
+    ),
+  ).rejects.toThrow('Nothing said whose work this is')
+
+  // The first rows of each group of a scoped object's own table are refused the same way.
+  await expect(
+    unattended(
+      Store.use((store) =>
+        store.find(objectTable('contacts'), {
+          order: [asc('name')],
+          perGroup: { by: 'status', limit: 1 },
+        }),
+      ),
     ),
   ).rejects.toThrow('Nothing said whose work this is')
 
@@ -1086,6 +1180,29 @@ test.skipIf(STORE !== 'pglite')(
         inOrder(change).map((key) => key.split(':')[0]),
       )
 
+      // Lists that replace what it holds: every record first, then the links each list may let
+      // go of, links table by links table. What the guard holds afterwards is held already.
+      noted.length = 0
+
+      await as(
+        'nora',
+        service.updateRecord(
+          'contacts',
+          own.north.second,
+          { companyId: ids.north.annex, tagsIds: [own.gold], partnersIds: [own.north.company] },
+          nora,
+        ),
+      )
+
+      expect(taken().map((key) => key.split(':')[0])).toEqual([
+        'companies',
+        'companies',
+        'contacts',
+        'tags',
+        'contacts_partners',
+        'contacts_tags',
+      ])
+
       // A new record with the same: nothing it names is taken out of order either.
       noted.length = 0
 
@@ -1195,6 +1312,66 @@ test('changes that hold the same records from different ends all land: none wait
   } finally {
     await sys(records.updateRecord('contacts', contact, { tagsIds: [], partnersIds: [] }))
   }
+})
+
+test('a record moving scope and a set that replaces its links from the other side never leave a link across scopes, and neither waits for ever', async () => {
+  // Each round, at once: Bo moves a North contact South (pointing it at a South company as he
+  // does), and Nora replaces a North company's contacts with a list that names it, from the
+  // company's side. The move holds the contact and the company it points at; the replacement
+  // holds the company, the contact, then the company's links. Whichever is second waits, and
+  // is refused: a move that found the link, or a link that found the contact gone South.
+  const rounds = MANY_CONNECTIONS ? 12 : 2
+  const name = MANY_CONNECTIONS ? 'Alder drifter (many connections)' : 'Alder drifter (one)'
+  const contact = await make('contacts', { name, branch: 'north' })
+  const company = await make('companies', { name: `${name} Works`, branch: 'north' })
+  const outcomes = new Set<string>()
+
+  for (let round = 0; round < rounds; round++) {
+    const [moved, replaced] = await Promise.all([
+      as(
+        'bo',
+        Effect.exit(
+          service.updateRecord(
+            'contacts',
+            contact,
+            { branch: 'south', companyId: own.south.company },
+            bo,
+          ),
+        ),
+        null,
+      ),
+      as(
+        'nora',
+        Effect.exit(
+          service.updateRecord('companies', company, { partnerContactsIds: [contact] }, nora),
+        ),
+      ),
+    ])
+
+    // Never a failure of the database's: nothing waited on anything for ever, or wrote a row twice.
+    for (const exit of [moved, replaced]) {
+      expect(JSON.stringify(exit)).not.toContain('DatabaseError')
+    }
+
+    const now = await sys(records.getRecord('contacts', contact))
+    const linked = (await linkedOf('sys', 'companies', company, 'partnerContacts')).count
+
+    // One of them is kept, and only one: South with no link to the North company, or North with it.
+    expect([now?.branch, linked]).toEqual(
+      Exit.isSuccess(moved) && moved.value !== null ? ['south', 0] : ['north', 1],
+    )
+
+    expect(Exit.isSuccess(moved) && moved.value !== null).not.toBe(
+      Exit.isSuccess(replaced) && replaced.value !== null,
+    )
+
+    outcomes.add(String(now?.branch))
+
+    await sys(records.updateRecord('companies', company, { partnerContactsIds: [] }))
+    await sys(records.updateRecord('contacts', contact, { branch: 'north', companyId: null }))
+  }
+
+  expect([...outcomes].every((branch) => branch === 'north' || branch === 'south')).toBe(true)
 })
 
 test('a record can’t be linked to a record that is moving scope: the later of the two waits, and is refused', async () => {
