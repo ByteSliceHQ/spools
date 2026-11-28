@@ -156,6 +156,7 @@ bun run changeset
 ```
 
 `bun run test:e2e` runs the browser tests (Playwright, Chromium) in `apps/starter/e2e/tests` against the stubbed-sign-in build, on seeded databases of their own; it is not part of `verify`, and CI runs it as the `e2e` job.
+Connecting accounts is tested there against a stand-in OAuth provider (`e2e/provider.ts`) and the providers in `e2e/extensions.ts`; a second person is the teammate the `e2e_as` cookie names (`e2e/spool.server.ts`). `E2E_PORT` moves its four ports (default 4310 to 4313).
 The first run needs `bunx playwright install chromium`. When a page's roles, labels or wording change, change the tests that read them.
 
 In `apps/starter`:
