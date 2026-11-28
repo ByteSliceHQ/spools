@@ -1,8 +1,18 @@
-/** What the tests share: the seeded records (scripts/seed.ts) and how a record page is read. */
+/** What the tests share: the seeded records (scripts/seed.ts, e2e/seed.ts) and how a record page is read. */
 import { expect, type Locator, type Page } from '@playwright/test'
 
 /** A word from every seeded company, contact and deal. None may reach someone who is refused. */
-export const SEEDED = ['Initech', 'Globex', 'Lovelace', 'Hopper', 'Turing', 'initech.example']
+export const SEEDED = [
+  'Initech',
+  'Globex',
+  'Lovelace',
+  'Hopper',
+  'Turing',
+  'initech.example',
+  // From e2e/seed.ts: the contact with many tags, and one of them.
+  'Katherine Johnson',
+  'Topic 001',
+]
 
 /** Different on every call, so a test's records are its own however often it runs. */
 export const unique = (name: string) => `${name} ${crypto.randomUUID().slice(0, 8)}`

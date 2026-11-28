@@ -1,5 +1,7 @@
 import { describe, expect, test } from 'bun:test'
 
+import { Effect } from 'effect'
+
 import { toPublicConfig } from '../../src/crm/config'
 import { mapCsv, parseCsv, relationCells } from '../../src/crm/csv'
 import type { Hooks } from '../../src/crm/extensions'
@@ -8,12 +10,13 @@ import { Invalid } from '../../src/server/runtime/errors'
 import { deepSearch, quickIndex, suggestValues } from '../../src/server/search'
 import * as service from '../../src/server/service'
 import { crmConfig } from '../../src/server/spool'
-import { linkSide } from '../../src/server/store/objects'
+import { linkSide, objectTables } from '../../src/server/store/objects'
+import { Store } from '../../src/server/store/store'
 import { runTool } from '../../src/server/tools'
 import { calculate } from '../../src/server/views'
 import { buildReports, exportCsv } from '../../src/server/workspace'
 import { db, failure, run } from '../../src/testing/run'
-import { reads, useRelationsSpool } from '../support/relations-spool'
+import { groupLimits, reads, useRelationsSpool, writes } from '../support/relations-spool'
 
 // Many-to-many relations end to end, on a Spool of its own (PGlite): people
 // have tags (which list their people back), are on several teams, and have
@@ -490,6 +493,11 @@ describe('the rest of a list page', () => {
     expect(await linksRead({ name: 'filled', createdAt: 'filled' })).toEqual([])
     expect(await linksRead({ tags: 'filled' })).toEqual(['people_tags'])
 
+    // Whether a row holds anything is all a count of filled or empty asks: one link of each is read.
+    groupLimits.length = 0
+    await run(calculate('people', { q: 'Rest' }, { tags: 'filled', teams: 'empty' }))
+    expect(groupLimits).toEqual([1])
+
     expect(await run(calculate('people', { q: 'Rest' }, { nextTaskDue: 'empty' }))).toEqual({
       nextTaskDue: 2,
     })
@@ -704,6 +712,123 @@ describe('deleting', () => {
   })
 })
 
+describe('what a write to links holds', () => {
+  // Two changes that hold the same records in different orders can each wait for the other
+  // for ever. These say the order; "two changes at once" below runs them against each other.
+  const written = async (work: () => Promise<unknown>) => {
+    writes.length = 0
+    await work()
+    return writes.filter((write) => !/ (activities|record_folders)$/.test(write))
+  }
+
+  test('a new record holds the records it names, table by table, before it is made', async () => {
+    const [tag, other] = [await named('tags', 'Held tag'), await named('tags', 'Held other')]
+    const team = await named('teams', 'Held team')
+    const mentor = await named('people', 'Held mentor')
+
+    expect(
+      await written(() =>
+        make('people', {
+          name: 'Held new',
+          teamsIds: [team],
+          tagsIds: [tag, other],
+          mentorsIds: [mentor],
+        }),
+      ),
+    ).toEqual([
+      'hold people',
+      'hold tags',
+      'hold teams',
+      'insert people',
+      'insert people_tags',
+      'insert people_tags',
+      'insert people_teams',
+      'insert people_mentors',
+    ])
+  })
+
+  test('a set that replaces holds the links of every field it replaces, in one order, before it writes any', async () => {
+    const [tag, other] = [await named('tags', 'Held set'), await named('tags', 'Held set other')]
+
+    const person = await make('people', {
+      name: 'Held replacing',
+      tagsIds: [tag],
+      interestsIds: [tag],
+    })
+
+    // The person's fields are tags then interests; the links tables are held by name.
+    expect(
+      await written(() => change('people', person.id, { tagsIds: [other], interestsIds: [] })),
+    ).toEqual([
+      'hold people',
+      'hold tags',
+      'hold people',
+      'hold people_interests',
+      'hold people_tags',
+      'remove people_tags',
+      'insert people_tags',
+      'remove people_interests',
+    ])
+
+    await change('people', person.id, { tagsIds: [tag], interestsIds: [tag] })
+
+    // A tag has the two fields the other way round, and holds the same tables the same way round.
+    expect(await written(() => change('tags', tag, { interestedIds: [], peopleIds: [] }))).toEqual([
+      'hold tags',
+      'hold tags',
+      'hold people_interests',
+      'hold people_tags',
+      'remove people_interests',
+      'remove people_tags',
+    ])
+
+    await change('people', person.id, { tagsIds: { add: [tag] } })
+
+    // Records that are added or taken away by name are held themselves: their links need no hold.
+    expect(
+      await written(() =>
+        change('people', person.id, { tagsIds: { add: [other], remove: [tag] } }),
+      ),
+    ).toEqual([
+      'hold people',
+      'hold tags',
+      'hold people',
+      'remove people_tags',
+      'insert people_tags',
+    ])
+  })
+
+  test('a deleted record is held before its links, and all its links before any is removed', async () => {
+    const tag = await named('tags', 'Held to delete')
+    const person = await make('people', { name: 'Held gone', tagsIds: [tag] })
+
+    expect(await written(() => run(service.deleteRecord('people', person.id, actor)))).toEqual([
+      'hold people',
+      'hold people_interests',
+      'hold people_mentors',
+      'hold people_tags',
+      'hold people_teams',
+      'remove people_tags',
+      'remove people_teams',
+      'remove people_mentors',
+      'remove people_interests',
+      'remove people',
+    ])
+
+    // A tag is an end of three links tables: the companies', and the people's two.
+    expect(await written(() => run(service.deleteRecord('tags', tag, actor)))).toEqual([
+      'hold tags',
+      'hold companies_tags',
+      'hold people_interests',
+      'hold people_tags',
+      'remove companies_tags',
+      'remove people_tags',
+      'remove people_interests',
+      'remove tags',
+    ])
+  })
+})
+
 describe('two changes at once', () => {
   // On a store with one connection (PGlite) the two take turns; on Postgres they really meet.
   test('linking the same pair from both sides at once keeps one link, and neither change fails', async () => {
@@ -726,6 +851,172 @@ describe('two changes at once', () => {
       expect(lines.filter((line) => line.startsWith('added '))).toHaveLength(1)
     }
   })
+
+  test('a record deleted while its link is let go from the other side: both happen, and neither waits for the other for ever', async () => {
+    for (let round = 0; round < 8; round++) {
+      const tag = await named('tags', `Let go ${round}`)
+      const person = await make('people', { name: `Deleted ${round}`, tagsIds: [tag] })
+
+      const [deleted, changed] = await Promise.all([
+        run(service.deleteRecord('people', person.id, actor)),
+        change('tags', tag, { peopleIds: { remove: [person.id] } }),
+      ])
+
+      expect(deleted).toBe(true)
+      expect(changed?.id).toBe(tag)
+      expect(await run(records.getRecord('people', person.id))).toBeNull()
+      expect((await get('tags', tag))['peopleCount']).toBe(0)
+    }
+  })
+
+  test('two records that hold each other, deleted at once, are both deleted', async () => {
+    for (let round = 0; round < 8; round++) {
+      const one = await named('people', `Mutual one ${round}`)
+      const two = await make('people', { name: `Mutual two ${round}`, mentorsIds: [one] })
+      await change('people', one, { mentorsIds: [two.id] })
+
+      const deleted = await Promise.all([
+        run(service.deleteRecord('people', one, actor)),
+        run(service.deleteRecord('people', two.id, actor)),
+      ])
+
+      expect(deleted).toEqual([true, true])
+      expect(await names({ objectKey: 'people', q: `Mutual` })).toEqual([])
+    }
+  })
+
+  test('a record created with links while another change holds the same records: both are kept', async () => {
+    const tags: string[] = []
+
+    for (let i = 0; i < 40; i++) {
+      tags.push(await named('tags', `Shared ${i}`))
+    }
+
+    // The new record names them from the last to the first, the other change holds them from the first.
+    const backwards = tags.toSorted().toReversed()
+
+    for (let round = 0; round < 6; round++) {
+      const other = await named('people', `Holder ${round}`)
+
+      const [made, held] = await Promise.all([
+        make('people', { name: `Made ${round}`, tagsIds: backwards }),
+        change('people', other, { tagsIds: { add: tags } }),
+      ])
+
+      expect(made['tagsCount']).toBe(tags.length)
+      expect(held?.['tagsCount']).toBe(tags.length)
+    }
+  })
+
+  /**
+   * A change as `service.updateRecord` makes it, without the reads around it: two of them,
+   * or one and a delete (which has no reads), are then still taking what they hold when
+   * they meet.
+   */
+  const bare = (objectKey: string, id: string, values: Record<string, unknown>) =>
+    run(
+      Store.use((store) =>
+        store.transaction(
+          Effect.gen(function* () {
+            yield* records.holdRecord(objectKey, id, values)
+            return yield* records.changeRecord(objectKey, id, values)
+          }),
+        ),
+      ),
+    )
+
+  // People and tags are joined twice (tags and interests), and the two objects have the two
+  // fields in opposite orders. A change that went field by field would take the two links
+  // tables one way round from a person and the other way round from a tag.
+  test('a pair joined by two fields, with both emptied from both sides at once: both changes are kept', async () => {
+    for (let round = 0; round < 12; round++) {
+      const tag = await named('tags', `Twice joined ${round}`)
+
+      const person = await make('people', {
+        name: `Joined twice ${round}`,
+        tagsIds: [tag],
+        interestsIds: [tag],
+      })
+
+      const [mine, theirs] = await Promise.all([
+        bare('people', person.id, { tagsIds: [], interestsIds: [] }),
+        bare('tags', tag, { interestedIds: [], peopleIds: [] }),
+      ])
+
+      expect(mine?.record.id).toBe(person.id)
+      expect(theirs?.record.id).toBe(tag)
+
+      const after = await get('people', person.id)
+      expect([after['tagsCount'], after['interestsCount']]).toEqual([0, 0])
+    }
+  })
+
+  test('a record with thousands of links deleted while links of it are emptied from their other ends: all of it happens', async () => {
+    const mentors = linkSide(crmConfig(), 'people', 'mentors')
+    const people = objectTables(crmConfig())['people']
+
+    if (!mentors || !people) {
+      throw new Error('The fixture has no people.mentors')
+    }
+
+    const several = <A>(work: Effect.Effect<A, unknown, Store>) =>
+      run(Store.use((store) => store.transaction(work)))
+
+    // People to be mentored: whoever mentors them all has many links to hold.
+    const crowd = await several(
+      Effect.forEach(
+        Array.from({ length: 3000 }, (_, i) => `Mentored ${i}`),
+        (name) =>
+          Effect.map(
+            Store.use((s) => s.insert(people, { name })),
+            (made) => made.id,
+          ),
+      ),
+    )
+
+    for (let round = 0; round < 3; round++) {
+      const busy = (await db.insert(people, { name: `Busy mentor ${round}` })).id
+      const other = (await db.insert(people, { name: `Mentored back ${round}` })).id
+      const tag = await named('tags', `Emptied ${round}`)
+
+      // The two people mentor each other. The link one way is written first and has the last
+      // id; the link back is written last and has the first id. As they lie in the table and
+      // by id, the two come opposite ways round, with the crowd's between them. Written in one
+      // transaction, and so on one connection, they lie in the table in this order.
+      await several(
+        Effect.forEach(
+          [
+            { id: `ffffffff-ffff-4fff-8fff-00000000000${round}`, sourceId: other, targetId: busy },
+            ...crowd.map((id) => ({ sourceId: id, targetId: busy })),
+            { id: `00000000-0000-4000-8000-00000000000${round}`, sourceId: busy, targetId: other },
+          ],
+          (link) => Store.use((s) => s.insert(mentors.link.table, link)),
+          { discard: true },
+        ),
+      )
+
+      await change('people', busy, { tagsIds: [tag], interestsIds: [tag] })
+
+      // The delete holds all its links before it removes any: the links tables by name, as a
+      // change does, and a table's rows by id. Removing them as it came to them, it would be
+      // on its way through the crowd's, with one link of each pair, when the change from the
+      // other end of that pair took the second and asked for the first.
+      const [, mentored, tagged] = await Promise.all([
+        run(records.deleteRecord('people', busy)),
+        bare('people', other, { mentorsIds: [], menteesIds: [] }),
+        bare('tags', tag, { interestedIds: [], peopleIds: [] }),
+      ])
+
+      expect(mentored?.record.id).toBe(other)
+      expect(tagged?.record.id).toBe(tag)
+      expect(await run(records.getRecord('people', busy))).toBeNull()
+
+      const [person, emptied] = [await get('people', other), await get('tags', tag)]
+      expect([person['mentorsCount'], person['menteesCount']]).toEqual([0, 0])
+      expect([emptied['peopleCount'], emptied['interestedCount']]).toEqual([0, 0])
+    }
+    // Thousands of rows are written first, one statement each.
+  }, 120_000)
 
   test('linking the same pair twice from one side, and a record to itself from both of its fields', async () => {
     const tag = await named('tags', 'Twice')

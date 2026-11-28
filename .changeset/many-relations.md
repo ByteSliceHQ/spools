@@ -17,8 +17,11 @@ Many-to-many relations: a field can hold any number of records of another object
   the same transaction, with a line on the timeline for what was added and removed. Forms
   and table cells use the relation picker with several records ticked. One write names
   at most 1,000 ids (as many as an export writes), a record is never linked to itself,
-  and the same pair linked from both sides at once is linked once: `updateRecord` holds
-  the record and the records its relations fields name, in one order, before it writes.
+  and the same pair linked from both sides at once is linked once. Creating, changing and
+  deleting a record each hold the records whose links they write, and the links they let
+  go of without naming the record at the other end, in one order, before they write. Two
+  of them at once then take turns, whichever side or field each started from, and neither
+  is ended by the database as a deadlock.
 - **Filters.** "Has any of", "has all of", "has none of", "is empty" and "is not empty"
   (`anyOf`, `allOf`, `noneOf`, `empty`, `notEmpty`) in the filter box, saved views, the
   config's view filters and the assistant's search.

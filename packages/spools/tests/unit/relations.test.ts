@@ -321,7 +321,12 @@ describe('the links table, in a store', async () => {
       [
         'people_mentors',
         { objectKey: 'people', field: 'mentors' },
-        { objectKey: 'people', field: undefined },
+        { objectKey: 'people', field: 'mentees' },
+      ],
+      [
+        'people_interests',
+        { objectKey: 'people', field: 'interests' },
+        { objectKey: 'tags', field: 'interested' },
       ],
     ])
 

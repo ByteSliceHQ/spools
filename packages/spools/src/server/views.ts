@@ -313,7 +313,8 @@ export const calculate = Effect.fn('views.calculate')(function* (
 
   for (let offset = 0; offset < Math.min(total, CALCULATION_ROW_LIMIT); offset += 500) {
     rows.push(
-      // Only what is calculated: a relations field that isn't has none of its links read.
+      // Only what is calculated: a relations field that isn't has none of its links read, and one
+      // that is has one link of each row read, which is enough to say whether it holds anything.
       ...(yield* listRecords({
         objectKey,
         ...filter,
@@ -321,6 +322,7 @@ export const calculate = Effect.fn('views.calculate')(function* (
         offset,
         relations: 'titles',
         fields: columns,
+        links: 1,
       })),
     )
   }

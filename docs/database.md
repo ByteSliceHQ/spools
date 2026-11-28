@@ -140,8 +140,11 @@ A failure, a bug or the request going away undoes what the program had written. 
 row and then writing something that depends on it can't be interleaved with someone else
 doing the same. One call takes its rows in the order of their ids. A transaction that holds
 rows of several tables must take the tables in the same order as every other that holds the
-same rows (`holdRecord` in `records.ts` goes by table name), or two of them can each wait
-for the other. On Postgres a statement that fails ends its transaction, so inside one a
+same rows, or two of them can each wait for the other. Everything that writes links goes by
+table name, then id, in `records.ts`. First the records (`holdRecords`): a change holds its
+record and the records it names, a new record the records it names, a delete its record.
+Then the links whose other end is not among those (`holdLinks`): the ones a list that
+replaces lets go of, and all of a deleted record's. Only then is anything written. On Postgres a statement that fails ends its transaction, so inside one a
 unique index is not something to run into and catch: hold what the new row depends on, look
 for it, then add it. Creating, changing and deleting a record are each a transaction: a record is
 never saved without its line on the timeline. Keep a transaction to store calls: code that
