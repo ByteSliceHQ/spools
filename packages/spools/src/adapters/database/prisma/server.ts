@@ -9,13 +9,16 @@ import * as config from '../../../server/runtime/config'
 import { DatabaseError } from '../../../server/runtime/errors'
 import type { Order, Predicate, Scalar } from '../../../server/store/query'
 import {
+  columnsRead,
   lockSql,
   type Param,
   refreshDatesSql,
   removeSql,
+  selectSql,
   type Sql,
   updateSql,
 } from '../../../server/store/sql'
+import { type DriverRow, findWith, rowsOf } from '../../../server/store/sql-store'
 import {
   type Backend,
   callbackTransaction,
@@ -25,15 +28,17 @@ import {
   type StoreAdapter,
   storeLayer,
 } from '../../../server/store/store'
-import type { AnyTable } from '../../../server/store/table'
+import type { AnyTable, Kind } from '../../../server/store/table'
 import { DATABASE_URL, databaseUrl } from '../postgres/server'
 
 /**
  * Postgres through the Prisma 8 client. Reads and inserts go through the ORM;
  * changes and deletes are one SQL statement each, because the ORM's
  * `where(...).update()` reads and then writes, and the store promises that a
- * check and a change are one step. A transaction is the client's own, and
- * everything a program runs inside one goes through it.
+ * check and a change are one step. A read of the first rows of each group
+ * (`perGroup`) is one SQL statement too: the ORM has no window functions. A
+ * transaction is the client's own, and everything a program runs inside one
+ * goes through it.
  *
  *   DATABASE_URL (or POSTGRES_URL)   the connection string
  *
@@ -103,14 +108,49 @@ type Queries = {
     sql(
       strings: TemplateStringsArray,
       ...values: Param[]
-    ): { affectedCount(): { build(): Made<'statement'> } }
+    ): {
+      affectedCount(): { build(): Made<'statement'> }
+      /** The statement's rows: each column it gives back, and the codec that reads it. */
+      returnsRow(columns: Readonly<Record<string, Returned>>): { build(): Made<'rows'> }
+    }
   }
   execute(plan: Made<'statement'>): Promise<{ readonly affectedRows?: number }>
+  /** Rows are objects until they are checked (`driverRows`). */
+  query(plan: Made<'rows'>): PromiseLike<readonly object[]>
 }
 type Client = Queries & {
   transaction<A>(work: (tx: Queries) => PromiseLike<A>): Promise<A>
   close(): Promise<void>
 }
+
+/** A column a raw statement gives back: the Prisma codec that reads it, and that it may be empty. */
+type Returned = { readonly codecId: string; readonly nullable: true }
+
+/**
+ * The codec for each kind of column as `selectSql` gives it back: days and
+ * money are cast to text there, and a moment is read as a `Date`.
+ */
+const CODEC: Record<Kind, string> = {
+  text: 'pg/text@1',
+  integer: 'pg/int4@1',
+  float: 'pg/float8@1',
+  decimal: 'pg/text@1',
+  boolean: 'pg/bool@1',
+  date: 'pg/text@1',
+  timestamp: 'pg/timestamptz-date@1',
+}
+
+/** What `selectSql` gives back for this query: each column it reads, under its key. */
+const returned = (
+  table: AnyTable,
+  query: Pick<RawQuery, 'select' | 'include'>,
+): Record<string, Returned> =>
+  Object.fromEntries(
+    columnsRead(table, query).flatMap((key): [string, Returned][] => {
+      const column = table.columns[key]
+      return column ? [[key, { codecId: CODEC[column.kind], nullable: true }]] : []
+    }),
+  )
 
 const template = (parts: readonly string[]): TemplateStringsArray =>
   Object.assign([...parts], { raw: [...parts] })
@@ -162,6 +202,14 @@ const unreadable = () =>
 /** Prisma's rows, checked where they come in: a value that isn't a column's is a failure. */
 const rowsRead = (rows: readonly object[]): Effect.Effect<RawRow[], DatabaseError> =>
   rows.every(isRawRow) ? Effect.succeed([...rows]) : Effect.fail(unreadable())
+
+/** Whether Prisma gave back, for a raw statement, a row of nothing but column values. */
+const isDriverRow = (value: unknown): value is DriverRow =>
+  isObject(value) && !(value instanceof Date) && Object.values(value).every(isScalar)
+
+/** A raw statement's rows, checked the same way. */
+const driverRows = (rows: readonly object[]): Effect.Effect<readonly DriverRow[], DatabaseError> =>
+  rows.every(isDriverRow) ? Effect.succeed(rows) : Effect.fail(unreadable())
 
 /** Every word, with the last one allowed to be unfinished, against the index the schema declares. */
 function fullText(table: AnyTable, text: string, { fns, indexes }: Extra): PrismaPredicate {
@@ -279,40 +327,62 @@ function backend(client: () => Client): Backend {
       ),
     ).pipe(Effect.map((result) => result.affectedRows ?? 0))
 
+  /** One `selectSql` statement, through Prisma's raw SQL. */
+  const select = (table: AnyTable, query: RawQuery): Effect.Effect<RawRow[], DatabaseError> => {
+    const { parts, params } = selectSql(table, query)
+
+    return attempt((c) =>
+      c.query(
+        c.raw
+          .sql(template(parts), ...params)
+          .returnsRow(returned(table, query))
+          .build(),
+      ),
+    ).pipe(
+      Effect.flatMap(driverRows),
+      Effect.map((rows) => rowsOf(table, rows)),
+    )
+  }
+
+  /** The first rows of each group, and the records they include, as the SQL stores read them. */
+  const perGroup = findWith(select)
+
   return {
     find: (table, query: RawQuery) =>
-      attempt((c) => {
-        let q = matching(c, table, query.predicate)
+      query.perGroup
+        ? perGroup(table, query)
+        : attempt((c) => {
+            let q = matching(c, table, query.predicate)
 
-        if (query.select) {
-          const keys = Object.keys(query.include ?? {}).flatMap(
-            (name) => table.relations[name]?.column ?? [],
-          )
+            if (query.select) {
+              const keys = Object.keys(query.include ?? {}).flatMap(
+                (name) => table.relations[name]?.column ?? [],
+              )
 
-          q = q.select(...new Set([...query.select, ...keys]))
-        }
+              q = q.select(...new Set([...query.select, ...keys]))
+            }
 
-        for (const [name, wanted] of Object.entries(query.include ?? {})) {
-          q =
-            wanted === 'all'
-              ? q.include(name)
-              : q.include(name, (related) => related.select('id', ...wanted))
-        }
+            for (const [name, wanted] of Object.entries(query.include ?? {})) {
+              q =
+                wanted === 'all'
+                  ? q.include(name)
+                  : q.include(name, (related) => related.select('id', ...wanted))
+            }
 
-        if (query.order?.length) {
-          q = q.orderBy(query.order.map(ordering))
-        }
+            if (query.order?.length) {
+              q = q.orderBy(query.order.map(ordering))
+            }
 
-        if (query.limit !== undefined) {
-          q = q.limit(query.limit)
-        }
+            if (query.limit !== undefined) {
+              q = q.limit(query.limit)
+            }
 
-        if (query.offset) {
-          q = q.offset(query.offset)
-        }
+            if (query.offset) {
+              q = q.offset(query.offset)
+            }
 
-        return q.all()
-      }).pipe(Effect.flatMap(rowsRead)),
+            return q.all()
+          }).pipe(Effect.flatMap(rowsRead)),
     count: (table, predicate) =>
       attempt((c) => matching(c, table, predicate).aggregate((a) => ({ n: a.count() }))).pipe(
         Effect.filterOrFail(isRawRow, unreadable),

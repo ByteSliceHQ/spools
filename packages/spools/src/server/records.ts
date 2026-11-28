@@ -509,11 +509,10 @@ const byTitle = (a: TitleOption, b: TitleOption) => {
  * of them (the ones linked first), so a tag on ten thousand contacts costs a
  * list no more than a tag on a hundred: the count says when there are more.
  *
- * Three ordinary reads per field for the rows that hold no more than that: how
- * many links each row has, the links, and the titles of the records they lead
- * to (from the related object's own table). A row that holds more is read on
- * its own, with the limit, so it costs one read more: the store has no way to
- * ask for the first few rows of each of several groups in one read.
+ * Two reads of a field's links for every 500 rows, however many each row
+ * holds: how many links each row has, then the first `links` of each row's
+ * (`perGroup`). After them come the titles of the records they lead to, from
+ * the related object's own table, 500 to a read.
  */
 const withLinks = Effect.fn('records.withLinks')(function* (
   objectKey: string,
@@ -536,6 +535,7 @@ const withLinks = Effect.fn('records.withLinks')(function* (
       Effect.gen(function* () {
         const { table } = side.link
         const counts = new Map<string, number>()
+        const held = new Map<string, string[]>()
 
         for (const chunk of chunked(ids)) {
           const found = yield* store.countValues(table, side.near, {
@@ -546,15 +546,21 @@ const withLinks = Effect.fn('records.withLinks')(function* (
           for (const { value, count } of found) {
             counts.set(value, count)
           }
-        }
 
-        // Rows with few links are read together; one with more than it may bring back is read alone, with a limit.
-        const few = ids.filter((id) => (counts.get(id) ?? 0) <= limit && counts.has(id))
-        const many = ids.filter((id) => (counts.get(id) ?? 0) > limit)
-        const held = new Map<string, string[]>()
+          const linked = chunk.filter((id) => counts.has(id))
 
-        const keep = (found: readonly { sourceId: string; targetId: string }[]) => {
-          for (const link of found) {
+          if (linked.length === 0) {
+            continue
+          }
+
+          // The first of each row's links, whether a row has three or thirty thousand.
+          const first = yield* store.find(table, {
+            filter: oneOf(side.near, linked),
+            order: [asc('createdAt'), asc('id')],
+            perGroup: { by: side.near, limit },
+          })
+
+          for (const link of first) {
             const sofar = held.get(link[side.near])
 
             if (sofar) {
@@ -563,20 +569,6 @@ const withLinks = Effect.fn('records.withLinks')(function* (
               held.set(link[side.near], [link[side.far]])
             }
           }
-        }
-
-        for (const chunk of chunked(few)) {
-          keep(yield* store.find(table, { filter: oneOf(side.near, chunk) }))
-        }
-
-        for (const id of many) {
-          keep(
-            yield* store.find(table, {
-              filter: eq(side.near, id),
-              order: [asc('createdAt'), asc('id')],
-              limit,
-            }),
-          )
         }
 
         const titles = yield* recordTitlesOf(side.to, [...held.values()].flat())

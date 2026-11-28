@@ -58,7 +58,10 @@ type Building = {
 
 /** One link between two records: a row of a relations field's links table. */
 export type LinkRow = { id: string; createdAt: Date; sourceId: string; targetId: string }
-export type LinkTable = Table<LinkRow, { sourceId: string; targetId: string; id?: string }>
+export type LinkTable = Table<
+  LinkRow,
+  { sourceId: string; targetId: string; id?: string; createdAt?: Date }
+>
 
 /**
  * A many-to-many relation: the table its links are rows of, and the two

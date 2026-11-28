@@ -4,7 +4,7 @@ import type { HttpClient } from 'effect/http'
 import type { Adapter } from '../runtime/adapter'
 import { DatabaseError, type Timeout } from '../runtime/errors'
 import { policies, withPolicy } from '../runtime/policies'
-import type { Predicate, Query, Scalar, Which } from './query'
+import type { PerGroup, Predicate, Query, Scalar, Which } from './query'
 import type { AnyTable, Table } from './table'
 
 /**
@@ -42,7 +42,10 @@ export type DateKinds = {
 }
 
 export type StoreShape = {
-  /** The rows that match, in order. Without an order, whatever order the database likes. */
+  /**
+   * The rows that match, in order. Without an order, whatever order the database likes.
+   * With `perGroup`, no more than its limit for each value of a column (query.ts).
+   */
   readonly find: <Row, Insert, S extends keyof Row = keyof Row>(
     table: Table<Row, Insert>,
     query?: Query<Row, S>,
@@ -129,6 +132,8 @@ export type RawQuery = {
   readonly order: Query<unknown>['order']
   readonly limit: number | undefined
   readonly offset: number | undefined
+  /** At most so many rows for each value of a column, before `limit` and `offset` (`Query.perGroup`). */
+  readonly perGroup: PerGroup | undefined
   readonly select: readonly string[] | undefined
   readonly include: Query<unknown>['include']
 }
@@ -222,6 +227,11 @@ export function callbackTransaction<Tx>(
  * as the cause.
  */
 export type Backend<E = DatabaseError> = {
+  /**
+   * The rows a query asks for. With `query.perGroup`, no more than its limit of them for each
+   * value of its column: the first of each group in `query.order`, cut down in the database
+   * (`selectSql` writes a window function), before `limit` and `offset` are counted.
+   */
   readonly find: (table: AnyTable, query: RawQuery) => Effect.Effect<RawRow[], E>
   readonly count: (table: AnyTable, predicate: Predicate | undefined) => Effect.Effect<number, E>
   readonly countValues: (
@@ -263,6 +273,7 @@ type AnyWhich = {
 }
 type AnyQuery = AnyWhich &
   Pick<Query<unknown>, 'order' | 'limit' | 'offset' | 'include'> & {
+    readonly perGroup?: PerGroup
     readonly select?: readonly string[]
   }
 
@@ -353,6 +364,43 @@ const required = (which: AnyWhich, verb: string): Effect.Effect<Predicate> => {
     : Effect.die(new Error(`Refusing to ${verb} every row of a table`))
 }
 
+/**
+ * Rows a backend found for a query with `perGroup`, if no group among them has more than its
+ * limit. A backend written before `perGroup` answers with every row of every group, and a
+ * list would then read each of its rows' ten thousand links: that is a bug in the backend,
+ * so it is said here once, not left to be slow.
+ */
+const withinGroups = (
+  table: AnyTable,
+  perGroup: PerGroup | undefined,
+  rows: RawRow[],
+): Effect.Effect<RawRow[]> => {
+  if (!perGroup) {
+    return Effect.succeed(rows)
+  }
+
+  const sizes = new Map<Scalar | RawRow | undefined, number>()
+
+  for (const row of rows) {
+    // A query that didn't select the column has nothing here to count by.
+    if (Object.hasOwn(row, perGroup.by)) {
+      const value = row[perGroup.by]
+      const key = value instanceof Date ? value.getTime() : value
+      sizes.set(key, (sizes.get(key) ?? 0) + 1)
+    }
+  }
+
+  const limit = Math.max(0, Math.trunc(perGroup.limit))
+
+  return [...sizes.values()].every((size) => size <= limit)
+    ? Effect.succeed(rows)
+    : Effect.die(
+        new Error(
+          `The database adapter ignored "perGroup" on ${table.name}: it gave back more rows for one "${perGroup.by}" than the limit of ${limit}. Its \`find\` must cut each group down in the database (docs/database.md).`,
+        ),
+      )
+}
+
 /** A store over a backend: time limits, typed failures and spans, the same for every database. */
 export function makeStore<BackendError>(backend: Backend<BackendError>): StoreShape {
   const find = (table: AnyTable, query: AnyQuery = {}): Read<RawRow[]> =>
@@ -364,10 +412,11 @@ export function makeStore<BackendError>(backend: Backend<BackendError>): StoreSh
           order: query.order,
           limit: query.limit,
           offset: query.offset,
+          perGroup: query.perGroup,
           select: query.select,
           include: query.include,
         }),
-      ),
+      ).pipe(Effect.flatMap((rows) => withinGroups(table, query.perGroup, rows))),
     )
 
   const shape = {

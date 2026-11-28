@@ -92,6 +92,35 @@ relation to its rows of it, so "has this tag" is `some('tagsLinks', eq('targetId
 with no condition of its own for an adapter to learn. A row's TypeScript type follows from its
 table, and `update` and `remove` refuse to run with no condition.
 
+### The first rows of each group
+
+`perGroup` asks for no more than so many rows for each value of a column, in one read:
+
+```ts
+// The three tasks due soonest for each of these people.
+const soonest =
+  yield *
+  store.find(Task, {
+    filter: oneOf('assigneeId', people),
+    order: [asc('dueDate', 'last'), asc('id')],
+    perGroup: { by: 'assigneeId', limit: 3 },
+  })
+```
+
+- The rows that share a value of `by` are a group, and rows with nothing in that column
+  are a group too.
+- `order` settles which rows are a group's first. End it with a column that leaves no
+  ties (the id), or which of two equal rows comes back is the database's choice.
+- The rows come back in `order`, all groups together, and `limit` and `offset` then count
+  those rows. `where`, `filter`, `select` and `include` mean what they always do.
+
+Use it where the alternative is one query for each row of a page. A list of fifty tags
+reads the first hundred contacts of each this way: two reads of the links table (how
+many each tag has, then these rows) whether a tag has three contacts or thirty thousand.
+The answer is bounded, at the limit times the number of groups. The work the database
+does is not: it passes over every row that matches, as a count does, so keep the
+conditions to the groups you are showing.
+
 Writes that belong together go in a transaction: everything in it is kept, or none of it.
 
 ```ts

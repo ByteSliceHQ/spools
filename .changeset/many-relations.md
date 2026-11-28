@@ -24,11 +24,20 @@ Many-to-many relations: a field can hold any number of records of another object
   config's view filters and the assistant's search.
 - **CSV.** Export writes the related titles in one cell, separated by `;`, and import
   matches them by title.
-- **For a database adapter:** a relation in a table description may now say
-  `onDelete: 'cascade'`. An adapter that builds its own DDL from table descriptions needs
-  to honour it; the three that ship do. No new condition was added to the store. `lock`
-  must take the rows of one call in the order of their primary keys (`lockSql` does), so
-  two transactions that hold the same rows never wait for each other.
+- **The store** reads the first rows of each group in one query:
+  `store.find(table, { order, perGroup: { by: 'sourceId', limit: 100 } })` brings back at
+  most 100 rows for each value of `sourceId`. A list reads the links of all its rows this
+  way, in two reads for each relations field however many links a row holds.
+- **For a database adapter:** an adapter built on `sqlBackend` or `sqlStore` needs no
+  change. One that implements `Backend` itself has three things to do. Its `find` is now
+  handed `perGroup` in the query and must cut each group down in the database: on
+  Postgres, `selectSql`, `rowsOf` and `findWith` (new in `@swirls/spools/adapter`) do it
+  with any way of running a statement. A store whose backend ignores `perGroup` stops
+  with an error that says so. A relation in a table description may now say
+  `onDelete: 'cascade'`, which an adapter that builds its own DDL from table descriptions
+  needs to honour. And `lock` must take the rows of one call in the order of their
+  primary keys (`lockSql` does), so two transactions that hold the same rows never wait
+  for each other. The three adapters that ship do all three. No new condition was added.
 - **The config** is now refused when an object's table or a relations field's links table
   would be one of the CRM's own tables (an object named `activities`, or `file` with a
   field `uploads`). `crm:gen` already refused these; a server that makes its own tables

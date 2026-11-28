@@ -8,10 +8,11 @@ import { Invalid } from '../../src/server/runtime/errors'
 import { deepSearch, quickIndex, suggestValues } from '../../src/server/search'
 import * as service from '../../src/server/service'
 import { crmConfig } from '../../src/server/spool'
+import { linkSide } from '../../src/server/store/objects'
 import { runTool } from '../../src/server/tools'
 import { calculate } from '../../src/server/views'
 import { buildReports, exportCsv } from '../../src/server/workspace'
-import { failure, run } from '../../src/testing/run'
+import { db, failure, run } from '../../src/testing/run'
 import { reads, useRelationsSpool } from '../support/relations-spool'
 
 // Many-to-many relations end to end, on a Spool of its own (PGlite): people
@@ -297,6 +298,65 @@ describe('lists, filters and search', () => {
     )
 
     expect(bare?.['tags']).toBeUndefined()
+  })
+
+  test('a page of records that each hold more than is shown reads their links twice, not once for each row', async () => {
+    // Linked in this order, which is not the order of their names.
+    const crowd = [
+      await named('people', 'Paged Cal'),
+      await named('people', 'Paged Ann'),
+      await named('people', 'Paged Bea'),
+    ]
+
+    const side = linkSide(crmConfig(), 'tags', 'people')
+
+    if (!side) {
+      throw new Error('The fixture has no tags.people')
+    }
+
+    const started = Date.now()
+
+    for (let i = 0; i < 50; i++) {
+      const tag = await named('tags', `Paged tag ${String(i).padStart(2, '0')}`)
+
+      // A moment apart, so which were linked first is not a matter of the clock.
+      for (const [at, person] of crowd.entries()) {
+        await db.insert(side.link.table, {
+          sourceId: person,
+          targetId: tag,
+          createdAt: new Date(started + at * 1000),
+        })
+      }
+    }
+
+    const page = async (limit: number) => {
+      reads.length = 0
+
+      const rows = await run(
+        records.listRecords({
+          objectKey: 'tags',
+          q: 'Paged tag',
+          relations: 'titles',
+          links: 2,
+          limit,
+        }),
+      )
+
+      return { rows, links: reads.filter((table) => table === side.link.table.name).length }
+    }
+
+    const full = await page(50)
+    expect(full.rows).toHaveLength(50)
+
+    for (const row of full.rows) {
+      // The two linked first, in the order of their names, and how many there are.
+      expect(row['peopleIds']).toEqual([crowd[1], crowd[0]])
+      expect(row['peopleCount']).toBe(3)
+    }
+
+    // How many each row has, then the first of each row's: two reads of the links, for 50 rows as for 5.
+    expect(full.links).toBe(2)
+    expect((await page(5)).links).toBe(2)
   })
 
   test('has any of, has all of, has none of, is empty, is not empty', async () => {
