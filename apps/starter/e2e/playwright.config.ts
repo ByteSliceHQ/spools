@@ -15,8 +15,8 @@
  *                 test is someone else by the `e2e_as` cookie (e2e/spool.server.ts)
  *
  * A fifth process stands in for a service to connect on the Integrations page
- * (e2e/provider.ts, an OAuth provider), which the staff server is set up to
- * use: a vault key of its own, and three providers (e2e/extensions.ts).
+ * (e2e/provider.ts, an OAuth provider), which the staff and scoped servers are
+ * set up to use: a vault key of their own, and three providers (e2e/extensions.ts).
  *
  * `E2E_PORT` moves the six ports (default 4310 to 4315): the three servers
  * above take the first three, the provider the fourth, the scoped server the
@@ -35,14 +35,18 @@ const origin = (port: number) => `http://localhost:${port}`
 const providerPort = firstPort + 3
 const client = { E2E_OAUTH_CLIENT_ID: 'e2e-client', E2E_OAUTH_CLIENT_SECRET: 'e2e-secret' }
 
-/** What connecting an account needs. None of it is a secret: it is used here and nowhere else. */
-const connecting = {
+/**
+ * What connecting an account needs, for the server at one port: the stand-in provider, where the
+ * provider sends the browser back to, and a vault key. None of it is a secret: it is used here
+ * and nowhere else.
+ */
+const connecting = (port: number) => ({
   ...client,
   E2E_PROVIDER_URL: origin(providerPort),
-  APP_URL: origin(firstPort),
+  APP_URL: origin(port),
   APP_SECRET: 'browser-tests-only-'.padEnd(40, '0'),
   VAULT_KEY: Buffer.alloc(32, 1).toString('base64'),
-}
+})
 
 const scopedPort = firstPort + 4
 const filesPort = firstPort + 5
@@ -58,10 +62,12 @@ const scoped = {
   FLASHDRIVE_API_KEY: 'local-fake-key',
   FLASHDRIVE_DRIVE_ID: '2f0c1c7e-58a1-4d0e-9a53-0f6c1f8f4b11',
   FLASHDRIVE_BASE_URL: origin(filesPort),
+  // Its people connect accounts too: a branch's books, which someone who writes nothing may not.
+  ...connecting(scopedPort),
 }
 
 const servers = [
-  { name: 'staff', port: firstPort, env: { E2E_ASSISTANT: 'stub', ...connecting } },
+  { name: 'staff', port: firstPort, env: { E2E_ASSISTANT: 'stub', ...connecting(firstPort) } },
   { name: 'signed-out', port: firstPort + 1, env: { DEV_AUTH_SIGNED_OUT: '1' } },
   { name: 'not-allowed', port: firstPort + 2, env: { DEV_AUTH_EMAIL: 'otto@elsewhere.test' } },
   { name: 'scoped', port: scopedPort, env: scoped },

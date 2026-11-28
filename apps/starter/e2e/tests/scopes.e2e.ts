@@ -463,3 +463,104 @@ test('someone who can change nothing reads Marketing, is shown nothing that chan
   await expect(hers.getByRole('button', { name: 'Check the site' })).toBeVisible()
   await writer.close()
 })
+
+/** The part of the Integrations page that lists what the team shares. */
+const shared = (within: Page) => within.getByRole('region', { name: 'Shared with the team' })
+
+/** The card of a connection the team shares, by its account. */
+const card = (within: Page, account: string) =>
+  shared(within).getByRole('listitem').filter({ hasText: account })
+
+/** Connects a company's books for a branch through the stand-in provider, and says which connection it made. */
+const connectBooks = async (within: Page, branch: string, account: string) => {
+  await within.goto('/integrations')
+
+  await shared(within)
+    .getByRole('combobox', { name: 'Connect Acme Branch Books for' })
+    .selectOption({ label: branch })
+
+  await shared(within)
+    .getByRole('listitem')
+    .filter({ hasText: 'Acme Branch Books' })
+    .getByRole('link', { name: 'Connect' })
+    .click()
+
+  await within.getByRole('textbox', { name: 'Account' }).fill(account)
+  await within.getByRole('button', { name: 'Allow' }).click()
+  await within.waitForURL(/\/integrations\?/)
+  await expect(card(within, account)).toHaveCount(1)
+  return new URL(within.url()).searchParams.get('connected') ?? ''
+}
+
+test('someone who can change nothing is shown the team’s connections with nothing to connect or disconnect them with, and a change sent anyway is refused', async ({
+  page,
+  browser,
+}) => {
+  // Nora writes North, so she may connect a branch's books: one that stays, and one she then
+  // disconnects, which is the request a reader below sends again.
+  const writer = await browser.newContext({ baseURL: origin() })
+  await become(writer, 'nora')
+  const hers = await writer.newPage()
+  const kept = `north-books-${crypto.randomUUID().slice(0, 8)}`
+  const gone = `spare-books-${crypto.randomUUID().slice(0, 8)}`
+  const keptId = await connectBooks(hers, 'North branch', kept)
+  const goneId = await connectBooks(hers, 'South branch', gone)
+  expect(keptId).not.toBe('')
+  expect(goneId).not.toBe(keptId)
+
+  hers.once('dialog', (dialog) => void dialog.accept())
+
+  const [removed] = await Promise.all([
+    hers.waitForRequest(
+      (request) => request.method() === 'POST' && (request.postData() ?? '').includes(goneId),
+    ),
+    card(hers, gone).getByRole('button', { name: 'Disconnect' }).click(),
+  ])
+
+  await expect(card(hers, gone)).toHaveCount(0)
+  await expect(card(hers, kept).getByRole('button', { name: 'Disconnect' })).toBeVisible()
+
+  for (const who of ['ned', 'otto'] as const) {
+    await become(page.context(), who)
+    await page.goto('/integrations')
+
+    // The connection is theirs to see, and to use.
+    await expect(card(page, kept).getByText(/^Connected by Nora North /)).toBeVisible()
+    // Nothing to disconnect or reconnect it with, and nothing to connect another with.
+    await expect(shared(page).getByRole('button')).toHaveCount(0)
+    await expect(shared(page).getByRole('link', { name: /Connect/ })).toHaveCount(0)
+    await expect(shared(page).getByRole('combobox')).toHaveCount(0)
+
+    // The address the missing link would open is refused by the server, before the provider is asked.
+    await page.goto('/api/integrations/acme_branch_books/connect?group=north')
+    await expect(page).toHaveURL(/\/integrations\?error=/)
+
+    await expect(page.getByRole('alert')).toContainText(
+      "You can look at the team's connections, but not change them.",
+    )
+
+    // And the request the missing button would send, for the connection that is still there.
+    const headers = Object.fromEntries(
+      Object.entries(await removed.allHeaders()).filter(
+        ([name]) => !name.startsWith(':') && !['cookie', 'content-length', 'host'].includes(name),
+      ),
+    )
+
+    const answer = await page.context().request.post(removed.url(), {
+      headers,
+      data: (removed.postData() ?? '').replaceAll(goneId, keptId),
+    })
+
+    const said = await answer.text()
+    expect(said).toContain('$TSR/Error')
+    expect(said).toContain("You can look at the team's connections, but not change them.")
+  }
+
+  // It is still connected, and she can still take it away.
+  await hers.reload()
+  await expect(card(hers, kept)).toHaveCount(1)
+  hers.once('dialog', (dialog) => void dialog.accept())
+  await card(hers, kept).getByRole('button', { name: 'Disconnect' }).click()
+  await expect(card(hers, kept)).toHaveCount(0)
+  await writer.close()
+})
