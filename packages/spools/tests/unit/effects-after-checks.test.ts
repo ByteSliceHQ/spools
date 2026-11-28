@@ -31,6 +31,9 @@ const EFFECTS: readonly RegExp[] = [
   /\btake\(run, now\)/g,
   /\breadPage\(/g,
   /\bsyncAccount\(/g,
+  // Work that goes on after whoever started it has gone: nothing checks it again once it is running.
+  /\bEffect\.forkDetach\(/g,
+  /\brunFork\(/g,
 ]
 
 type Site = {
@@ -56,6 +59,9 @@ const BUSINESS =
 
 const NETWORK =
   'a network’s own call, reached only through marketing.ts, whose person-started functions have checked'
+
+const SCHEDULE =
+  'the server’s own schedule, started once when the server starts and for nobody: each pass says whose work it is (`asSystem`, or one run’s own scope) before it reads or sends'
 
 const APP = 'the app’s own setting, asked by the framework: it changes nothing for anyone'
 
@@ -347,8 +353,43 @@ const SITES: readonly Site[] = [
     file: 'server/integrations.ts',
     within: 'tokenOnce',
     effect: /tokenRequest\(/,
+    after: /usableBy\(/,
+    why: 'a renewal is asked of the provider only for a connection that is its caller’s to use',
+  },
+  {
+    file: 'server/integrations.ts',
+    within: 'tokenOnce',
+    effect: /Effect\.forkDetach\(/,
+    after: /usableBy\(/,
+    why: 'the renewal outlives the request that asked for it, so whether the connection is that caller’s to use is settled before it is started, not while it runs',
+  },
+  {
+    file: 'api/integration-callback.ts',
+    within: 'integrationCallbackHandlers',
+    effect: /runFork\(/,
+    after: /completeAuth\(/,
+    why: 'the first read of a mailbox starts only once its connection was made for the person signed in',
+  },
+  {
+    file: 'server/campaigns.ts',
+    within: 'startSequences',
+    effect: /runFork\(/,
     after: null,
-    why: 'a refresh of a connection its caller was already given (usableBy)',
+    why: SCHEDULE,
+  },
+  {
+    file: 'server/marketing.ts',
+    within: 'startMarketing',
+    effect: /runFork\(/,
+    after: null,
+    why: SCHEDULE,
+  },
+  {
+    file: 'server/sync.ts',
+    within: 'startSync',
+    effect: /runFork\(/,
+    after: null,
+    why: SCHEDULE,
   },
   {
     file: 'server/integrations.ts',
