@@ -17,9 +17,14 @@
       "depots": "region"
     },
     "roles": {
-      "member": { "write": true },
+      "member": {
+        "write": true
+      },
       "viewer": {},
-      "headOffice": { "write": true, "all": true }
+      "headOffice": {
+        "write": true,
+        "all": true
+      }
     }
   },
   "objects": {
@@ -28,18 +33,44 @@
       "labelPlural": "Companies",
       "titleField": "name",
       "fields": {
-        "name": { "type": "text", "required": true, "searchable": true },
-        "city": { "type": "text", "searchable": true },
-        "founded": { "type": "date" },
-        "staff": { "type": "number" },
-        "revenue": { "type": "currency" },
-        "listed": { "type": "boolean" },
+        "name": {
+          "type": "text",
+          "required": true,
+          "searchable": true
+        },
+        "city": {
+          "type": "text",
+          "searchable": true
+        },
+        "founded": {
+          "type": "date"
+        },
+        "staff": {
+          "type": "number"
+        },
+        "revenue": {
+          "type": "currency"
+        },
+        "listed": {
+          "type": "boolean"
+        },
         "branch": {
           "type": "select",
           "options": [
-            { "value": "north", "label": "North" },
-            { "value": "south", "label": "South" }
+            {
+              "value": "north",
+              "label": "North"
+            },
+            {
+              "value": "south",
+              "label": "South"
+            }
           ]
+        },
+        "partnerContacts": {
+          "type": "relations",
+          "to": "contacts",
+          "inverse": "partners"
         }
       },
       "views": [
@@ -50,28 +81,63 @@
           "columns": ["name", "city", "branch"]
         }
       ],
-      "files": { "folders": ["Contracts"] }
+      "files": {
+        "folders": ["Contracts"]
+      }
     },
     "contacts": {
       "label": "Contact",
       "labelPlural": "Contacts",
       "titleField": "name",
       "fields": {
-        "name": { "type": "text", "required": true, "searchable": true },
-        "email": { "type": "email", "searchable": true },
-        "company": { "type": "relation", "to": "companies" },
+        "name": {
+          "type": "text",
+          "required": true,
+          "searchable": true
+        },
+        "email": {
+          "type": "email",
+          "searchable": true
+        },
+        "company": {
+          "type": "relation",
+          "to": "companies"
+        },
         "status": {
           "type": "select",
           "default": "lead",
-          "options": [{ "value": "lead" }, { "value": "customer" }]
+          "options": [
+            {
+              "value": "lead"
+            },
+            {
+              "value": "customer"
+            }
+          ]
         },
-        "owner": { "type": "user" },
+        "owner": {
+          "type": "user"
+        },
         "branch": {
           "type": "select",
           "options": [
-            { "value": "north", "label": "North" },
-            { "value": "south", "label": "South" }
+            {
+              "value": "north",
+              "label": "North"
+            },
+            {
+              "value": "south",
+              "label": "South"
+            }
           ]
+        },
+        "tags": {
+          "type": "relations",
+          "to": "tags"
+        },
+        "partners": {
+          "type": "relations",
+          "to": "companies"
         }
       },
       "views": [
@@ -83,8 +149,16 @@
         }
       ],
       "actions": [
-        { "id": "probe", "label": "Probe", "run": "local:probe" },
-        { "id": "welcome", "label": "Send the welcome emails", "run": "campaign:welcome" }
+        {
+          "id": "probe",
+          "label": "Probe",
+          "run": "local:probe"
+        },
+        {
+          "id": "welcome",
+          "label": "Send the welcome emails",
+          "run": "campaign:welcome"
+        }
       ]
     },
     "deals": {
@@ -92,20 +166,48 @@
       "labelPlural": "Deals",
       "titleField": "title",
       "fields": {
-        "title": { "type": "text", "required": true, "searchable": true },
-        "value": { "type": "currency" },
+        "title": {
+          "type": "text",
+          "required": true,
+          "searchable": true
+        },
+        "value": {
+          "type": "currency"
+        },
         "stage": {
           "type": "select",
           "default": "open",
-          "options": [{ "value": "open" }, { "value": "won" }, { "value": "lost" }]
+          "options": [
+            {
+              "value": "open"
+            },
+            {
+              "value": "won"
+            },
+            {
+              "value": "lost"
+            }
+          ]
         },
-        "contact": { "type": "relation", "to": "contacts" },
-        "product": { "type": "relation", "to": "products" },
+        "contact": {
+          "type": "relation",
+          "to": "contacts"
+        },
+        "product": {
+          "type": "relation",
+          "to": "products"
+        },
         "branch": {
           "type": "select",
           "options": [
-            { "value": "north", "label": "North" },
-            { "value": "south", "label": "South" }
+            {
+              "value": "north",
+              "label": "North"
+            },
+            {
+              "value": "south",
+              "label": "South"
+            }
           ]
         }
       },
@@ -130,11 +232,27 @@
       "labelPlural": "Products",
       "titleField": "name",
       "fields": {
-        "name": { "type": "text", "required": true, "searchable": true },
-        "sku": { "type": "text", "searchable": true }
+        "name": {
+          "type": "text",
+          "required": true,
+          "searchable": true
+        },
+        "sku": {
+          "type": "text",
+          "searchable": true
+        },
+        "labels": {
+          "type": "relations",
+          "to": "tags"
+        }
       },
       "views": [
-        { "id": "all", "label": "All products", "type": "table", "columns": ["name", "sku"] }
+        {
+          "id": "all",
+          "label": "All products",
+          "type": "table",
+          "columns": ["name", "sku"]
+        }
       ]
     },
     "kits": {
@@ -142,42 +260,117 @@
       "labelPlural": "Kits",
       "titleField": "name",
       "fields": {
-        "name": { "type": "text", "required": true },
-        "maker": { "type": "relation", "to": "companies" }
+        "name": {
+          "type": "text",
+          "required": true
+        },
+        "maker": {
+          "type": "relation",
+          "to": "companies"
+        },
+        "stockists": {
+          "type": "relations",
+          "to": "companies"
+        }
       },
-      "views": [{ "id": "all", "label": "All kits", "type": "table", "columns": ["name", "maker"] }]
+      "views": [
+        {
+          "id": "all",
+          "label": "All kits",
+          "type": "table",
+          "columns": ["name", "maker"]
+        }
+      ]
     },
     "regions": {
       "label": "Region",
       "labelPlural": "Regions",
       "titleField": "name",
       "fields": {
-        "name": { "type": "text", "required": true }
+        "name": {
+          "type": "text",
+          "required": true
+        }
       },
-      "views": [{ "id": "all", "label": "All regions", "type": "table", "columns": ["name"] }]
+      "views": [
+        {
+          "id": "all",
+          "label": "All regions",
+          "type": "table",
+          "columns": ["name"]
+        }
+      ]
     },
     "depots": {
       "label": "Depot",
       "labelPlural": "Depots",
       "titleField": "name",
       "fields": {
-        "name": { "type": "text", "required": true },
-        "region": { "type": "relation", "to": "regions" }
+        "name": {
+          "type": "text",
+          "required": true
+        },
+        "region": {
+          "type": "relation",
+          "to": "regions"
+        }
       },
       "views": [
-        { "id": "all", "label": "All depots", "type": "table", "columns": ["name", "region"] }
+        {
+          "id": "all",
+          "label": "All depots",
+          "type": "table",
+          "columns": ["name", "region"]
+        }
+      ]
+    },
+    "tags": {
+      "label": "Tag",
+      "labelPlural": "Tags",
+      "titleField": "name",
+      "fields": {
+        "name": {
+          "type": "text",
+          "required": true,
+          "searchable": true
+        },
+        "contacts": {
+          "type": "relations",
+          "to": "contacts",
+          "inverse": "tags"
+        }
+      },
+      "views": [
+        {
+          "id": "all",
+          "label": "All tags",
+          "type": "table",
+          "columns": ["name", "contacts"]
+        }
       ]
     }
   },
-  "automations": [{ "on": "contacts.updated", "run": "local:probe" }],
+  "automations": [
+    {
+      "on": "contacts.updated",
+      "run": "local:probe"
+    }
+  ],
   "campaigns": {
     "welcome": {
       "label": "Welcome",
       "object": "contacts",
       "emailField": "email",
-      "stopWhen": { "status": ["customer"] },
+      "stopWhen": {
+        "status": ["customer"]
+      },
       "steps": [
-        { "id": "hello", "wait": "1d", "subject": "Welcome, {{name}}", "body": "Hello {{name}}." }
+        {
+          "id": "hello",
+          "wait": "1d",
+          "subject": "Welcome, {{name}}",
+          "body": "Hello {{name}}."
+        }
       ]
     }
   }

@@ -7,7 +7,7 @@ import type { CrmRecord, CrmValue, RecordInput } from './records'
 import * as records from './records'
 import { fromHook } from './runtime/errors'
 import { mustBeScope, mustWrite } from './scopes'
-import { getObject, spool } from './spool'
+import { crmConfig, getObject, objectTable, spool } from './spool'
 import { Store } from './store/store'
 
 /**
@@ -34,6 +34,18 @@ const hooks = (): Hooks => spool().extensions.hooks ?? {}
 export const actorLabel = (actor: Actor) => actor?.name ?? actor?.email ?? 'Website'
 
 type Change = { field: string; summary: string }
+
+/**
+ * Whether a line on this object's timeline must not name a record of `to`. In
+ * a Spool with record scopes a shared object's timeline is read by everyone,
+ * and a scoped record's title only by those who hold its scope: so the line
+ * says that the field changed, or how many records it gained and lost, and
+ * not which.
+ */
+const namesOutOfScope = (objectKey: string, to: string): boolean =>
+  crmConfig().scopes !== undefined &&
+  objectTable(objectKey).scope === undefined &&
+  objectTable(to).scope !== undefined
 
 /**
  * What an update changed, one sentence fragment per field ("changed Stage to Won").
@@ -87,7 +99,12 @@ function describeChanges(
       return records.valueText(value)
     }
 
-    const hideValue = field.encrypted || field.type === 'longtext' || field.type === 'user'
+    const hideValue =
+      field.encrypted ||
+      field.type === 'longtext' ||
+      field.type === 'user' ||
+      (field.type === 'relation' && namesOutOfScope(objectKey, field.to))
+
     const cleared = after === null || after === ''
 
     changes.push({
@@ -102,14 +119,20 @@ function describeChanges(
 
   // A relations field: the records it gained, then the ones it lost ("added Tags: VIP, Partner").
   for (const { field, added, removed } of links) {
-    const label = fieldLabel(field, obj.fields[field])
+    const def = obj.fields[field]
+    const label = fieldLabel(field, def)
+    // On a timeline everyone reads, records only some may see are counted, not named.
+    const counted = def?.type === 'relations' && namesOutOfScope(objectKey, def.to)
+
+    const said = (options: readonly records.TitleOption[]) =>
+      counted ? String(options.length) : titleList(options)
 
     if (added.length > 0) {
-      changes.push({ field, summary: `added ${label}: ${titleList(added)}` })
+      changes.push({ field, summary: `added ${label}: ${said(added)}` })
     }
 
     if (removed.length > 0) {
-      changes.push({ field, summary: `removed ${label}: ${titleList(removed)}` })
+      changes.push({ field, summary: `removed ${label}: ${said(removed)}` })
     }
   }
 

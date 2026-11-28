@@ -16,6 +16,14 @@
       "model": "Contact",
       "namespace": "public"
     },
+    "contacts_partners": {
+      "model": "ContactPartners",
+      "namespace": "public"
+    },
+    "contacts_tags": {
+      "model": "ContactTags",
+      "namespace": "public"
+    },
     "deals": {
       "model": "Deal",
       "namespace": "public"
@@ -48,6 +56,10 @@
       "model": "Kit",
       "namespace": "public"
     },
+    "kits_stockists": {
+      "model": "KitStockists",
+      "namespace": "public"
+    },
     "mailbox_sync": {
       "model": "MailboxSync",
       "namespace": "public"
@@ -72,6 +84,10 @@
       "model": "Product",
       "namespace": "public"
     },
+    "products_labels": {
+      "model": "ProductLabels",
+      "namespace": "public"
+    },
     "record_folders": {
       "model": "RecordFolder",
       "namespace": "public"
@@ -86,6 +102,10 @@
     },
     "sequence_runs": {
       "model": "SequenceRun",
+      "namespace": "public"
+    },
+    "tags": {
+      "model": "Tag",
       "namespace": "public"
     },
     "tasks": {
@@ -391,6 +411,36 @@
                   "model": "Kit",
                   "namespace": "public"
                 }
+              },
+              "kitsViaStockistsLinks": {
+                "cardinality": "1:N",
+                "on": {
+                  "localFields": [
+                    "id"
+                  ],
+                  "targetFields": [
+                    "targetId"
+                  ]
+                },
+                "to": {
+                  "model": "KitStockists",
+                  "namespace": "public"
+                }
+              },
+              "partnerContactsLinks": {
+                "cardinality": "1:N",
+                "on": {
+                  "localFields": [
+                    "id"
+                  ],
+                  "targetFields": [
+                    "targetId"
+                  ]
+                },
+                "to": {
+                  "model": "ContactPartners",
+                  "namespace": "public"
+                }
               }
             },
             "storage": {
@@ -579,6 +629,36 @@
                   "model": "Deal",
                   "namespace": "public"
                 }
+              },
+              "partnersLinks": {
+                "cardinality": "1:N",
+                "on": {
+                  "localFields": [
+                    "id"
+                  ],
+                  "targetFields": [
+                    "sourceId"
+                  ]
+                },
+                "to": {
+                  "model": "ContactPartners",
+                  "namespace": "public"
+                }
+              },
+              "tagsLinks": {
+                "cardinality": "1:N",
+                "on": {
+                  "localFields": [
+                    "id"
+                  ],
+                  "targetFields": [
+                    "sourceId"
+                  ]
+                },
+                "to": {
+                  "model": "ContactTags",
+                  "namespace": "public"
+                }
               }
             },
             "storage": {
@@ -625,6 +705,180 @@
               },
               "namespaceId": "public",
               "table": "contacts"
+            }
+          },
+          "ContactPartners": {
+            "fields": {
+              "createdAt": {
+                "nullable": false,
+                "type": {
+                  "codecId": "pg/timestamptz-date@1",
+                  "kind": "scalar",
+                  "typeParams": {
+                    "precision": 3
+                  }
+                }
+              },
+              "id": {
+                "nullable": false,
+                "type": {
+                  "codecId": "pg/text@1",
+                  "kind": "scalar"
+                }
+              },
+              "sourceId": {
+                "nullable": false,
+                "type": {
+                  "codecId": "pg/text@1",
+                  "kind": "scalar"
+                }
+              },
+              "targetId": {
+                "nullable": false,
+                "type": {
+                  "codecId": "pg/text@1",
+                  "kind": "scalar"
+                }
+              }
+            },
+            "relations": {
+              "source": {
+                "cardinality": "N:1",
+                "nullable": false,
+                "on": {
+                  "localFields": [
+                    "sourceId"
+                  ],
+                  "targetFields": [
+                    "id"
+                  ]
+                },
+                "to": {
+                  "model": "Contact",
+                  "namespace": "public"
+                }
+              },
+              "target": {
+                "cardinality": "N:1",
+                "nullable": false,
+                "on": {
+                  "localFields": [
+                    "targetId"
+                  ],
+                  "targetFields": [
+                    "id"
+                  ]
+                },
+                "to": {
+                  "model": "Company",
+                  "namespace": "public"
+                }
+              }
+            },
+            "storage": {
+              "fields": {
+                "createdAt": {
+                  "column": "created_at"
+                },
+                "id": {
+                  "column": "id"
+                },
+                "sourceId": {
+                  "column": "source_id"
+                },
+                "targetId": {
+                  "column": "target_id"
+                }
+              },
+              "namespaceId": "public",
+              "table": "contacts_partners"
+            }
+          },
+          "ContactTags": {
+            "fields": {
+              "createdAt": {
+                "nullable": false,
+                "type": {
+                  "codecId": "pg/timestamptz-date@1",
+                  "kind": "scalar",
+                  "typeParams": {
+                    "precision": 3
+                  }
+                }
+              },
+              "id": {
+                "nullable": false,
+                "type": {
+                  "codecId": "pg/text@1",
+                  "kind": "scalar"
+                }
+              },
+              "sourceId": {
+                "nullable": false,
+                "type": {
+                  "codecId": "pg/text@1",
+                  "kind": "scalar"
+                }
+              },
+              "targetId": {
+                "nullable": false,
+                "type": {
+                  "codecId": "pg/text@1",
+                  "kind": "scalar"
+                }
+              }
+            },
+            "relations": {
+              "source": {
+                "cardinality": "N:1",
+                "nullable": false,
+                "on": {
+                  "localFields": [
+                    "sourceId"
+                  ],
+                  "targetFields": [
+                    "id"
+                  ]
+                },
+                "to": {
+                  "model": "Contact",
+                  "namespace": "public"
+                }
+              },
+              "target": {
+                "cardinality": "N:1",
+                "nullable": false,
+                "on": {
+                  "localFields": [
+                    "targetId"
+                  ],
+                  "targetFields": [
+                    "id"
+                  ]
+                },
+                "to": {
+                  "model": "Tag",
+                  "namespace": "public"
+                }
+              }
+            },
+            "storage": {
+              "fields": {
+                "createdAt": {
+                  "column": "created_at"
+                },
+                "id": {
+                  "column": "id"
+                },
+                "sourceId": {
+                  "column": "source_id"
+                },
+                "targetId": {
+                  "column": "target_id"
+                }
+              },
+              "namespaceId": "public",
+              "table": "contacts_tags"
             }
           },
           "Deal": {
@@ -1506,6 +1760,21 @@
                   "model": "Company",
                   "namespace": "public"
                 }
+              },
+              "stockistsLinks": {
+                "cardinality": "1:N",
+                "on": {
+                  "localFields": [
+                    "id"
+                  ],
+                  "targetFields": [
+                    "sourceId"
+                  ]
+                },
+                "to": {
+                  "model": "KitStockists",
+                  "namespace": "public"
+                }
               }
             },
             "storage": {
@@ -1540,6 +1809,93 @@
               },
               "namespaceId": "public",
               "table": "kits"
+            }
+          },
+          "KitStockists": {
+            "fields": {
+              "createdAt": {
+                "nullable": false,
+                "type": {
+                  "codecId": "pg/timestamptz-date@1",
+                  "kind": "scalar",
+                  "typeParams": {
+                    "precision": 3
+                  }
+                }
+              },
+              "id": {
+                "nullable": false,
+                "type": {
+                  "codecId": "pg/text@1",
+                  "kind": "scalar"
+                }
+              },
+              "sourceId": {
+                "nullable": false,
+                "type": {
+                  "codecId": "pg/text@1",
+                  "kind": "scalar"
+                }
+              },
+              "targetId": {
+                "nullable": false,
+                "type": {
+                  "codecId": "pg/text@1",
+                  "kind": "scalar"
+                }
+              }
+            },
+            "relations": {
+              "source": {
+                "cardinality": "N:1",
+                "nullable": false,
+                "on": {
+                  "localFields": [
+                    "sourceId"
+                  ],
+                  "targetFields": [
+                    "id"
+                  ]
+                },
+                "to": {
+                  "model": "Kit",
+                  "namespace": "public"
+                }
+              },
+              "target": {
+                "cardinality": "N:1",
+                "nullable": false,
+                "on": {
+                  "localFields": [
+                    "targetId"
+                  ],
+                  "targetFields": [
+                    "id"
+                  ]
+                },
+                "to": {
+                  "model": "Company",
+                  "namespace": "public"
+                }
+              }
+            },
+            "storage": {
+              "fields": {
+                "createdAt": {
+                  "column": "created_at"
+                },
+                "id": {
+                  "column": "id"
+                },
+                "sourceId": {
+                  "column": "source_id"
+                },
+                "targetId": {
+                  "column": "target_id"
+                }
+              },
+              "namespaceId": "public",
+              "table": "kits_stockists"
             }
           },
           "MailboxSync": {
@@ -2374,6 +2730,21 @@
                   "model": "Deal",
                   "namespace": "public"
                 }
+              },
+              "labelsLinks": {
+                "cardinality": "1:N",
+                "on": {
+                  "localFields": [
+                    "id"
+                  ],
+                  "targetFields": [
+                    "sourceId"
+                  ]
+                },
+                "to": {
+                  "model": "ProductLabels",
+                  "namespace": "public"
+                }
               }
             },
             "storage": {
@@ -2408,6 +2779,93 @@
               },
               "namespaceId": "public",
               "table": "products"
+            }
+          },
+          "ProductLabels": {
+            "fields": {
+              "createdAt": {
+                "nullable": false,
+                "type": {
+                  "codecId": "pg/timestamptz-date@1",
+                  "kind": "scalar",
+                  "typeParams": {
+                    "precision": 3
+                  }
+                }
+              },
+              "id": {
+                "nullable": false,
+                "type": {
+                  "codecId": "pg/text@1",
+                  "kind": "scalar"
+                }
+              },
+              "sourceId": {
+                "nullable": false,
+                "type": {
+                  "codecId": "pg/text@1",
+                  "kind": "scalar"
+                }
+              },
+              "targetId": {
+                "nullable": false,
+                "type": {
+                  "codecId": "pg/text@1",
+                  "kind": "scalar"
+                }
+              }
+            },
+            "relations": {
+              "source": {
+                "cardinality": "N:1",
+                "nullable": false,
+                "on": {
+                  "localFields": [
+                    "sourceId"
+                  ],
+                  "targetFields": [
+                    "id"
+                  ]
+                },
+                "to": {
+                  "model": "Product",
+                  "namespace": "public"
+                }
+              },
+              "target": {
+                "cardinality": "N:1",
+                "nullable": false,
+                "on": {
+                  "localFields": [
+                    "targetId"
+                  ],
+                  "targetFields": [
+                    "id"
+                  ]
+                },
+                "to": {
+                  "model": "Tag",
+                  "namespace": "public"
+                }
+              }
+            },
+            "storage": {
+              "fields": {
+                "createdAt": {
+                  "column": "created_at"
+                },
+                "id": {
+                  "column": "id"
+                },
+                "sourceId": {
+                  "column": "source_id"
+                },
+                "targetId": {
+                  "column": "target_id"
+                }
+              },
+              "namespaceId": "public",
+              "table": "products_labels"
             }
           },
           "RecordFolder": {
@@ -2937,6 +3395,140 @@
               "table": "email_suppressions"
             }
           },
+          "Tag": {
+            "fields": {
+              "createdAt": {
+                "nullable": false,
+                "type": {
+                  "codecId": "pg/timestamptz-date@1",
+                  "kind": "scalar",
+                  "typeParams": {
+                    "precision": 3
+                  }
+                }
+              },
+              "createdBy": {
+                "nullable": true,
+                "type": {
+                  "codecId": "pg/text@1",
+                  "kind": "scalar"
+                }
+              },
+              "id": {
+                "nullable": false,
+                "type": {
+                  "codecId": "pg/text@1",
+                  "kind": "scalar"
+                }
+              },
+              "lastActivityAt": {
+                "nullable": true,
+                "type": {
+                  "codecId": "pg/timestamptz-date@1",
+                  "kind": "scalar",
+                  "typeParams": {
+                    "precision": 3
+                  }
+                }
+              },
+              "lastContactedAt": {
+                "nullable": true,
+                "type": {
+                  "codecId": "pg/timestamptz-date@1",
+                  "kind": "scalar",
+                  "typeParams": {
+                    "precision": 3
+                  }
+                }
+              },
+              "name": {
+                "nullable": false,
+                "type": {
+                  "codecId": "pg/text@1",
+                  "kind": "scalar"
+                }
+              },
+              "nextTaskDue": {
+                "nullable": true,
+                "type": {
+                  "codecId": "pg/date-string@1",
+                  "kind": "scalar"
+                }
+              },
+              "updatedAt": {
+                "nullable": false,
+                "type": {
+                  "codecId": "pg/timestamptz-date@1",
+                  "kind": "scalar",
+                  "typeParams": {
+                    "precision": 3
+                  }
+                }
+              }
+            },
+            "relations": {
+              "contactsLinks": {
+                "cardinality": "1:N",
+                "on": {
+                  "localFields": [
+                    "id"
+                  ],
+                  "targetFields": [
+                    "targetId"
+                  ]
+                },
+                "to": {
+                  "model": "ContactTags",
+                  "namespace": "public"
+                }
+              },
+              "productsViaLabelsLinks": {
+                "cardinality": "1:N",
+                "on": {
+                  "localFields": [
+                    "id"
+                  ],
+                  "targetFields": [
+                    "targetId"
+                  ]
+                },
+                "to": {
+                  "model": "ProductLabels",
+                  "namespace": "public"
+                }
+              }
+            },
+            "storage": {
+              "fields": {
+                "createdAt": {
+                  "column": "created_at"
+                },
+                "createdBy": {
+                  "column": "created_by"
+                },
+                "id": {
+                  "column": "id"
+                },
+                "lastActivityAt": {
+                  "column": "last_activity_at"
+                },
+                "lastContactedAt": {
+                  "column": "last_contacted_at"
+                },
+                "name": {
+                  "column": "name"
+                },
+                "nextTaskDue": {
+                  "column": "next_task_due"
+                },
+                "updatedAt": {
+                  "column": "updated_at"
+                }
+              },
+              "namespaceId": "public",
+              "table": "tags"
+            }
+          },
           "Task": {
             "fields": {
               "assigneeId": {
@@ -3101,6 +3693,16 @@
               "namespaceId": "public",
               "tableName": "contacts"
             },
+            "contacts_partners": {
+              "kind": "rls",
+              "namespaceId": "public",
+              "tableName": "contacts_partners"
+            },
+            "contacts_tags": {
+              "kind": "rls",
+              "namespaceId": "public",
+              "tableName": "contacts_tags"
+            },
             "deals": {
               "kind": "rls",
               "namespaceId": "public",
@@ -3141,6 +3743,11 @@
               "namespaceId": "public",
               "tableName": "kits"
             },
+            "kits_stockists": {
+              "kind": "rls",
+              "namespaceId": "public",
+              "tableName": "kits_stockists"
+            },
             "mailbox_sync": {
               "kind": "rls",
               "namespaceId": "public",
@@ -3171,6 +3778,11 @@
               "namespaceId": "public",
               "tableName": "products"
             },
+            "products_labels": {
+              "kind": "rls",
+              "namespaceId": "public",
+              "tableName": "products_labels"
+            },
             "record_folders": {
               "kind": "rls",
               "namespaceId": "public",
@@ -3190,6 +3802,11 @@
               "kind": "rls",
               "namespaceId": "public",
               "tableName": "sequence_runs"
+            },
+            "tags": {
+              "kind": "rls",
+              "namespaceId": "public",
+              "tableName": "tags"
             },
             "tasks": {
               "kind": "rls",
@@ -3585,6 +4202,214 @@
                 ]
               },
               "uniques": []
+            },
+            "contacts_partners": {
+              "columns": {
+                "created_at": {
+                  "codecId": "pg/timestamptz-date@1",
+                  "dataType": "pg/timestamptz",
+                  "default": {
+                    "expression": "now()",
+                    "kind": "function"
+                  },
+                  "nullable": false,
+                  "typeParams": {
+                    "precision": 3
+                  }
+                },
+                "id": {
+                  "codecId": "pg/text@1",
+                  "dataType": "pg/text",
+                  "nullable": false
+                },
+                "source_id": {
+                  "codecId": "pg/text@1",
+                  "dataType": "pg/text",
+                  "nullable": false
+                },
+                "target_id": {
+                  "codecId": "pg/text@1",
+                  "dataType": "pg/text",
+                  "nullable": false
+                }
+              },
+              "foreignKeys": [
+                {
+                  "index": {
+                    "name": "contacts_partners_source_id_idx_b2d19e21"
+                  },
+                  "onDelete": "cascade",
+                  "source": {
+                    "columns": [
+                      "source_id"
+                    ],
+                    "namespaceId": "public",
+                    "tableName": "contacts_partners"
+                  },
+                  "target": {
+                    "columns": [
+                      "id"
+                    ],
+                    "namespaceId": "public",
+                    "tableName": "contacts"
+                  }
+                },
+                {
+                  "index": {
+                    "name": "contacts_partners_target_id_idx_7e52b3aa"
+                  },
+                  "onDelete": "cascade",
+                  "source": {
+                    "columns": [
+                      "target_id"
+                    ],
+                    "namespaceId": "public",
+                    "tableName": "contacts_partners"
+                  },
+                  "target": {
+                    "columns": [
+                      "id"
+                    ],
+                    "namespaceId": "public",
+                    "tableName": "companies"
+                  }
+                }
+              ],
+              "indexes": [
+                {
+                  "columns": [
+                    "source_id"
+                  ],
+                  "name": "contacts_partners_source_id_idx_b2d19e21",
+                  "prefix": "contacts_partners_source_id_idx",
+                  "unique": false
+                },
+                {
+                  "columns": [
+                    "target_id"
+                  ],
+                  "name": "contacts_partners_target_id_idx_7e52b3aa",
+                  "prefix": "contacts_partners_target_id_idx",
+                  "unique": false
+                }
+              ],
+              "primaryKey": {
+                "columns": [
+                  "id"
+                ]
+              },
+              "uniques": [
+                {
+                  "columns": [
+                    "source_id",
+                    "target_id"
+                  ]
+                }
+              ]
+            },
+            "contacts_tags": {
+              "columns": {
+                "created_at": {
+                  "codecId": "pg/timestamptz-date@1",
+                  "dataType": "pg/timestamptz",
+                  "default": {
+                    "expression": "now()",
+                    "kind": "function"
+                  },
+                  "nullable": false,
+                  "typeParams": {
+                    "precision": 3
+                  }
+                },
+                "id": {
+                  "codecId": "pg/text@1",
+                  "dataType": "pg/text",
+                  "nullable": false
+                },
+                "source_id": {
+                  "codecId": "pg/text@1",
+                  "dataType": "pg/text",
+                  "nullable": false
+                },
+                "target_id": {
+                  "codecId": "pg/text@1",
+                  "dataType": "pg/text",
+                  "nullable": false
+                }
+              },
+              "foreignKeys": [
+                {
+                  "index": {
+                    "name": "contacts_tags_source_id_idx_b2d19e21"
+                  },
+                  "onDelete": "cascade",
+                  "source": {
+                    "columns": [
+                      "source_id"
+                    ],
+                    "namespaceId": "public",
+                    "tableName": "contacts_tags"
+                  },
+                  "target": {
+                    "columns": [
+                      "id"
+                    ],
+                    "namespaceId": "public",
+                    "tableName": "contacts"
+                  }
+                },
+                {
+                  "index": {
+                    "name": "contacts_tags_target_id_idx_7e52b3aa"
+                  },
+                  "onDelete": "cascade",
+                  "source": {
+                    "columns": [
+                      "target_id"
+                    ],
+                    "namespaceId": "public",
+                    "tableName": "contacts_tags"
+                  },
+                  "target": {
+                    "columns": [
+                      "id"
+                    ],
+                    "namespaceId": "public",
+                    "tableName": "tags"
+                  }
+                }
+              ],
+              "indexes": [
+                {
+                  "columns": [
+                    "source_id"
+                  ],
+                  "name": "contacts_tags_source_id_idx_b2d19e21",
+                  "prefix": "contacts_tags_source_id_idx",
+                  "unique": false
+                },
+                {
+                  "columns": [
+                    "target_id"
+                  ],
+                  "name": "contacts_tags_target_id_idx_7e52b3aa",
+                  "prefix": "contacts_tags_target_id_idx",
+                  "unique": false
+                }
+              ],
+              "primaryKey": {
+                "columns": [
+                  "id"
+                ]
+              },
+              "uniques": [
+                {
+                  "columns": [
+                    "source_id",
+                    "target_id"
+                  ]
+                }
+              ]
             },
             "deals": {
               "columns": {
@@ -4325,6 +5150,110 @@
               },
               "uniques": []
             },
+            "kits_stockists": {
+              "columns": {
+                "created_at": {
+                  "codecId": "pg/timestamptz-date@1",
+                  "dataType": "pg/timestamptz",
+                  "default": {
+                    "expression": "now()",
+                    "kind": "function"
+                  },
+                  "nullable": false,
+                  "typeParams": {
+                    "precision": 3
+                  }
+                },
+                "id": {
+                  "codecId": "pg/text@1",
+                  "dataType": "pg/text",
+                  "nullable": false
+                },
+                "source_id": {
+                  "codecId": "pg/text@1",
+                  "dataType": "pg/text",
+                  "nullable": false
+                },
+                "target_id": {
+                  "codecId": "pg/text@1",
+                  "dataType": "pg/text",
+                  "nullable": false
+                }
+              },
+              "foreignKeys": [
+                {
+                  "index": {
+                    "name": "kits_stockists_source_id_idx_b2d19e21"
+                  },
+                  "onDelete": "cascade",
+                  "source": {
+                    "columns": [
+                      "source_id"
+                    ],
+                    "namespaceId": "public",
+                    "tableName": "kits_stockists"
+                  },
+                  "target": {
+                    "columns": [
+                      "id"
+                    ],
+                    "namespaceId": "public",
+                    "tableName": "kits"
+                  }
+                },
+                {
+                  "index": {
+                    "name": "kits_stockists_target_id_idx_7e52b3aa"
+                  },
+                  "onDelete": "cascade",
+                  "source": {
+                    "columns": [
+                      "target_id"
+                    ],
+                    "namespaceId": "public",
+                    "tableName": "kits_stockists"
+                  },
+                  "target": {
+                    "columns": [
+                      "id"
+                    ],
+                    "namespaceId": "public",
+                    "tableName": "companies"
+                  }
+                }
+              ],
+              "indexes": [
+                {
+                  "columns": [
+                    "source_id"
+                  ],
+                  "name": "kits_stockists_source_id_idx_b2d19e21",
+                  "prefix": "kits_stockists_source_id_idx",
+                  "unique": false
+                },
+                {
+                  "columns": [
+                    "target_id"
+                  ],
+                  "name": "kits_stockists_target_id_idx_7e52b3aa",
+                  "prefix": "kits_stockists_target_id_idx",
+                  "unique": false
+                }
+              ],
+              "primaryKey": {
+                "columns": [
+                  "id"
+                ]
+              },
+              "uniques": [
+                {
+                  "columns": [
+                    "source_id",
+                    "target_id"
+                  ]
+                }
+              ]
+            },
             "mailbox_sync": {
               "columns": {
                 "account_email": {
@@ -4945,6 +5874,110 @@
               },
               "uniques": []
             },
+            "products_labels": {
+              "columns": {
+                "created_at": {
+                  "codecId": "pg/timestamptz-date@1",
+                  "dataType": "pg/timestamptz",
+                  "default": {
+                    "expression": "now()",
+                    "kind": "function"
+                  },
+                  "nullable": false,
+                  "typeParams": {
+                    "precision": 3
+                  }
+                },
+                "id": {
+                  "codecId": "pg/text@1",
+                  "dataType": "pg/text",
+                  "nullable": false
+                },
+                "source_id": {
+                  "codecId": "pg/text@1",
+                  "dataType": "pg/text",
+                  "nullable": false
+                },
+                "target_id": {
+                  "codecId": "pg/text@1",
+                  "dataType": "pg/text",
+                  "nullable": false
+                }
+              },
+              "foreignKeys": [
+                {
+                  "index": {
+                    "name": "products_labels_source_id_idx_b2d19e21"
+                  },
+                  "onDelete": "cascade",
+                  "source": {
+                    "columns": [
+                      "source_id"
+                    ],
+                    "namespaceId": "public",
+                    "tableName": "products_labels"
+                  },
+                  "target": {
+                    "columns": [
+                      "id"
+                    ],
+                    "namespaceId": "public",
+                    "tableName": "products"
+                  }
+                },
+                {
+                  "index": {
+                    "name": "products_labels_target_id_idx_7e52b3aa"
+                  },
+                  "onDelete": "cascade",
+                  "source": {
+                    "columns": [
+                      "target_id"
+                    ],
+                    "namespaceId": "public",
+                    "tableName": "products_labels"
+                  },
+                  "target": {
+                    "columns": [
+                      "id"
+                    ],
+                    "namespaceId": "public",
+                    "tableName": "tags"
+                  }
+                }
+              ],
+              "indexes": [
+                {
+                  "columns": [
+                    "source_id"
+                  ],
+                  "name": "products_labels_source_id_idx_b2d19e21",
+                  "prefix": "products_labels_source_id_idx",
+                  "unique": false
+                },
+                {
+                  "columns": [
+                    "target_id"
+                  ],
+                  "name": "products_labels_target_id_idx_7e52b3aa",
+                  "prefix": "products_labels_target_id_idx",
+                  "unique": false
+                }
+              ],
+              "primaryKey": {
+                "columns": [
+                  "id"
+                ]
+              },
+              "uniques": [
+                {
+                  "columns": [
+                    "source_id",
+                    "target_id"
+                  ]
+                }
+              ]
+            },
             "record_folders": {
               "columns": {
                 "created_at": {
@@ -5300,6 +6333,74 @@
                 }
               ]
             },
+            "tags": {
+              "columns": {
+                "created_at": {
+                  "codecId": "pg/timestamptz-date@1",
+                  "dataType": "pg/timestamptz",
+                  "default": {
+                    "expression": "now()",
+                    "kind": "function"
+                  },
+                  "nullable": false,
+                  "typeParams": {
+                    "precision": 3
+                  }
+                },
+                "created_by": {
+                  "codecId": "pg/text@1",
+                  "dataType": "pg/text",
+                  "nullable": true
+                },
+                "id": {
+                  "codecId": "pg/text@1",
+                  "dataType": "pg/text",
+                  "nullable": false
+                },
+                "last_activity_at": {
+                  "codecId": "pg/timestamptz-date@1",
+                  "dataType": "pg/timestamptz",
+                  "nullable": true,
+                  "typeParams": {
+                    "precision": 3
+                  }
+                },
+                "last_contacted_at": {
+                  "codecId": "pg/timestamptz-date@1",
+                  "dataType": "pg/timestamptz",
+                  "nullable": true,
+                  "typeParams": {
+                    "precision": 3
+                  }
+                },
+                "name": {
+                  "codecId": "pg/text@1",
+                  "dataType": "pg/text",
+                  "nullable": false
+                },
+                "next_task_due": {
+                  "codecId": "pg/date-string@1",
+                  "dataType": "pg/date",
+                  "nullable": true
+                },
+                "updated_at": {
+                  "codecId": "pg/timestamptz-date@1",
+                  "dataType": "pg/timestamptz",
+                  "nullable": false,
+                  "typeParams": {
+                    "precision": 3
+                  }
+                }
+              },
+              "foreignKeys": [],
+              "indexes": [],
+              "primaryKey": {
+                "columns": [
+                  "id"
+                ]
+              },
+              "uniques": []
+            },
             "tasks": {
               "columns": {
                 "assignee_id": {
@@ -5417,10 +6518,10 @@
         "kind": "postgres-schema"
       }
     },
-    "storageHash": "61ebea14ee550e49d54f74c4c5cdae4bac0067a032f803f72e451b46d9cc60c3"
+    "storageHash": "762107dae71852ae212f1d6c8eba4df217b2b74a7de36872b32fd97b66b8c12a"
   },
   "execution": {
-    "executionHash": "6d7090666cb60975e6f3c87493df8e44aae2d338b5476dfef213335d8ab453de",
+    "executionHash": "1626684fa89d5197eddcfbd1e37553618aeb1eaf18967644beb6e7931474a1b4",
     "mutations": {
       "defaults": [
         {
@@ -5537,6 +6638,56 @@
           "ref": {
             "entry": "contacts",
             "field": "updated_at",
+            "namespace": "public"
+          }
+        },
+        {
+          "onCreate": {
+            "id": "timestampNow",
+            "kind": "generator",
+            "params": {
+              "precision": 3
+            }
+          },
+          "ref": {
+            "entry": "contacts_partners",
+            "field": "created_at",
+            "namespace": "public"
+          }
+        },
+        {
+          "onCreate": {
+            "id": "uuidv4",
+            "kind": "generator"
+          },
+          "ref": {
+            "entry": "contacts_partners",
+            "field": "id",
+            "namespace": "public"
+          }
+        },
+        {
+          "onCreate": {
+            "id": "timestampNow",
+            "kind": "generator",
+            "params": {
+              "precision": 3
+            }
+          },
+          "ref": {
+            "entry": "contacts_tags",
+            "field": "created_at",
+            "namespace": "public"
+          }
+        },
+        {
+          "onCreate": {
+            "id": "uuidv4",
+            "kind": "generator"
+          },
+          "ref": {
+            "entry": "contacts_tags",
+            "field": "id",
             "namespace": "public"
           }
         },
@@ -5843,6 +6994,31 @@
             }
           },
           "ref": {
+            "entry": "kits_stockists",
+            "field": "created_at",
+            "namespace": "public"
+          }
+        },
+        {
+          "onCreate": {
+            "id": "uuidv4",
+            "kind": "generator"
+          },
+          "ref": {
+            "entry": "kits_stockists",
+            "field": "id",
+            "namespace": "public"
+          }
+        },
+        {
+          "onCreate": {
+            "id": "timestampNow",
+            "kind": "generator",
+            "params": {
+              "precision": 3
+            }
+          },
+          "ref": {
             "entry": "mailbox_sync",
             "field": "created_at",
             "namespace": "public"
@@ -6119,6 +7295,31 @@
             }
           },
           "ref": {
+            "entry": "products_labels",
+            "field": "created_at",
+            "namespace": "public"
+          }
+        },
+        {
+          "onCreate": {
+            "id": "uuidv4",
+            "kind": "generator"
+          },
+          "ref": {
+            "entry": "products_labels",
+            "field": "id",
+            "namespace": "public"
+          }
+        },
+        {
+          "onCreate": {
+            "id": "timestampNow",
+            "kind": "generator",
+            "params": {
+              "precision": 3
+            }
+          },
+          "ref": {
             "entry": "record_folders",
             "field": "created_at",
             "namespace": "public"
@@ -6290,6 +7491,52 @@
           },
           "ref": {
             "entry": "sequence_runs",
+            "field": "updated_at",
+            "namespace": "public"
+          }
+        },
+        {
+          "onCreate": {
+            "id": "timestampNow",
+            "kind": "generator",
+            "params": {
+              "precision": 3
+            }
+          },
+          "ref": {
+            "entry": "tags",
+            "field": "created_at",
+            "namespace": "public"
+          }
+        },
+        {
+          "onCreate": {
+            "id": "uuidv4",
+            "kind": "generator"
+          },
+          "ref": {
+            "entry": "tags",
+            "field": "id",
+            "namespace": "public"
+          }
+        },
+        {
+          "onCreate": {
+            "id": "timestampNow",
+            "kind": "generator",
+            "params": {
+              "precision": 3
+            }
+          },
+          "onUpdate": {
+            "id": "timestampNow",
+            "kind": "generator",
+            "params": {
+              "precision": 3
+            }
+          },
+          "ref": {
+            "entry": "tags",
             "field": "updated_at",
             "namespace": "public"
           }

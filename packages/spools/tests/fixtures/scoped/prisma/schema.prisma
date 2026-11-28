@@ -18,6 +18,8 @@ model Company {
   branch String?
   contactsViaCompany Contact[] @relation("Contact_company")
   kitsViaMaker Kit[] @relation("Kit_maker")
+  partnerContactsLinks ContactPartners[] @relation("ContactPartners_target")
+  kitsViaStockistsLinks KitStockists[] @relation("KitStockists_target")
 
   @@index([branch])
   @@map("companies")
@@ -40,6 +42,8 @@ model Contact {
   branch String?
   company Company? @relation("Contact_company", fields: [companyId], references: [id], onDelete: SetNull)
   dealsViaContact Deal[] @relation("Deal_contact")
+  tagsLinks ContactTags[] @relation("ContactTags_source")
+  partnersLinks ContactPartners[] @relation("ContactPartners_source")
 
   @@index([branch])
   @@map("contacts")
@@ -79,6 +83,7 @@ model Product {
   name String
   sku String?
   dealsViaProduct Deal[] @relation("Deal_product")
+  labelsLinks ProductLabels[] @relation("ProductLabels_source")
 
   @@map("products")
   @@rls
@@ -95,6 +100,7 @@ model Kit {
   name String
   makerId String? @map("maker_id")
   maker Company? @relation("Kit_maker", fields: [makerId], references: [id], onDelete: SetNull)
+  stockistsLinks KitStockists[] @relation("KitStockists_source")
 
   @@map("kits")
   @@rls
@@ -129,6 +135,78 @@ model Depot {
 
   @@index([regionId])
   @@map("depots")
+  @@rls
+}
+
+model Tag {
+  id String @id @onCreate(uuid())
+  createdAt DateTime @default(now()) @onCreate(now()) @map("created_at")
+  updatedAt temporal.UpdatedAt @map("updated_at")
+  createdBy String? @map("created_by")
+  lastActivityAt DateTime? @map("last_activity_at")
+  lastContactedAt DateTime? @map("last_contacted_at")
+  nextTaskDue DateString? @map("next_task_due")
+  name String
+  contactsLinks ContactTags[] @relation("ContactTags_target")
+  productsViaLabelsLinks ProductLabels[] @relation("ProductLabels_target")
+
+  @@map("tags")
+  @@rls
+}
+
+/// Which tags each contact has under "tags": one row per pair.
+model ContactTags {
+  id String @id @onCreate(uuid())
+  createdAt DateTime @default(now()) @onCreate(now()) @map("created_at")
+  sourceId String @map("source_id")
+  targetId String @map("target_id")
+  source Contact @relation("ContactTags_source", fields: [sourceId], references: [id], onDelete: Cascade)
+  target Tag @relation("ContactTags_target", fields: [targetId], references: [id], onDelete: Cascade)
+
+  @@unique([sourceId, targetId])
+  @@map("contacts_tags")
+  @@rls
+}
+
+/// Which companies each contact has under "partners": one row per pair.
+model ContactPartners {
+  id String @id @onCreate(uuid())
+  createdAt DateTime @default(now()) @onCreate(now()) @map("created_at")
+  sourceId String @map("source_id")
+  targetId String @map("target_id")
+  source Contact @relation("ContactPartners_source", fields: [sourceId], references: [id], onDelete: Cascade)
+  target Company @relation("ContactPartners_target", fields: [targetId], references: [id], onDelete: Cascade)
+
+  @@unique([sourceId, targetId])
+  @@map("contacts_partners")
+  @@rls
+}
+
+/// Which tags each product has under "labels": one row per pair.
+model ProductLabels {
+  id String @id @onCreate(uuid())
+  createdAt DateTime @default(now()) @onCreate(now()) @map("created_at")
+  sourceId String @map("source_id")
+  targetId String @map("target_id")
+  source Product @relation("ProductLabels_source", fields: [sourceId], references: [id], onDelete: Cascade)
+  target Tag @relation("ProductLabels_target", fields: [targetId], references: [id], onDelete: Cascade)
+
+  @@unique([sourceId, targetId])
+  @@map("products_labels")
+  @@rls
+}
+
+/// Which companies each kit has under "stockists": one row per pair.
+model KitStockists {
+  id String @id @onCreate(uuid())
+  createdAt DateTime @default(now()) @onCreate(now()) @map("created_at")
+  sourceId String @map("source_id")
+  targetId String @map("target_id")
+  source Kit @relation("KitStockists_source", fields: [sourceId], references: [id], onDelete: Cascade)
+  target Company @relation("KitStockists_target", fields: [targetId], references: [id], onDelete: Cascade)
+
+  @@unique([sourceId, targetId])
+  @@map("kits_stockists")
   @@rls
 }
 

@@ -228,6 +228,11 @@ function build(cfg: CrmConfig): Built {
         unique: [['sourceId', 'targetId']],
         // Both ends are indexed as foreign keys are (schema-sql.ts; Prisma does the same).
         indexes: [],
+        // A link belongs to the scope of each scoped record it joins (the guard: scope.ts).
+        scope:
+          self.table.scope || target.table.scope
+            ? { kind: 'link', ends: ['source', 'target'] }
+            : undefined,
       }
 
       self.relations[linksRelation(key)] = { kind: 'many', table: () => table, column: 'sourceId' }

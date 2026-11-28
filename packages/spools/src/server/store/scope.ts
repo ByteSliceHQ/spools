@@ -1,12 +1,15 @@
 import { Effect, Predicate as Is } from 'effect'
 
 import { EVERY_SCOPE, type ScopeAccess } from '../../crm/scopes'
-import { CurrentAccess } from '../runtime/access'
+import { type BoundRecord, CurrentAccess, CurrentRecord } from '../runtime/access'
 import { DatabaseError, ScopeRefused, type Timeout } from '../runtime/errors'
-import { objectTables } from './objects'
+import { inHoldOrder } from './hold'
+import { linkTables, objectTables } from './objects'
 import {
   and,
+  eq,
   isNull,
+  neq,
   not,
   oneOf,
   or,
@@ -15,6 +18,7 @@ import {
   type Predicate,
   type Query,
   type Scalar,
+  some,
 } from './query'
 import type { DateKinds, RawChanges, RawRow, StoreShape, ValueCount } from './store'
 import type { AnyTable, TableScope } from './table'
@@ -40,6 +44,11 @@ import { systemTables } from './tables'
  *   record's, and a scope that isn't held is refused whoever sends it;
  * - a relation between two scoped objects must stay inside one scope, and a
  *   record can't move to another scope while scoped records point at it;
+ * - a link of a many-to-many relation (a row of a links table, objects.ts)
+ *   belongs to the scope of each scoped record it joins. It is read by whoever
+ *   reads both records and written by whoever writes both, two scoped records
+ *   it joins must be of one scope, and a record doesn't move or go while links
+ *   of its would be left across scopes or be removed out of the caller's reach;
  * - with no access set, a scoped table refuses the call: work with nobody
  *   signed in must say it is the system's (`asSystem` in src/server/scopes.ts).
  *
@@ -139,14 +148,14 @@ export const SCOPE_DECISIONS = {
   count: 'narrowed to what can be read',
   countValues: 'narrowed to what can be read',
   insert:
-    'takes the active scope (or its record’s, read with the record held); a scope that is not held, "*", a value the scope field doesn’t offer and a relation out of the scope are refused; a record it points at is held until it is written',
+    'takes the active scope (or its record’s, read with the record held); a scope that is not held, "*", a value the scope field doesn’t offer and a relation out of the scope are refused; a record it points at is held until it is written. A link is written by whoever writes each scoped record it joins, with those records held, and never joins two scopes',
   update:
-    'narrowed to what can be written; a move to a scope that is not held or is no scope, a relation out of the scope and a change of a record’s id are refused; a move and its rows’ new scope are one transaction',
+    'narrowed to what can be written; a move to a scope that is not held or is no scope, a relation out of the scope and a change of a record’s id are refused; a move and its rows’ new scope are one transaction, and it is refused while the record’s links would be left across scopes. The records a link joins are never changed',
   remove:
-    'narrowed to what can be written; refused while records the caller can’t write point at the record (the database would clear their relation), and for anyone while records take their scope from it',
+    'narrowed to what can be written; refused while records the caller can’t write point at the record or are linked to it (the database would clear their relation, and remove their links), and for anyone while records take their scope from it',
   refreshDates: 'one record: only when it can be read; every record: only as the system',
   transaction: 'passes: the access set outside it is still set inside it',
-  lock: 'narrowed to what can be written',
+  lock: 'narrowed to what can be written; the guard’s own holds are taken in one order (hold.ts)',
   ping: 'passes: it reads no table',
 } as const satisfies { readonly [Method in keyof StoreShape]: string }
 
@@ -219,8 +228,72 @@ function reach(table: AnyTable, held: ScopeAccess['read']): Predicate | undefine
     return undefined
   }
 
+  // A link is reached by whoever reaches each scoped record it joins. A shared object's record is everyone's.
+  if (marker.kind === 'link') {
+    const rules = linkEnds(table, marker).flatMap((end) =>
+      end.column === undefined ? [] : [some(end.name, oneOf(end.column, [...held]))],
+    )
+
+    return rules.length > 1 ? and(...rules) : rules[0]
+  }
+
   // A row that hangs off a shared object's record is everyone's.
   return oneOf(marker.column, marker.kind === 'owner' ? [...held, EVERY_SCOPE] : [...held])
+}
+
+type LinkMarker = Extract<TableScope, { kind: 'link' }>
+
+/**
+ * The two records a link joins: the link's relation to each, the table the
+ * record is in, and the column that record's scope is in when its object is
+ * scoped (`column` is undefined for a shared object's record).
+ */
+const linkEnds = (table: AnyTable, marker: LinkMarker) =>
+  marker.ends.flatMap((name) => {
+    const relation = Object.hasOwn(table.relations, name) ? table.relations[name] : undefined
+
+    if (!relation) {
+      return []
+    }
+
+    const target = relation.table()
+    const theirs = markerOf(target)
+    return [{ name, relation, target, column: theirs?.kind === 'own' ? theirs.column : undefined }]
+  })
+
+/**
+ * The links tables a table's records are an end of, each with the column that
+ * holds this table's record and the end the other record is at. A relation of
+ * an object to itself is there twice, once from each end.
+ */
+const linksOf = (table: AnyTable) =>
+  Object.values(table.relations).flatMap((back) => {
+    const links = back.kind === 'many' ? back.table() : undefined
+    const marker = links && markerOf(links)
+
+    return links && marker?.kind === 'link'
+      ? linkEnds(links, marker)
+          .filter((end) => end.relation.column !== back.column)
+          .map((far) => ({ links, near: back.column, far }))
+      : []
+  })
+
+/** No row at all. */
+const nothing = (table: AnyTable): Predicate => oneOf(table.primary, [])
+
+/**
+ * The links a grant made for one record may write: the ones that record is an
+ * end of. A grant is for the one record its work was started for
+ * (`CurrentRecord`), so it adds and removes that record's links and no others.
+ */
+function onBound(table: AnyTable, marker: LinkMarker, bound: BoundRecord): Predicate {
+  const owner = tableOf(bound.objectKey)
+
+  const rules = linkEnds(table, marker)
+    .filter((end) => end.target === owner)
+    .map((end) => eq(end.relation.column, bound.recordId))
+
+  return rules.length > 1 ? or(...rules) : (rules[0] ?? nothing(table))
 }
 
 /** A condition with every table it reaches through a relation narrowed to what can be read. */
@@ -333,11 +406,17 @@ const pointingAt = (table: AnyTable) =>
 /** Whether a table is an object's (scoped or shared), not one of the CRM's own. */
 const isObjectTable = (table: AnyTable): boolean => Object.values(objectTablesNow()).includes(table)
 
+/** Whether a table holds records or the links between them: what someone who writes nothing never changes. */
+const isRecordTable = (table: AnyTable): boolean => {
+  const config = globalThis.spoolsSpool?.config
+  return isObjectTable(table) || (!!config && linkTables(config).some((l) => l.table === table))
+}
+
 /** Whether a query touches a scoped table at all: its own, one a condition reaches, or one it brings records of. */
 const touches = (table: AnyTable, query: AnyQuery, mode: 'read' | 'write' = 'read'): boolean =>
   markerOf(table) !== undefined ||
-  // A change to a shared object's record is checked too: whoever writes nothing may not make it.
-  (mode === 'write' && isObjectTable(table)) ||
+  // A change to a shared object's record, or to a link between two, is checked too: whoever writes nothing may not make it.
+  (mode === 'write' && isRecordTable(table)) ||
   reaches(table, query.filter) ||
   Object.keys(query.include ?? {}).some((name) => {
     const target = table.relations[name]?.table()
@@ -353,34 +432,47 @@ const touches = (table: AnyTable, query: AnyQuery, mode: 'read' | 'write' = 'rea
  * said whose work this is, and for a write by someone who can write nothing.
  */
 const scoped = (table: AnyTable, which: AnyQuery, mode: 'read' | 'write') =>
-  Effect.flatMap(CurrentAccess, (access): Effect.Effect<AnyWhich, ScopeRefused> => {
-    if (!scopesOf() || !touches(table, which, mode)) {
-      return Effect.succeed(which)
-    }
+  Effect.flatMap(
+    Effect.all([CurrentAccess, CurrentRecord]),
+    ([access, bound]): Effect.Effect<AnyWhich, ScopeRefused> => {
+      if (!scopesOf() || !touches(table, which, mode)) {
+        return Effect.succeed(which)
+      }
 
-    if (!access) {
-      // Work with nobody signed in may still change a shared object's records.
-      return markerOf(table) || touches(table, which)
-        ? refuse(NOBODY(table))
-        : Effect.succeed(which)
-    }
+      if (!access) {
+        // Work with nobody signed in may still change a shared object's records.
+        return markerOf(table) || touches(table, which)
+          ? refuse(NOBODY(table))
+          : Effect.succeed(which)
+      }
 
-    const marker = markerOf(table)
-    // A person's own rows (a favourite) are theirs to make and remove wherever they can read.
-    const held = mode === 'read' || (marker?.kind === 'owner' && marker.personal) ? 'read' : 'write'
+      const marker = markerOf(table)
 
-    // Whoever can write nothing changes nothing: a shared object's records included.
-    if ((marker || isObjectTable(table)) && held === 'write' && writesNothing(access)) {
-      return refuse('You can look at these records, but not change them.')
-    }
+      // A person's own rows (a favourite) are theirs to make and remove wherever they can read.
+      const held =
+        mode === 'read' || (marker?.kind === 'owner' && marker.personal) ? 'read' : 'write'
 
-    const rule = reach(table, access[held])
-    const filter = which.filter && narrowed(table, which.filter, access)
-    return Effect.succeed({
-      where: which.where,
-      filter: filter && rule ? and(filter, rule) : (filter ?? rule),
-    })
-  })
+      // Whoever can write nothing changes nothing: a shared object's records included.
+      if ((marker || isRecordTable(table)) && held === 'write' && writesNothing(access)) {
+        return refuse('You can look at these records, but not change them.')
+      }
+
+      const reached = reach(table, access[held])
+
+      // Under a grant made for one record, only that record's links are written.
+      const granted =
+        mode === 'write' && marker?.kind === 'link' && bound
+          ? onBound(table, marker, bound)
+          : undefined
+
+      const rule = reached && granted ? and(reached, granted) : (reached ?? granted)
+      const filter = which.filter && narrowed(table, which.filter, access)
+      return Effect.succeed({
+        where: which.where,
+        filter: filter && rule ? and(filter, rule) : (filter ?? rule),
+      })
+    },
+  )
 
 /**
  * The related records a query brings back, with what is out of reach left out.
@@ -397,6 +489,11 @@ function relatedInReach(table: AnyTable, include: AnyQuery['include'], access: S
 
     if (!marker) {
       asked[name] = wanted
+      continue
+    }
+
+    // A links table has no scope column to tell by. Its rows are read through the store, never brought with a record.
+    if (marker.kind === 'link') {
       continue
     }
 
@@ -436,6 +533,17 @@ function relatedInReach(table: AnyTable, include: AnyQuery['include'], access: S
   return { include: include && asked, hide }
 }
 
+/** Which rows, as one condition. */
+function matching(which: AnyWhich): Predicate {
+  const columns = Object.entries(which.where ?? {}).flatMap(([column, value]) =>
+    value === undefined ? [] : [value === null ? isNull(column) : eq(column, value)],
+  )
+
+  const parts = [...columns, ...(which.filter ? [which.filter] : [])]
+  const [only] = parts
+  return parts.length === 1 && only ? only : and(...parts)
+}
+
 /** Every object's table in this process's Spool, by the object's key. */
 const objectTablesNow = (): Record<string, AnyTable> => {
   const config = globalThis.spoolsSpool?.config
@@ -460,31 +568,41 @@ const onScopedRecord = (
 
 /** A store that keeps to `CurrentAccess`. */
 export function guard(store: RawStore): Guarded {
+  /** Holds records until the transaction ends, in the one order everything holds them in (hold.ts). */
+  const hold = (wanted: readonly { readonly table: AnyTable; readonly id: string }[]) =>
+    Effect.forEach(
+      inHoldOrder(wanted),
+      ({ table, ids }) => store.lock(table, { filter: oneOf(table.primary, ids) }),
+      { discard: true },
+    )
+
   /**
    * The records a row's relations point at must be ones it may point at: of the
    * row's own scope when the row has one, and within reach of whoever is
    * writing when it has none. One that isn't reads as one that isn't there.
+   *
+   * With `holding`, each record a scoped row points at is held until the row is
+   * written (`linked`), so it can't move scope in between: a move waits for
+   * this, and then finds the row pointing at it. All of them are taken at once,
+   * in the one order (hold.ts), before any is looked at.
    */
   const relationsInScope = Effect.fn('scope.relationsInScope')(function* (
     table: AnyTable,
     values: RawChanges,
     scope: string | null | undefined,
     access: ScopeAccess,
+    holding: boolean,
   ) {
-    for (const { relation, target, marker } of scopedRelations(table)) {
+    const pointed = scopedRelations(table).flatMap(({ relation, target, marker }) => {
       const key = scopeText(values[relation.column])
+      return key === null ? [] : [{ target, marker, key }]
+    })
 
-      if (key === null) {
-        continue
-      }
+    if (holding && scope !== undefined) {
+      yield* hold(pointed.map(({ target, key }) => ({ table: target, id: key })))
+    }
 
-      // A row with a scope must stay in the scope of what it points at. That record is held
-      // until the row is written (`linked`), so it can't move scope in between: a move waits
-      // for this, and then finds the row pointing at it.
-      if (scope !== undefined) {
-        yield* store.lock(target, { where: { [target.primary]: key } })
-      }
-
+    for (const { target, marker, key } of pointed) {
       const found = yield* within(
         store.first(target, {
           where: { [target.primary]: key },
@@ -573,12 +691,96 @@ export function guard(store: RawStore): Guarded {
     write: GuardedWrite<A>,
   ): GuardedWrite<A> => (onScopedRecord(marker, values) ? store.transaction(write) : write)
 
+  /**
+   * A new link. It belongs to the scope of each scoped record it joins, so
+   * whoever adds it must be able to change each of them, and two scoped records
+   * must be of one scope: a link across scopes would show each scope a record
+   * of the other. Under a grant made for one record, that record is one of the
+   * two. The scoped records are held from the check to the write, in the one
+   * order (hold.ts), so neither moves scope in between: a move waits for this,
+   * and then finds the link.
+   */
+  const insertLink = Effect.fn('scope.insertLink')(function* (
+    table: AnyTable,
+    marker: LinkMarker,
+    values: RawChanges,
+  ) {
+    const access = yield* CurrentAccess
+
+    if (!access) {
+      return yield* refuse(NOBODY(table))
+    }
+
+    if (writesNothing(access)) {
+      return yield* refuse('You can look at these records, but not change them.')
+    }
+
+    const ends = linkEnds(table, marker).map((end) => ({
+      ...end,
+      key: scopeText(values[end.relation.column]),
+    }))
+
+    const bound = yield* CurrentRecord
+
+    if (
+      bound &&
+      !ends.some((end) => end.target === tableOf(bound.objectKey) && end.key === bound.recordId)
+    ) {
+      return yield* refuse("This call's grant is for one record, and the link is not on it.")
+    }
+
+    const joined = ends.flatMap(({ target, column, key }) =>
+      column === undefined || key === null ? [] : [{ target, column, key }],
+    )
+
+    return yield* store.transaction(
+      Effect.gen(function* () {
+        yield* hold(joined.map(({ target, key }) => ({ table: target, id: key })))
+        const scopes = new Set<string | null>()
+
+        for (const { target, column, key } of joined) {
+          const found = yield* within(
+            store.first(target, {
+              where: { [target.primary]: key },
+              select: [target.primary, column],
+            }),
+          )
+
+          const theirs = found ? scopeText(found[column]) : null
+
+          // A record out of reach reads as one that isn't there.
+          if (!found || !holds(access.read, theirs)) {
+            return yield* refuse(NOT_FOUND)
+          }
+
+          if (!holds(access.write, theirs)) {
+            return yield* refuse('You can look at these records, but not change them.')
+          }
+
+          scopes.add(theirs)
+        }
+
+        if (scopes.size > 1) {
+          return yield* refuse(
+            `These two records don't belong to the same ${label()}, so they can't be linked.`,
+          )
+        }
+
+        return yield* store.insert(table, values)
+      }),
+    )
+  })
+
   const insert: Guarded['insert'] = Effect.fn('scope.insert')(function* (table, values) {
     const marker = markerOf(table)
 
+    if (marker?.kind === 'link') {
+      return yield* insertLink(table, marker, values)
+    }
+
     if (
       !marker &&
-      (!scopesOf() || (scopedRelations(table).length === 0 && !isObjectTable(table)))
+      (!scopesOf() || (scopedRelations(table).length === 0 && !isRecordTable(table)))
     ) {
       return yield* store.insert(table, values)
     }
@@ -601,7 +803,7 @@ export function guard(store: RawStore): Guarded {
         return yield* refuse('You can look at these records, but not add to them.')
       }
 
-      yield* relationsInScope(table, values, undefined, access)
+      yield* relationsInScope(table, values, undefined, access, false)
       return yield* store.insert(table, values)
     }
 
@@ -656,7 +858,7 @@ export function guard(store: RawStore): Guarded {
       table,
       row,
       Effect.gen(function* () {
-        yield* relationsInScope(table, row, scope, access)
+        yield* relationsInScope(table, row, scope, access, true)
         return yield* store.insert(table, row)
       }),
     )
@@ -700,6 +902,21 @@ export function guard(store: RawStore): Guarded {
       return yield* refuse("A record's id can't be changed.")
     }
 
+    // A link is the two records it joins: put onto another record it would be another link, which
+    // nothing has checked. It is removed and another added.
+    if (marker?.kind === 'link') {
+      const joins = [table.primary, ...linkEnds(table, marker).map((end) => end.relation.column)]
+
+      if (
+        joins.some((column) => changes[column] !== undefined) &&
+        !(yield* CurrentAccess)?.system
+      ) {
+        return yield* refuse("A link's records can't be changed. Remove the link and add another.")
+      }
+
+      return yield* store.update(table, rows, changes)
+    }
+
     if (marker?.kind === 'owner') {
       const access = yield* CurrentAccess
       const says = changes[marker.column] !== undefined
@@ -740,7 +957,7 @@ export function guard(store: RawStore): Guarded {
     }
 
     if (marker?.kind !== 'own') {
-      yield* relationsInScope(table, changes, undefined, access)
+      yield* relationsInScope(table, changes, undefined, access, false)
       return yield* store.update(table, rows, changes)
     }
 
@@ -748,10 +965,27 @@ export function guard(store: RawStore): Guarded {
 
     const checkedAndChanged = Effect.gen(function* () {
       // A record that moves is held from here until its rows have moved with it: a row being
-      // hung on it (`hung`) waits, and is then given the scope the record came to.
-      if (moves) {
-        yield* store.lock(table, rows)
-      }
+      // hung on it (`hung`) or linked to it (`insertLink`) waits, and is then given the scope the
+      // record came to, or refused. The records this change points the rows at are held with
+      // them until the change is written, so none of those moves scope in between. All of it is
+      // taken in the one order (hold.ts): the rows themselves where their table comes in it.
+      const pointedAt = related.flatMap((r) => {
+        const key = scopeText(changes[r.relation.column])
+        return key === null ? [] : [{ table: r.target, id: key }]
+      })
+
+      const others = inHoldOrder(pointedAt)
+      // A relation to the rows' own object: its records are taken with the rows, by id.
+      const own = others.find((held) => held.table.name === table.name)
+
+      yield* hold(pointedAt.filter((wanted) => wanted.table.name < table.name))
+
+      yield* store.lock(
+        table,
+        own ? { filter: or(matching(rows), oneOf(table.primary, own.ids)) } : rows,
+      )
+
+      yield* hold(pointedAt.filter((wanted) => wanted.table.name > table.name))
 
       // Each row is checked as it will be once changed. Inside the caller's transaction, when it has one.
       const matched = yield* within(
@@ -783,6 +1017,25 @@ export function guard(store: RawStore): Guarded {
             )
           }
 
+          // Its links to records that stay behind would cross scopes. A link to a shared object's
+          // record crosses nothing, and goes with it.
+          for (const { links, near, far } of linksOf(table)) {
+            if (far.column === undefined) {
+              continue
+            }
+
+            const staying = and(
+              eq(near, id),
+              some(far.name, or(isNull(far.column), neq(far.column, next))),
+            )
+
+            if ((yield* within(store.count(links, { filter: staying }))) > 0) {
+              return yield* refuse(
+                `This record can't move to another ${label()} while it is linked to ${far.target.name} of the one it is leaving. Unlink those first.`,
+              )
+            }
+          }
+
           // What points at it would be left in the scope it came from.
           for (const [, back] of Object.entries(table.relations)) {
             if (back.kind !== 'many' || markerOf(back.table())?.kind !== 'own') {
@@ -800,14 +1053,16 @@ export function guard(store: RawStore): Guarded {
             }
           }
 
-          // And what it points at, unless this change points it elsewhere.
+          // And what it points at, unless this change points it elsewhere. Those records are not
+          // held: none of them can move while this row points at it (a move is refused for as long
+          // as anything does), and this row is held, so it goes on pointing at them.
           const kept = Object.fromEntries(
             all
               .filter((r) => changes[r.relation.column] === undefined)
               .map((r) => [r.relation.column, scopeText(row[r.relation.column])]),
           )
 
-          yield* relationsInScope(table, kept, next, access)
+          yield* relationsInScope(table, kept, next, access, false)
           moved.push(id)
         }
 
@@ -815,7 +1070,8 @@ export function guard(store: RawStore): Guarded {
           related.map((r) => [r.relation.column, changes[r.relation.column]]),
         )
 
-        yield* relationsInScope(table, pointed, next, access)
+        // Held above, with the rows.
+        yield* relationsInScope(table, pointed, next, access, false)
       }
 
       const changed = yield* store.update(table, rows, changes)
@@ -850,8 +1106,9 @@ export function guard(store: RawStore): Guarded {
   const remove: Guarded['remove'] = Effect.fn('scope.remove')(function* (table, which) {
     const rows = yield* scoped(table, which, 'write')
     const pointing = pointingAt(table)
+    const linking = linksOf(table).filter(({ far }) => far.column !== undefined)
 
-    if (pointing.length === 0) {
+    if (pointing.length === 0 && linking.length === 0) {
       return yield* store.remove(table, rows)
     }
 
@@ -892,6 +1149,33 @@ export function guard(store: RawStore): Guarded {
               access
                 ? `This record can't be deleted while ${from.name} of a ${label()} you can't change point at it. Someone who can change them has to unlink those first.`
                 : NOBODY(from),
+            )
+          }
+        }
+
+        // Its links go with it, by the database (ON DELETE CASCADE), whoever the record at the
+        // other end belongs to: that record would lose a link with nobody who can change it
+        // having said so. A link to a shared object's record is the deleter's to remove.
+        for (const { links, near, far } of going.length > 0 ? linking : []) {
+          // Whoever writes every scope may remove them all. With nobody said, none.
+          if (access?.write === 'all' || far.column === undefined) {
+            continue
+          }
+
+          const theirs = oneOf(near, going)
+
+          const beyond = access
+            ? and(
+                theirs,
+                some(far.name, or(isNull(far.column), not(oneOf(far.column, access.write)))),
+              )
+            : theirs
+
+          if ((yield* within(store.count(links, { filter: beyond }))) > 0) {
+            return yield* refuse(
+              access
+                ? `This record can't be deleted while it is linked to ${far.target.name} of a ${label()} you can't change. Someone who can change them has to unlink those first.`
+                : NOBODY(links),
             )
           }
         }

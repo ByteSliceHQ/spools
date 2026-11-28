@@ -71,6 +71,7 @@ test('the world holds both branches, as the server itself sees it', async () => 
     kits: 0,
     products: 1,
     regions: 0,
+    tags: 0,
   })
 })
 
@@ -122,6 +123,7 @@ test('count: totals are of the scope, on every path that counts', async () => {
     kits: 0,
     products: 1,
     regions: 0,
+    tags: 0,
   })
 
   expect(await as('otto', records.countRecords())).toEqual({
@@ -132,6 +134,7 @@ test('count: totals are of the scope, on every path that counts', async () => {
     kits: 0,
     products: 1,
     regions: 0,
+    tags: 0,
   })
 })
 

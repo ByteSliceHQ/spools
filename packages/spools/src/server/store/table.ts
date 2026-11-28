@@ -45,11 +45,14 @@ export type Relation = {
  *   record holds the scope it was made in. `personal` rows are a person's own
  *   (a favourite): whoever can read the record may make and remove them.
  *
- * A table reached only through its relations (a join table for a many-to-many
- * relation) would be a third kind, scoped by both records it joins.
+ * - `link`: the row joins two records (a links table of a many-to-many
+ *   relation, objects.ts) and has no scope of its own: it belongs to the scope
+ *   of each scoped record it joins. `ends` names its relations to those two
+ *   records. Only a links table with a scoped object at one end or both has it.
  */
 export type TableScope =
   | { readonly kind: 'own'; readonly column: string }
+  | { readonly kind: 'link'; readonly ends: readonly string[] }
   | {
       readonly kind: 'owner'
       readonly column: string
