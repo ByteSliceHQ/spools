@@ -69,7 +69,8 @@
     "check-types": "tsc --noEmit",
     "test": "bun test tests/unit",
     "test:integration": "bun test tests/integration",
-    "test:scopes:gen": "bun tests/support/scoped-gen.ts"
+    "test:scopes:gen": "bun tests/support/scoped-gen.ts",
+    "db:push:relations": "bun tests/support/push-relations.ts"
   },
   "dependencies": {
     "@ai-sdk/react": "^3",
