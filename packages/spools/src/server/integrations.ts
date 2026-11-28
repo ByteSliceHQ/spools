@@ -1289,7 +1289,6 @@ const tokenOnce = Effect.fn('integrations.tokenOnce')(function* (
   }
 
   const done = yield* Deferred.make<string | null, StaffError>()
-  refreshing.set(row.id, done)
 
   const refresh = Effect.gen(function* () {
     const token = yield* tokenRequest(row.provider, {
@@ -1324,10 +1323,26 @@ const tokenOnce = Effect.fn('integrations.tokenOnce')(function* (
     }),
   )
 
-  const result = yield* Effect.exit(refresh)
-  refreshing.delete(row.id)
-  yield* Deferred.done(done, result)
-  return yield* result
+  // The renewal runs to its end whatever becomes of whoever asked for it. A request stops when its
+  // browser goes away, and a renewal stopped half-way would leave everyone after it waiting on one
+  // that nobody is running, and may have spent a refresh token whose replacement was never stored.
+  // So it is not this caller's to interrupt: it runs beside it, and this caller waits like any other.
+  const settle = Effect.exit(refresh).pipe(
+    Effect.flatMap((result) => {
+      refreshing.delete(row.id)
+      return Deferred.done(done, result)
+    }),
+  )
+
+  // Announced and started in one step, so there is never a renewal announced that nobody runs.
+  yield* Effect.uninterruptible(
+    Effect.suspend(() => {
+      refreshing.set(row.id, done)
+      return Effect.forkDetach(Effect.interruptible(settle))
+    }),
+  )
+
+  return yield* Deferred.await(done)
 })
 
 /**

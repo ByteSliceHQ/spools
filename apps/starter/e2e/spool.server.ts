@@ -6,12 +6,13 @@ import { databaseUrl } from '@swirls/spools/database/postgres'
 import { prisma } from '@swirls/spools/database/prisma'
 import { resend } from '@swirls/spools/email/resend'
 import { flashdrive } from '@swirls/spools/files/flashdrive'
+import { aes } from '@swirls/spools/vault/aes'
 import { cipherstash } from '@swirls/spools/vault/cipherstash'
 
 import crm from '../crm.config.json' with { type: 'json' }
 import contract from '../prisma/schema.json' with { type: 'json' }
-import extensions from '../src/app/extensions'
 import { stubAgents } from './assistant-stub'
+import extensions from './extensions'
 import { people, scoped, SCOPED, scopes } from './scoped'
 
 const teammates = SCOPED
@@ -58,7 +59,8 @@ export default defineSpool({
   database: databaseUrl(process.env) ? prisma({ contract }) : pglite(),
   files: flashdrive(),
   email: resend(),
-  vault: cipherstash(),
+  // With a key of its own (the browser tests set one) accounts can be connected without CipherStash.
+  vault: process.env['VAULT_KEY'] ? aes() : cipherstash(),
   agents: process.env['E2E_ASSISTANT'] === 'stub' ? stubAgents() : swirls(),
   auth: { ...dev, session },
 })

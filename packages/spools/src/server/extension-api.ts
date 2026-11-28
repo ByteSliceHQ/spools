@@ -24,7 +24,7 @@ import * as workspace from './workspace'
  */
 
 export type { RecordRef } from './files'
-export type { Connection, ConnectionGroup } from './integrations'
+export type { Connection, ConnectionGroup, IntegrationProvider } from './integrations'
 export type { ActivityInput, CrmRecord, ListQuery } from './records'
 export { runServer } from './runtime/app'
 export type { CrmUser } from './users'

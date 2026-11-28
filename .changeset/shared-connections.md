@@ -12,6 +12,8 @@ of to the teammate who connected it.
   connected (one per branch or region). Left out, a connection is its teammate's own, as
   before. `canManage`, a list of email addresses or a function, limits who may connect,
   reconnect and disconnect a shared one; without it anyone on the access list may.
+- **`IntegrationProvider`** is exported from `@swirls/spools/extensions`, for an app that
+  builds its providers with a function of its own.
 - **Using one.** `findConnections` takes `shared: 'team'`, `group: '<key>'` and `usableBy`,
   and `getAccessToken(id, { as })` takes the person the call is for. Both refuse someone who
   is not on the access list, their own connections included, and a personal connection to
@@ -32,6 +34,12 @@ of to the teammate who connected it.
   the team at once now make one connection, not two, and a token renewed while its
   connection was being connected again or handed to the team no longer overwrites the new
   one.
+- **A token renewal is finished whoever asked for it.** A renewal started by a request (a
+  post being published, an email being sent) used to stop when that request's browser went
+  away. Everyone who needed the same connection afterwards waited on a renewal nobody was
+  running, until the server restarted, and a provider that retires a refresh token when it
+  is used could be left with one the CRM never stored. A renewal now runs to its end, or to
+  the provider's time limit, and the next caller gets its answer.
 - **Disconnecting** no longer asks the provider to revoke the token while another connection
   holds the same account at the same OAuth client: at many providers that ended the other
   connection's access too. The stored tokens are deleted either way, and the last connection
@@ -57,12 +65,29 @@ of to the teammate who connected it.
 `connected_by_name`, `connected_at` and `owner_key`. Its unique set becomes user, provider,
 account, shared, group, and `owner_key` is unique on its own: it is filled in on a shared
 connection (provider, account, and the team or which group) and empty on a personal one, so
-there is one row per shared account whoever connected it and one per person otherwise. Run
-`bun run crm:gen` then `bun run db:push` (or `db:plan` and `db:migrate` in production). No
-row needs rewriting: a row stored before is a personal connection as it stands, and a
+there is one row per shared account whoever connected it and one per person otherwise.
+
+- **A Postgres you push to:** `bun run crm:gen`, then `bun run db:push`.
+- **A Postgres you migrate:** `bun run crm:gen`, then
+  `bun run db:plan -- --name shared-connections`, commit the migration, and
+  `bun run db:migrate`. Plan before you run `db:push` on a local database. If `db:plan`
+  stops with `MIGRATION.HASH_NOT_IN_GRAPH` or `MIGRATION.PLAN_ORIGIN_UNKNOWN`, add
+  `--from <the last migration's folder name>` (docs/upgrading.md, "When an update changes
+  the tables").
+
+Either way it is the same eight operations: the old unique constraint on user, provider and
+account is dropped, the five columns are added, and the two unique constraints are added.
+Nothing is deleted, so the plan asks for no `--delete` or `--rename`, and a second run
+changes nothing. Both were run on Postgres 17 from a 0.3.0 database holding connected
+mailboxes, one inbox connected by two people, and marketing accounts: every row was kept,
+opened, renewed, and could be connected again and disconnected.
+
+No row needs rewriting: a row stored before is a personal connection as it stands, and a
 marketing account connected before gets its `owner_key` the next time it is connected. If
-two teammates had each connected the same marketing account, both rows keep working until
-then, and connecting it again leaves one.
+two teammates had each connected the same marketing account, the page lists it twice and
+both rows keep working until then: each renews its own token, and either can be
+disconnected without ending the other. Connecting the account again leaves one connection,
+in the row of whoever connects it if they had one, with the other removed.
 
 **PGlite data directories upgrade by themselves.** PGlite's schema step now drops an index
 its table no longer declares, as well as adding what is missing. Before, a `.data/pglite`
