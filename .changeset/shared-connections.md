@@ -12,6 +12,8 @@ of to the teammate who connected it.
   connected (one per branch or region). Left out, a connection is its teammate's own, as
   before. `canManage`, a list of email addresses or a function, limits who may connect,
   reconnect and disconnect a shared one; without it anyone on the access list may.
+- **`IntegrationProvider`** is exported from `@swirls/spools/extensions`, for an app that
+  builds its providers with a function of its own.
 - **Using one.** `findConnections` takes `shared: 'team'`, `group: '<key>'` and `usableBy`,
   and `getAccessToken(id, { as })` takes the person the call is for. Both refuse someone who
   is not on the access list, their own connections included, and a personal connection to

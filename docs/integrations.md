@@ -310,6 +310,8 @@ export default defineExtensions({
 
 - `findConnections` and `getAccessToken` are for server code. Never return a
   token, or another teammate's connection, to the browser.
+- A provider's type is `IntegrationProvider`, from `@swirls/spools/extensions`, if you
+  build yours with a function.
 
 ### Share a provider with the team
 
