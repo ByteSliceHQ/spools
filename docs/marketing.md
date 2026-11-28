@@ -78,7 +78,7 @@ export default defineExtensions({
 It applies to every built-in network's account (LinkedIn, X, Google Ads). Everyone else
 still sees the account on the Integrations page and publishes through it; they are not
 shown the buttons, and the server refuses them whatever they send. Left out, any teammate
-may, as before. The rule works exactly as a provider's
+may. The rule works exactly as a provider's
 [`canManage`](integrations.md#share-a-provider-with-the-team) does: a function that
 throws lets nobody in. A provider of your own with the same id still replaces the
 built-in one, and then its own `canManage` is the one that counts.
