@@ -1,3 +1,4 @@
+import { Effect } from 'effect'
 import { z } from 'zod'
 
 import { validateRunTargets } from './actions'
@@ -8,6 +9,8 @@ import { validateIntegrations } from './integrations'
 import { startMarketing } from './marketing'
 import { validateMarketing } from './marketing-networks'
 import { runtime } from './runtime/app'
+import { reportScopesWaiting } from './scope-backfill'
+import { reportUnlisted } from './scopes'
 import { startSync } from './sync'
 
 type Handler = { fetch(request: Request): Response | Promise<Response> }
@@ -29,6 +32,7 @@ const abort = z.object({ name: z.literal('AbortError') })
  */
 export function serveSpool(start: Handler): Handler {
   logEnvironment()
+
   // Fail loudly if the config references a workflow kind, campaign or handler that doesn't exist.
   const problems = validateRunTargets()
 
@@ -56,6 +60,13 @@ export function serveSpool(start: Handler): Handler {
   schedule('mailbox sync', runtime().runPromise(startSync()))
   // Publish scheduled posts as they fall due (a no-op without `marketing.channels` in the config).
   schedule('marketing', runtime().runPromise(startMarketing()))
+
+  // Say when rows are waiting for `spools scopes backfill` (nothing to ask without `scopes`).
+  void runtime()
+    .runPromise(Effect.andThen(reportUnlisted(), reportScopesWaiting()))
+    .catch((cause: unknown) => {
+      console.error('[server] The record scopes check did not run', cause)
+    })
 
   return {
     async fetch(request) {

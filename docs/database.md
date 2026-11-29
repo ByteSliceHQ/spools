@@ -66,6 +66,67 @@ Every table has row-level security on with no policies, and `spools harden` (whi
 `db:push` and `db:migrate` run) takes Supabase's Data API roles off them. The app
 connects as a privileged role.
 
+## Record scopes
+
+Seven system tables (`activities`, `tasks`, `notes`, `favorites`, `record_folders`,
+`file_uploads`, `sequence_runs`) have a nullable `scope` column with an index on it: a copy of
+the scope of the record each row hangs off. It is empty and unused unless `crm.config.json`
+has [`scopes`](configuration.md#scopes), and an object named there gets an index on its scope
+field. Upgrading to the version that added them is one schema change and no data change:
+`bun run crm:gen`, then `bun run db:push` in development, or `bun run db:plan -- --name
+record-scopes` and `bun run db:migrate` for a production database. When you turn scopes on,
+`bun run db:scopes` fills the column in for rows that were already there, and puts it right
+again after any change to which objects are scoped.
+
+Scopes are kept by a guard every store is behind (`packages/spools/src/server/store/scope.ts`),
+so an adapter you write inherits them by building its store with `makeStore`. Code with nobody
+signed in reaches a scoped table only inside `asSystem(...)`, and changes a record of any
+object, a shared one included, only there too.
+
+The guard hands your backend the query already narrowed. One part of that is in the order: a
+sort by a related record's column (`['company', 'name']`) reaches a backend as
+`{ related: ['company', 'name'], where }` when the related object is scoped, and a row whose
+related record doesn't meet `where` must sort as a row with no related record. A backend built
+on `sqlBackend` gets this from `selectSql`. One that writes its own `ORDER BY` has to write the
+condition too, or refuse the order: never drop the condition and sort by the bare column. The
+Prisma adapter writes the same subselect through `relatedOrderText`, for a related column of
+any kind (a record's title can be a field of any type), and the scope tests run it against a
+real database.
+
+A store call can fail with `ScopeRefused` as well as `DatabaseError`: the guard refusing it,
+in words for staff. It is a failure of its own, so `Effect.catchTag('DatabaseError', ...)`
+written for a unique index never takes a refusal for a row that was already there.
+
+The guard also asks more of some writes than a store without scopes does. A row that points
+at a scoped record holds that record (`lock`) until the row is written, a link of a
+many-to-many relation holds each scoped record it joins until it is written, and deleting a
+record that scoped records point at or are linked to holds it while they are counted, so all
+of these are transactions. Your backend's `lock` must be a real row lock
+(`SELECT ... FOR UPDATE`) for these to mean anything with more than one connection.
+
+A links table (`contacts_tags`) has no scope column: a link belongs to the scope of each
+scoped record it joins, so the guard narrows it through its two relations, with the `some`
+condition every backend already answers. A links table with a scoped object at either end
+refuses a call with nobody said, like a scoped object's table.
+
+A read of the first rows of each group ([`perGroup`](#the-first-rows-of-each-group)) is
+narrowed like any other `find`: the scope is part of the condition your backend is handed, and
+the cut comes after the conditions, so a person gets the first rows of each group that they
+can reach, never rows or gaps shaped by ones they can't. A count beside it (`countValues`) is
+narrowed the same way. This is why a backend must never cut the groups before it applies the
+condition, or read every row and cut afterwards. `selectSql` writes the condition inside the
+statement that numbers the rows, and the scope tests check it on every store that ships.
+
+Rows are held in one order everywhere (`inHoldOrder` in `store/hold.ts`): records first, table
+by table in the order of the tables' names and within a table by primary key, then the rows of
+links tables, table by table in the same way. Creating, changing and deleting a record hold
+through it (`holdRecords` and `holdLinks` in `records.ts`), and so does the guard, for the
+record a row points at, the records a link joins, and a record that moves scope or is deleted.
+With scopes, a change also holds the scoped records its relation fields point at, with
+everything else and in that order, so what the guard holds afterwards is held already. Code
+of your own that holds rows of several tables in one transaction should take them with
+`holdAll` from the same file, or two changes can each end up waiting for the other.
+
 ## Using the store
 
 Server code in the framework, and an adapter that keeps its own tables, reach the
@@ -93,7 +154,8 @@ anything else: comparisons, text, relations, full-text search
 other (`linkTables` and `linkSide` in `store/objects.ts`): each object's table has a
 relation to its rows of it, so "has this tag" is `some('tagsLinks', eq('targetId', id))`,
 with no condition of its own for an adapter to learn. A row's TypeScript type follows from its
-table, and `update` and `remove` refuse to run with no condition.
+table, and `update`, `remove` and `lock` refuse to run with no condition of the caller's own,
+whoever is asking.
 
 ### The first rows of each group
 
@@ -143,8 +205,9 @@ A failure, a bug or the request going away undoes what the program had written. 
 row and then writing something that depends on it can't be interleaved with someone else
 doing the same. One call takes its rows in the order of their ids. A transaction that holds
 rows of several tables must take the tables in the same order as every other that holds the
-same rows, or two of them can each wait for the other. Everything that writes links goes by
-table name, then id, in `records.ts`. First the records (`holdRecords`): a change holds its
+same rows, or two of them can each wait for the other. There is one order
+(`store/hold.ts`), which everything that writes links and the scope guard both go by: table
+name, then id. First the records (`holdRecords` in `records.ts`): a change holds its
 record and the records it names, a new record the records it names, a delete its record.
 Then the links whose other end is not among those (`holdLinks`): the ones a list that
 replaces lets go of, and all of a deleted record's. Only then is anything written. On Postgres a statement that fails ends its transaction, so inside one a
@@ -168,6 +231,14 @@ TEST_STORE=prisma   DATABASE_URL=... bun run test:integration
 
 Point `DATABASE_URL` at a database made for tests, with the schema pushed
 (`bun run db:push` in `apps/starter`). The tests write to it.
+
+The record-scope tests (`scopes-*.test.ts`) run on a Spool of their own, whose config is not
+the starter's, so on a real Postgres they use a second database: the one `DATABASE_URL` names
+with `_scopes` after it (`spools_test_scopes`), on the same server. They make it if it isn't
+there, push their schema to it with Prisma (`packages/spools/tests/fixtures/scoped/prisma`,
+written by `bun run test:scopes:gen` in `packages/spools`) and empty it at the start of each
+run. On a server where the tests may not create a database, make one yourself and name it
+with `TEST_SCOPES_DATABASE_URL`.
 
 The tests of many-to-many relations have a config of their own
 (`packages/spools/tests/fixtures/relations.config.json`), and so a database of

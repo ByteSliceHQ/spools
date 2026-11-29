@@ -16,6 +16,7 @@ import {
 } from '../crm/marketing'
 import { Button, cx, inputClass, relativeTime } from '../crm/ui/kit'
 import { TopBar } from '../crm/ui/shell'
+import { useWriteReach } from '../crm/ui/write-reach'
 import {
   deletePostFn,
   draftPostFn,
@@ -183,6 +184,7 @@ function TagCard({ tag }: { tag: TagRow }) {
 function Website({ data, tags }: { data: Data; tags: TagRow[] }) {
   const { busy, note, act } = useAct()
   const { site, engine } = data
+  const canChange = useWriteReach().any
 
   const waiting =
     !!site.profileRequestedAt &&
@@ -205,12 +207,14 @@ function Website({ data, tags }: { data: Data; tags: TagRow[] }) {
             {site.scannedAt ? `Checked ${relativeTime(site.scannedAt)}` : 'Not checked yet'}
           </p>
         </div>
-        <Button
-          disabled={!!busy}
-          onClick={() => act('scan', async () => void (await scanSiteFn()))}
-        >
-          {busy === 'scan' ? 'Checking…' : 'Check the site'}
-        </Button>
+        {canChange && (
+          <Button
+            disabled={!!busy}
+            onClick={() => act('scan', async () => void (await scanSiteFn()))}
+          >
+            {busy === 'scan' ? 'Checking…' : 'Check the site'}
+          </Button>
+        )}
       </div>
 
       <Note note={note} />
@@ -265,16 +269,18 @@ function Website({ data, tags }: { data: Data; tags: TagRow[] }) {
             </p>
           )}
           <div className="mt-3 flex items-center gap-2">
-            <Button
-              disabled={!!busy || !engine || waiting}
-              onClick={() => act('profile', async () => (await profileSiteFn()).message)}
-            >
-              {busy === 'profile' || waiting
-                ? 'Reading…'
-                : site.profile
-                  ? 'Read the website again'
-                  : 'Read the website'}
-            </Button>
+            {canChange && (
+              <Button
+                disabled={!!busy || !engine || waiting}
+                onClick={() => act('profile', async () => (await profileSiteFn()).message)}
+              >
+                {busy === 'profile' || waiting
+                  ? 'Reading…'
+                  : site.profile
+                    ? 'Read the website again'
+                    : 'Read the website'}
+              </Button>
+            )}
             <span className="text-c-fg3 text-[12px]">
               {!engine
                 ? 'Needs the agent engine: set SWIRLS_PROJECT_ID'
@@ -414,7 +420,12 @@ function PostCard({
 }) {
   const { busy, note, act } = useAct()
   const [when, setWhen] = useState('')
-  const held = post.status === 'draft' || post.status === 'failed' || post.status === 'scheduled'
+  // Someone who can change nothing reads the posts, and is offered nothing that changes one.
+  const canChange = useWriteReach().any
+
+  const held =
+    canChange &&
+    (post.status === 'draft' || post.status === 'failed' || post.status === 'scheduled')
 
   return (
     <li className={card}>
@@ -528,7 +539,7 @@ function PostCard({
           </Button>
         </div>
       )}
-      {post.overdue && (
+      {post.overdue && canChange && (
         <div className="mt-3">
           <Button
             disabled={!!busy}
@@ -561,6 +572,7 @@ function Blocked({ label, problem }: { label: string; problem: string }) {
 
 function Posts({ data }: { data: Data }) {
   const [editing, setEditing] = useState<Post | null>(null)
+  const canChange = useWriteReach().any
   const { channels } = data
   const throughEngine = channels.some((c) => c.delivery === 'swirls' && !c.problem)
 
@@ -584,12 +596,14 @@ function Posts({ data }: { data: Data }) {
           in when they fall due. Publish now works without it.
         </p>
       )}
-      <Composer
-        key={editing?.id ?? 'new'}
-        channels={channels}
-        editing={editing}
-        done={() => setEditing(null)}
-      />
+      {canChange && (
+        <Composer
+          key={editing?.id ?? 'new'}
+          channels={channels}
+          editing={editing}
+          done={() => setEditing(null)}
+        />
+      )}
       {data.posts.length === 0 ? (
         <p className="text-c-fg2 px-1">Nothing written yet.</p>
       ) : (
@@ -711,6 +725,7 @@ function AdAccount({ label, network, rows }: { label: string; network: string; r
 function Ads({ data }: { data: Data }) {
   const { busy, note, act } = useAct()
   const accounts: Account[] = data.accounts
+  const canChange = useWriteReach().any
 
   if (accounts.length === 0) {
     return (
@@ -727,12 +742,14 @@ function Ads({ data }: { data: Data }) {
         <p className="text-c-fg2 flex-1">
           What each campaign spent and brought in. Budgets and bids are changed in the ad network.
         </p>
-        <Button
-          disabled={!!busy || accounts.every((a) => a.problem)}
-          onClick={() => act('ads', async () => (await syncAdsFn()).message)}
-        >
-          {busy === 'ads' ? 'Reading…' : 'Read again'}
-        </Button>
+        {canChange && (
+          <Button
+            disabled={!!busy || accounts.every((a) => a.problem)}
+            onClick={() => act('ads', async () => (await syncAdsFn()).message)}
+          >
+            {busy === 'ads' ? 'Reading…' : 'Read again'}
+          </Button>
+        )}
       </div>
       <Note note={note} />
       {accounts.map(

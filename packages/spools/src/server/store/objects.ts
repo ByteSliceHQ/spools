@@ -10,6 +10,7 @@ import {
   optional,
   type Relation,
   type Table,
+  type TableScope,
   text,
   timestamp,
   updatedAt,
@@ -124,6 +125,16 @@ function build(cfg: CrmConfig): Built {
     }
 
     const relations: MutableRelations = {}
+    const scopeField = cfg.scopes?.objects[objectKey]
+
+    // The scope is compared as the column holds it: a relation's key, or the value itself.
+    const scope: TableScope | undefined =
+      scopeField === undefined
+        ? undefined
+        : {
+            kind: 'own',
+            column: obj.fields[scopeField]?.type === 'relation' ? `${scopeField}Id` : scopeField,
+          }
 
     building.set(objectKey, {
       object: obj,
@@ -134,7 +145,9 @@ function build(cfg: CrmConfig): Built {
         columns: Object.fromEntries(columns),
         relations,
         unique: [],
-        indexes: [],
+        // Every read of a scoped object asks for its scope.
+        indexes: scope ? [[scope.column]] : [],
+        scope,
       },
       relations,
     })
@@ -161,7 +174,10 @@ function build(cfg: CrmConfig): Built {
         table: () => target.table,
         column,
         // Optional relations are cleared when the target is deleted; required ones block the delete.
-        onDelete: field.required ? 'restrict' : 'set null',
+        // So does the relation a scoped object keeps its scope in, required or not: clearing it
+        // would leave every record of that scope with none (the guard says so first: scope.ts).
+        onDelete:
+          field.required || cfg.scopes?.objects[objectKey] === key ? 'restrict' : 'set null',
       }
 
       target.relations[backRelation(objectKey, key)] = {
@@ -215,6 +231,11 @@ function build(cfg: CrmConfig): Built {
         unique: [['sourceId', 'targetId']],
         // Both ends are indexed as foreign keys are (schema-sql.ts; Prisma does the same).
         indexes: [],
+        // A link belongs to the scope of each scoped record it joins (the guard: scope.ts).
+        scope:
+          self.table.scope || target.table.scope
+            ? { kind: 'link', ends: ['source', 'target'] }
+            : undefined,
       }
 
       self.relations[linksRelation(key)] = { kind: 'many', table: () => table, column: 'sourceId' }

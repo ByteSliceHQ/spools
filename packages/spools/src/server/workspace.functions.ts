@@ -5,13 +5,10 @@ import { z } from 'zod'
 import { LOGGABLE, loggableKinds } from '../crm/activity'
 import { cleanFilters, relationIds } from '../crm/filters'
 import { activeRuns, sequencesTick } from './campaigns'
-import { textToHtml } from './email'
-import { sendFromMailbox } from './mailbox'
 import * as records from './records'
 import { crmHandler } from './runtime/boundary'
 import * as config from './runtime/config'
-import { Email } from './runtime/email'
-import { Invalid, NotFound } from './runtime/errors'
+import { NotFound } from './runtime/errors'
 import * as service from './service'
 import { crmConfig, getObject } from './spool'
 import { Users } from './users'
@@ -48,9 +45,6 @@ const filtersInput = z.array(z.array(condition))
 const sortInput = z.array(z.object({ field: z.string(), dir: z.enum(['asc', 'desc']) }))
 /** Search text, cut to a length worth searching for. */
 const searchText = z.string().transform((q) => q.slice(0, 200))
-
-/** What an email field must at least hold to be written to. */
-const emailAddress = z.string()
 
 /**
  * Everything a list page needs: the object's views, the active one, a page of
@@ -546,59 +540,7 @@ export const sendEmailFn = createServerFn({ method: 'POST' })
     }),
   )
   .handler(
-    crmHandler('workspace.sendEmail', ({ data, user }) =>
-      Effect.gen(function* () {
-        const obj = getObject(data.objectKey)
-
-        if (obj.fields[data.field]?.type !== 'email') {
-          return yield* new Invalid({ message: 'Not an email field' })
-        }
-
-        const record = yield* records.getRecord(data.objectKey, data.recordId)
-        const to = emailAddress.safeParse(record?.[data.field]).data
-
-        if (to === undefined || !to.includes('@')) {
-          return yield* new Invalid({ message: 'This record has no email address' })
-        }
-
-        const message = { to, subject: data.subject, text: data.body, html: textToHtml(data.body) }
-        // From one of the teammate's own mailboxes when one may send, so it sits in
-        // their Sent folder; otherwise through the app's email provider.
-        let fallback: string | undefined
-
-        const from = yield* sendFromMailbox(user, message, data.from).pipe(
-          Effect.catchTag('MailboxError', (error) =>
-            Effect.sync(() => {
-              fallback = error.message
-              return null
-            }),
-          ),
-        )
-
-        const sent = from ? true : (yield* Email.use((email) => email.send(message))).sent
-
-        yield* records.addActivity({
-          objectKey: data.objectKey,
-          recordId: data.recordId,
-          kind: 'email',
-          summary: sent
-            ? records.emailSummary('sent', data.subject)
-            : `drafted an email (email is not configured, so it was not sent): ${data.subject}`,
-          body: data.body,
-          actor: user.name,
-          actorId: user.id,
-          outcome: sent ? 'sent' : 'not_sent',
-        })
-
-        return {
-          sent,
-          /** The teammate's own address when it went from their mailbox. */
-          from: from?.accountEmail ?? null,
-          /** Why their mailbox wasn't used, when it should have been. */
-          fallback: fallback ?? null,
-        }
-      }),
-    ),
+    crmHandler('workspace.sendEmail', ({ data, user }) => workspace.sendRecordEmail(data, user)),
   )
 
 // ── Workflows ───────────────────────────────────────────────────────────────

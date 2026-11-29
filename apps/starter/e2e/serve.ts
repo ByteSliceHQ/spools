@@ -10,8 +10,9 @@
  * never read. It serves what `vite build --config vite.config.e2e.ts` left in
  * `dist/`.
  *
- *   E2E_NAME   the data folder, one per server (default `staff`)
- *   PORT       where it listens, on localhost only
+ *   E2E_NAME     the data folder, one per server (default `staff`)
+ *   PORT         where it listens, on localhost only
+ *   E2E_SCOPES   "1" for the starter with record scopes (e2e/scoped.ts), seeded in two branches
  */
 import { mkdirSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
@@ -35,8 +36,13 @@ const env = {
   BUN_RUNTIME_TRANSPILER_CACHE_PATH: '0',
 }
 
-// The starter's own records first, then the harness's tags on some of them. One at a time: PGlite is one process's.
-for (const script of ['scripts/seed.ts', 'e2e/seed.ts']) {
+// The starter's own records first, then the harness's tags on some of them. The scoped server
+// has records in two branches instead, made with its own config (e2e/scoped.ts). One at a
+// time: PGlite is one process's.
+const seeds =
+  process.env['E2E_SCOPES'] === '1' ? ['e2e/seed-scoped.ts'] : ['scripts/seed.ts', 'e2e/seed.ts']
+
+for (const script of seeds) {
   const seed = Bun.spawnSync(['bun', join(starter, script)], {
     cwd: dir,
     env,

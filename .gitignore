@@ -52,6 +52,9 @@ packages/create-spools/template/
 # Editors
 .idea/
 
+# What Prisma notes down when the scope tests push their fixture's schema to a test database
+packages/spools/tests/fixtures/scoped/migrations/
+
 # The relations fixture's Prisma schema, contract and migration refs, made by `bun run db:push:relations`
 packages/spools/tests/fixtures/relations/prisma/
 packages/spools/tests/fixtures/relations/migrations/

@@ -4,18 +4,24 @@
  * They run against the harness build (vite.config.e2e.ts: the development
  * sign-in in place of the auth adapter), served the way a deployment is
  * (server.prod.ts). Who is signed in is decided when a server starts, so there
- * are three servers, each on a seeded database of its own (e2e/serve.ts):
+ * are four servers, each on a seeded database of its own (e2e/serve.ts):
  *
  *   staff         signed in as someone on the access list, assistant stubbed
  *   signed-out    nobody is signed in
  *   not-allowed   signed in as someone the access list refuses
+ *   scoped        the starter with record scopes laid over its config
+ *                 (e2e/scoped.ts), two branches' records, and a file store
+ *                 standing in for the real one. Signed in as head office: a
+ *                 test is someone else by the `e2e_as` cookie (e2e/spool.server.ts)
  *
- * A fourth process stands in for a service to connect on the Integrations page
- * (e2e/provider.ts, an OAuth provider), which the staff server is set up to
- * use: a vault key of its own, and three providers (e2e/extensions.ts).
+ * A fifth process stands in for a service to connect on the Integrations page
+ * (e2e/provider.ts, an OAuth provider), which the staff and scoped servers are
+ * set up to use: a vault key of their own, and three providers (e2e/extensions.ts).
  *
- * `E2E_PORT` moves the four ports (default 4310 to 4313). The tests are named
- * `*.e2e.ts`, not `*.spec.ts`, so that `bun test` leaves them alone.
+ * `E2E_PORT` moves the six ports (default 4310 to 4315): the three servers
+ * above take the first three, the provider the fourth, the scoped server the
+ * fifth and its file store the sixth. The tests are named `*.e2e.ts`, not
+ * `*.spec.ts`, so that `bun test` leaves them alone.
  */
 import { fileURLToPath } from 'node:url'
 
@@ -29,20 +35,46 @@ const origin = (port: number) => `http://localhost:${port}`
 const providerPort = firstPort + 3
 const client = { E2E_OAUTH_CLIENT_ID: 'e2e-client', E2E_OAUTH_CLIENT_SECRET: 'e2e-secret' }
 
-/** What connecting an account needs. None of it is a secret: it is used here and nowhere else. */
-const connecting = {
+/**
+ * What connecting an account needs, for the server at one port: the stand-in provider, where the
+ * provider sends the browser back to, and a vault key. None of it is a secret: it is used here
+ * and nowhere else.
+ */
+const connecting = (port: number) => ({
   ...client,
   E2E_PROVIDER_URL: origin(providerPort),
-  APP_URL: origin(firstPort),
+  APP_URL: origin(port),
   APP_SECRET: 'browser-tests-only-'.padEnd(40, '0'),
   VAULT_KEY: Buffer.alloc(32, 1).toString('base64'),
+})
+
+const scopedPort = firstPort + 4
+const filesPort = firstPort + 5
+
+/**
+ * What the scoped server is given: who everyone is signed in as, and a file
+ * store that is the stand-in the unit tests use, served for a browser. None of
+ * it is a secret: the key is the stand-in's own, and is used nowhere else.
+ */
+const scoped = {
+  E2E_SCOPES: '1',
+  DEV_AUTH_EMAIL: 'hana@example.com',
+  FLASHDRIVE_API_KEY: 'local-fake-key',
+  FLASHDRIVE_DRIVE_ID: '2f0c1c7e-58a1-4d0e-9a53-0f6c1f8f4b11',
+  FLASHDRIVE_BASE_URL: origin(filesPort),
+  // Its people connect accounts too: a branch's books, which someone who writes nothing may not.
+  ...connecting(scopedPort),
 }
 
 const servers = [
-  { name: 'staff', port: firstPort, env: { E2E_ASSISTANT: 'stub', ...connecting } },
+  { name: 'staff', port: firstPort, env: { E2E_ASSISTANT: 'stub', ...connecting(firstPort) } },
   { name: 'signed-out', port: firstPort + 1, env: { DEV_AUTH_SIGNED_OUT: '1' } },
   { name: 'not-allowed', port: firstPort + 2, env: { DEV_AUTH_EMAIL: 'otto@elsewhere.test' } },
+  { name: 'scoped', port: scopedPort, env: scoped },
 ] as const
+
+/** The tests that are one server's alone. The staff server runs every other. */
+const own = /(signed-out|not-allowed|scopes)\.e2e\.ts$/
 
 export default defineConfig({
   testDir: './tests',
@@ -57,8 +89,13 @@ export default defineConfig({
   use: { ...devices['Desktop Chrome'], trace: 'retain-on-failure' },
   projects: servers.map(({ name, port }) => ({
     name,
-    testMatch: name === 'staff' ? /\.e2e\.ts$/ : new RegExp(`${name}\\.e2e\\.ts$`),
-    testIgnore: name === 'staff' ? /(signed-out|not-allowed)\.e2e\.ts$/ : [],
+    testMatch:
+      name === 'staff'
+        ? /\.e2e\.ts$/
+        : name === 'scoped'
+          ? /scopes\.e2e\.ts$/
+          : new RegExp(`${name}\\.e2e\\.ts$`),
+    testIgnore: name === 'staff' ? own : [],
     use: { baseURL: origin(port) },
   })),
   // Started one after another, so only the first has to build.
@@ -78,6 +115,19 @@ export default defineConfig({
       stderr: 'pipe' as const,
       gracefulShutdown: { signal: 'SIGTERM' as const, timeout: 5000 },
     })),
+    {
+      name: 'files',
+      // The file store the framework's own tests stand in for the real one with, served for a browser.
+      command: `bun ../../packages/spools/src/testing/fake-file-store.ts ${filesPort}`,
+      cwd: starter,
+      // It answers anything without its key with 401, which is an answer.
+      url: `${origin(filesPort)}/healthz`,
+      reuseExistingServer: false,
+      timeout: 30_000,
+      stdout: 'ignore' as const,
+      stderr: 'pipe' as const,
+      gracefulShutdown: { signal: 'SIGTERM' as const, timeout: 5000 },
+    },
     {
       name: 'provider',
       command: 'bun e2e/provider.ts',

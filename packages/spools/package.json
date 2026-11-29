@@ -44,6 +44,7 @@
     "./guides": "./src/crm/guides.ts",
     "./testing": "./src/testing/index.ts",
     "./config-schema": "./src/crm/config-schema.ts",
+    "./scopes": "./src/crm/scopes.ts",
     "./oxlint": "./src/oxlint/index.ts",
     "./pages/*": "./src/pages/*.tsx",
     "./api/*": "./src/api/*.ts",
@@ -68,6 +69,7 @@
     "check-types": "tsc --noEmit",
     "test": "bun test tests/unit",
     "test:integration": "bun test tests/integration",
+    "test:scopes:gen": "bun tests/support/scoped-gen.ts",
     "db:push:relations": "bun tests/support/push-relations.ts"
   },
   "dependencies": {

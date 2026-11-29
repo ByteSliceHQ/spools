@@ -13,15 +13,18 @@ import crm from '../crm.config.json' with { type: 'json' }
 import contract from '../prisma/schema.json' with { type: 'json' }
 import { stubAgents } from './assistant-stub'
 import extensions from './extensions'
+import { people, scoped, SCOPED, scopes } from './scoped'
 import { withTags } from './tags'
 
-const teammates = [
-  // A teammate on the default allowlist domain, and an outsider who must never be listed.
-  { id: 'user_teammate', name: 'Tess Teammate', email: 'tess@example.com' },
-  { id: 'user_outsider', name: 'Otto Outsider', email: 'otto@elsewhere.test' },
-]
+const teammates = SCOPED
+  ? people
+  : [
+      // A teammate on the default allowlist domain, and an outsider who must never be listed.
+      { id: 'user_teammate', name: 'Tess Teammate', email: 'tess@example.com' },
+      { id: 'user_outsider', name: 'Otto Outsider', email: 'otto@elsewhere.test' },
+    ]
 
-const dev = devAuth({ teammates })
+const dev = devAuth(SCOPED ? { teammates, scopes } : { teammates })
 
 /** The cookie a browser test sets to be one of the teammates instead of the person everyone is signed in as. */
 const AS = 'e2e_as'
@@ -53,9 +56,13 @@ const session: typeof dev.session = async (request) => {
  * relations need (e2e/tags.ts). e2e/serve.ts sets it, always on PGlite, which
  * makes their tables itself. Without it (`bun run demo`, `bun run dev:e2e`)
  * the config is the starter's, as its database and its Prisma contract are.
+ * With `E2E_SCOPES=1` record scopes are laid over whichever of the two it is
+ * (e2e/scoped.ts).
  */
+const base = process.env['E2E_TAGS'] === 'on' ? withTags(crm) : crm
+
 export default defineSpool({
-  crm: process.env['E2E_TAGS'] === 'on' ? withTags(crm) : crm,
+  crm: SCOPED ? scoped(base) : base,
   extensions,
   database: databaseUrl(process.env) ? prisma({ contract }) : pglite(),
   files: flashdrive(),

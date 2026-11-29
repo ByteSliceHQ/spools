@@ -176,7 +176,11 @@ Every object in the config becomes a table with real, typed columns, plus `id`,
 `created_at`, `updated_at`, `created_by`, and three dates kept from the record's
 activities and tasks so that lists can filter and sort by them:
 `last_activity_at`, `last_contacted_at` and `next_task_due` (`refreshStats` in
-`server/records.ts`). These system tables are always present (`server/store/tables.ts`), and an adapter may add its own:
+`server/records.ts`). A [`relations`](configuration.md#many-related-records) field has a links
+table of its own (`contacts_tags`), with one row per pair of records. With
+[record scopes](security.md#record-scopes), a scoped object's records say their scope in a
+field of their own, the rows that hang off a record carry a copy of it in `scope`, and a link
+belongs to the scope of each scoped record it joins. These system tables are always present (`server/store/tables.ts`), and an adapter may add its own:
 
 | Table                | Holds                                                                                                                      |
 | -------------------- | -------------------------------------------------------------------------------------------------------------------------- |

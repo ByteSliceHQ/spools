@@ -37,6 +37,7 @@ import { NewRecordDialog } from '../crm/ui/new-record-dialog'
 import { objectIndex, TopBar } from '../crm/ui/shell'
 import { useCrmObject } from '../crm/ui/use-crm'
 import { columnLabel, RecordView } from '../crm/ui/views'
+import { useWriteReach } from '../crm/ui/write-reach'
 import { deleteRecordsFn } from '../server/crm.functions'
 import type { ResolvedView, ViewSettings } from '../server/views'
 import { createViewFn, deleteViewFn, exportCsvFn, saveViewFn } from '../server/workspace.functions'
@@ -59,6 +60,11 @@ export function ObjectList(): ReactNode {
   const [creating, setCreating] = useState<{ preset?: Preset } | null>(null)
   const [importing, setImporting] = useState(false)
   const [menu, setMenu] = useState<'io' | 'save' | null>(null)
+  // Which controls that add or delete records this person is shown.
+  const reach = useWriteReach()
+  // A view everyone shares is changed only by someone who can change something. A view only
+  // its maker sees is theirs, whatever they can write.
+  const ownView = reach.any || view.settings.private === true
 
   // What is on screen differs from the saved view until someone saves it.
   const filters = active.filters
@@ -99,7 +105,8 @@ export function ObjectList(): ReactNode {
       await setSort(nextSort)
     }
 
-    if (Object.keys(layout).length === 0) {
+    // Someone who may not change this view still sorts and filters what is on their own screen.
+    if (Object.keys(layout).length === 0 || !ownView) {
       return
     }
 
@@ -217,23 +224,42 @@ export function ObjectList(): ReactNode {
       />
 
       <div className="flex min-h-11 shrink-0 flex-wrap items-center gap-1.5 px-3 py-1.5">
-        <ViewMenu object={object} views={views} view={view} onChanged={() => router.invalidate()} />
-        <ViewSettingsMenu obj={obj} view={view} onChange={changeView} />
+        <ViewMenu
+          object={object}
+          views={views}
+          view={view}
+          ownView={ownView}
+          canShare={reach.any}
+          onChanged={() => router.invalidate()}
+        />
+        {ownView && <ViewSettingsMenu obj={obj} view={view} onChange={changeView} />}
         {changed && (
           <div className="relative flex items-center gap-1" data-guide="save-view">
-            <Button
-              variant="primary"
-              onClick={saveChanges}
-              title="Save these filters and this sort to the view, for everyone who uses it"
-            >
-              <Save className="size-3.5" /> Save
-            </Button>
-            <Button
-              onClick={() => setMenu(menu === 'save' ? null : 'save')}
-              aria-label="More ways to save"
-            >
-              <ChevronDown className="text-c-fg3 size-3" />
-            </Button>
+            {ownView ? (
+              <Button
+                variant="primary"
+                onClick={saveChanges}
+                title="Save these filters and this sort to the view, for everyone who uses it"
+              >
+                <Save className="size-3.5" /> Save
+              </Button>
+            ) : (
+              <Button
+                variant="primary"
+                onClick={() => saveAsNew(true)}
+                title="Save these filters and this sort as a view only you see"
+              >
+                <Lock className="size-3.5" /> Save as my view
+              </Button>
+            )}
+            {ownView && (
+              <Button
+                onClick={() => setMenu(menu === 'save' ? null : 'save')}
+                aria-label="More ways to save"
+              >
+                <ChevronDown className="text-c-fg3 size-3" />
+              </Button>
+            )}
             <Button variant="ghost" onClick={reset}>
               <RotateCcw className="size-3.5" /> Reset
             </Button>
@@ -241,9 +267,11 @@ export function ObjectList(): ReactNode {
               <MenuItem onSelect={saveChanges}>
                 <Save className="text-c-fg2 size-3.5" /> Save to “{view.label}”
               </MenuItem>
-              <MenuItem onSelect={() => saveAsNew(false)}>
-                <Copy className="text-c-fg2 size-3.5" /> Save as a new view for everyone
-              </MenuItem>
+              {reach.any && (
+                <MenuItem onSelect={() => saveAsNew(false)}>
+                  <Copy className="text-c-fg2 size-3.5" /> Save as a new view for everyone
+                </MenuItem>
+              )}
               <MenuItem onSelect={() => saveAsNew(true)}>
                 <Lock className="text-c-fg2 size-3.5" /> Save as a new view only I see
               </MenuItem>
@@ -251,29 +279,34 @@ export function ObjectList(): ReactNode {
           </div>
         )}
         <div className="ml-auto flex items-center gap-1.5">
-          <div className="relative" data-guide="import-export">
+          {/* The guide's step here is about importing: it is left out for someone who only exports. */}
+          <div className="relative" data-guide={reach.any ? 'import-export' : undefined}>
             <Button onClick={() => setMenu(menu === 'io' ? null : 'io')}>
               <ArrowUpDown className="text-c-fg2 size-3.5" />{' '}
-              <span className="hidden sm:inline">Import / Export</span>{' '}
+              <span className="hidden sm:inline">{reach.any ? 'Import / Export' : 'Export'}</span>{' '}
               <ChevronDown className="text-c-fg3 size-3" />
             </Button>
             <Popover open={menu === 'io'} onClose={() => setMenu(null)} align="right">
-              <MenuItem
-                onSelect={() => {
-                  setMenu(null)
-                  setImporting(true)
-                }}
-              >
-                <Upload className="text-c-fg2 size-3.5" /> Import CSV
-              </MenuItem>
+              {reach.any && (
+                <MenuItem
+                  onSelect={() => {
+                    setMenu(null)
+                    setImporting(true)
+                  }}
+                >
+                  <Upload className="text-c-fg2 size-3.5" /> Import CSV
+                </MenuItem>
+              )}
               <MenuItem onSelect={exportCsv}>
                 <Download className="text-c-fg2 size-3.5" /> Export what is shown as CSV
               </MenuItem>
             </Popover>
           </div>
-          <Button variant="primary" data-guide="new-record" onClick={() => setCreating({})}>
-            <Plus className="size-3.5" /> New {obj.label}
-          </Button>
+          {reach.any && (
+            <Button variant="primary" data-guide="new-record" onClick={() => setCreating({})}>
+              <Plus className="size-3.5" /> New {obj.label}
+            </Button>
+          )}
         </div>
       </div>
 
@@ -321,7 +354,7 @@ export function ObjectList(): ReactNode {
         />
       </div>
 
-      {selected.size > 0 && (
+      {selected.size > 0 && reach.any && (
         <div className="pointer-events-none absolute inset-x-0 bottom-12 z-30 flex justify-center">
           <div className="border-c-line2 bg-c-raised pointer-events-auto flex items-center gap-1 rounded-xl border p-1 shadow-xl shadow-black/15">
             <span className="px-2 font-medium tabular-nums">{selected.size} selected</span>
@@ -366,7 +399,8 @@ export function ObjectList(): ReactNode {
       )}
 
       <NewRecordDialog
-        open={creating !== null || openNew === true}
+        // A link that asks for a new record opens nothing for someone who can't add one.
+        open={reach.any && (creating !== null || openNew === true)}
         onClose={() => {
           setCreating(null)
 
@@ -411,11 +445,17 @@ function ViewMenu({
   object,
   views,
   view,
+  ownView,
+  canShare,
   onChanged,
 }: {
   object: string
   views: ResolvedView[]
   view: ResolvedView
+  /** Whether this person may rename, change and delete the view that is open. */
+  ownView: boolean
+  /** Whether this person may make and change views everyone shares. Someone who can't makes views only they see. */
+  canShare: boolean
   onChanged: () => Promise<void> | void
 }) {
   const navigate = route.useNavigate()
@@ -435,7 +475,7 @@ function ViewMenu({
     }
 
     const { id } = await createViewFn({
-      data: { objectKey: object, label: label.trim(), type, copyFrom },
+      data: { objectKey: object, label: label.trim(), type, copyFrom, private: !canShare },
     })
 
     await go(id)
@@ -507,23 +547,26 @@ function ViewMenu({
           <Plus className="text-c-fg2 size-3.5" /> New board view
         </MenuItem>
         <MenuDivider />
-        <MenuItem onSelect={rename}>
-          <Pencil className="text-c-fg2 size-3.5" /> Rename
-        </MenuItem>
+        {ownView && (
+          <MenuItem onSelect={rename}>
+            <Pencil className="text-c-fg2 size-3.5" /> Rename
+          </MenuItem>
+        )}
         <MenuItem onSelect={() => create(view.type, view.id)}>
           <Copy className="text-c-fg2 size-3.5" /> Duplicate
         </MenuItem>
-        {view.source === 'saved' ? (
-          <MenuItem danger onSelect={remove}>
-            <Trash2 className="size-3.5" /> Delete view
-          </MenuItem>
-        ) : (
-          view.customised && (
-            <MenuItem onSelect={remove}>
-              <RotateCcw className="text-c-fg2 size-3.5" /> Reset to default
+        {ownView &&
+          (view.source === 'saved' ? (
+            <MenuItem danger onSelect={remove}>
+              <Trash2 className="size-3.5" /> Delete view
             </MenuItem>
-          )
-        )}
+          ) : (
+            view.customised && (
+              <MenuItem onSelect={remove}>
+                <RotateCcw className="text-c-fg2 size-3.5" /> Reset to default
+              </MenuItem>
+            )
+          ))}
       </Popover>
     </div>
   )

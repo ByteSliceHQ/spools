@@ -109,6 +109,77 @@ first address the access list lets in. `DEV_AUTH_SIGNED_OUT=1` shows the app sig
 A new Spool uses it until you set a real provider's keys. It refuses to run with
 `NODE_ENV=production`, and a production build leaves it out.
 
+## Record scopes
+
+With [`scopes`](configuration.md#scopes) in the config, something has to say which scopes
+each person holds.
+
+- **Clerk organizations.** `clerk({ scopes: 'organizations', scopesFrom: ['org_...'] })`: a
+  person holds the scope of each organization named in `scopesFrom` that they belong to, with
+  their role in it. The scope is the organization's
+  id (so `org_2abc...` is what a record's scope field holds; for a `select` field, make each
+  option's `value` an organization's id and its `label` the name people know it by) and the
+  role is the membership's without Clerk's prefix: `org:member` is `member` in
+  `scopes.roles`. The organization active in the session is the scope the person works in;
+  switching with Clerk's own switcher switches the CRM. Every membership and every
+  organization is read, however many there are. Not run against a live Clerk account yet:
+  the mapping and the paging are tested against a stand-in for Clerk's API.
+
+  **Say which organizations are scopes, and where head office is.** In Clerk, unless you
+  have turned it off, anyone can create an organization. Whoever does is its admin, can give
+  anyone any role in it, and Clerk's built-in `org:admin` is held by whoever runs any
+  organization at all. An organization like that holds no records, but if it counted as a
+  scope its maker would "write a scope", and whoever writes a scope may change what is
+  shared: shared objects' records, shared views, the file library, Marketing, the team's
+  connections. So nothing is taken on an organization's word. You name the organizations
+  that are scopes, and the ones a role marked `all` counts from, by id:
+
+  ```ts
+  auth: clerk({
+    scopes: 'organizations',
+    scopesFrom: ['org_2abcNorth', 'org_2abcSouth'],
+    everyScopeFrom: ['org_2abcHeadOffice'],
+  }),
+  ```
+
+  A membership in an organization that is not in `scopesFrom` gives nothing, whatever its
+  role, and that organization is never listed as a scope or accepted as a record's. Without
+  `scopesFrom` no organization is a scope and nobody holds one, and the server says so when
+  it starts (`[env] Which Clerk organizations are record scopes: no organization is a scope
+  ...`). A role marked `all` held anywhere but an organization in `everyScopeFrom` gives
+  nothing either: not every scope, and not that organization's own. Without `everyScopeFrom`
+  nobody reaches every scope, and the server says that too. Head office's organization is a
+  scope of its own only if it is in `scopesFrom` as well.
+
+  Adding a branch is adding its organization's id to `scopesFrom` and deploying. Turning
+  organization creation by users off in the Clerk dashboard is still worth doing, so the
+  list of organizations stays yours, but the CRM does not depend on it.
+
+  **Why the id and not the slug.** A slug reads better in a config, but it is not Clerk's to
+  keep: an organization's administrators can rename it, and a slug let go of (by a rename, or
+  by deleting the organization) can be taken by another organization. Scopes keyed by slug
+  would hand one group's records to whoever took its slug. An id is never given out twice.
+  If you already hold records whose scope field has slugs in it, change them to the ids
+  before you turn this on.
+
+- **Development.** `devAuth({ scopes: { list, grants } })`, by email address:
+
+  ```ts
+  auth: devAuth({
+    scopes: {
+      list: [{ key: 'north', label: 'North' }, { key: 'south', label: 'South' }],
+      grants: { 'dev@example.com': [{ scope: 'north', role: 'member' }] },
+    },
+  }),
+  ```
+
+- **Better Auth, or anything else.** A resolver of your own, in
+  [`src/app/extensions.ts`](extending.md#scopes-who-holds-what).
+
+What a person holds is kept for a minute, as the access list is, so the provider is not asked
+on every click. Taking a scope away from someone takes effect within that minute. Switching
+the scope you work in is not kept: it applies to the next request.
+
 ## Your own
 
 An auth adapter has a server half (a directory of people, the session of a request, and

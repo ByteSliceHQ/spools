@@ -11,6 +11,7 @@ import { type ExtensionError, fromHook, IntegrationError, type StaffError } from
 import { type Json, parseJson } from './runtime/json'
 import { policies, withPolicy } from './runtime/policies'
 import { Vault, VaultError } from './runtime/vault'
+import { changesNothing } from './scopes'
 import { spool } from './spool'
 import { asc, neq, oneOf, or } from './store/query'
 import { Store } from './store/store'
@@ -323,6 +324,9 @@ const groupsOf = Effect.fn('integrations.groupsOf')(function* (id: string, p: In
   return [...found.values()]
 })
 
+/** What someone who can change nothing is told about a connection the team shares. */
+export const READ_ONLY = "You can look at the team's connections, but not change them."
+
 /**
  * Whether someone may connect, replace or disconnect a provider's shared
  * connection (for a group's, that group's). Everyone the boundary let in may,
@@ -335,6 +339,11 @@ const mayManage = Effect.fn('integrations.mayManage')(function* (
   who: Who,
   group: string | null,
 ) {
+  // Whoever can change nothing changes no connection the team shares, whatever the provider's rule.
+  if (yield* changesNothing) {
+    return false
+  }
+
   const rule = p?.canManage
 
   if (rule === undefined) {
@@ -468,7 +477,12 @@ const checkOwner = Effect.fn('integrations.checkOwner')(function* (
     return yield* refuse(`That is not a group ${p.label} can be connected for`)
   }
 
-  // A connection of one's own is one's own to make.
+  // A connection of one's own is one's own to make. One the team shares is a change to what is
+  // everyone's: refused in the words the rest of the CRM uses, before the provider is asked.
+  if (owner.shared !== null && (yield* changesNothing)) {
+    return yield* refuse(READ_ONLY)
+  }
+
   if (owner.shared !== null && !(yield* mayManage(id, p, who, owner.group))) {
     return yield* refuse(`Only the people who manage ${p.label} for this CRM can connect it`)
   }
@@ -1391,6 +1405,9 @@ export const disconnect = Effect.fn('integrations.disconnect')(function* (
     if (row.userId !== idOf(who)) {
       return false
     }
+  } else if (yield* changesNothing) {
+    // Before the row goes, and before the provider is asked to revoke anything.
+    return yield* refuse(READ_ONLY)
   } else if (!(yield* mayManage(row.provider, p, who, owner.group))) {
     return yield* refuse(
       `Only the people who manage ${p?.label ?? row.provider} for this CRM can disconnect it`,

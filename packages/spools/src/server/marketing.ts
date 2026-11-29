@@ -26,6 +26,7 @@ import * as config from './runtime/config'
 import { Invalid, messageOf, NotConfigured, NotFound } from './runtime/errors'
 import { parseJson } from './runtime/json'
 import { policies, withPolicy } from './runtime/policies'
+import { mustChange } from './scopes'
 import { asc, desc, lte, oneOf } from './store/query'
 import { Store } from './store/store'
 import { MarketingAd, MarketingPost, MarketingSite } from './store/tables'
@@ -208,6 +209,7 @@ const readPage = (url: string) =>
  * address is the config's, so only whoever deploys the CRM chooses what is fetched.
  */
 export const scanSite = Effect.fn('marketing.scanSite')(function* () {
+  yield* mustChange(READ_ONLY)
   const { website } = yield* settings()
   const row = yield* siteRow(website)
   const page = yield* readPage(website)
@@ -224,6 +226,9 @@ export const scanSite = Effect.fn('marketing.scanSite')(function* () {
   return yield* site()
 })
 
+/** What someone who can change nothing is told on the Marketing page, whatever they pressed. */
+export const READ_ONLY = 'You can look at Marketing, but not change it.'
+
 const actorOf = (user: CrmUser | null) =>
   user ? { id: user.id, email: user.email, name: user.name } : null
 
@@ -235,6 +240,8 @@ const started = (run: { skipped: true; reason: string } | { skipped: false }, do
 
 /** Ask the agent engine to read the website and say what the business is. It answers through `save_site_profile`. */
 export const profileSite = Effect.fn('marketing.profileSite')(function* (user: CrmUser) {
+  // Before the engine is asked for anything.
+  yield* mustChange(READ_ONLY)
   const { website } = yield* settings()
   const row = yield* siteRow(website)
 
@@ -365,6 +372,7 @@ export const draftPost = Effect.fn('marketing.draftPost')(function* (
   input: z.output<typeof draftInput>,
   author: Author,
 ) {
+  yield* mustChange(READ_ONLY)
   const channel = yield* channelOf(yield* settings(), input.channel)
   const [problem] = checkPost(specOf(channel.network), input.body, input.link)
 
@@ -413,6 +421,7 @@ export const editPost = Effect.fn('marketing.editPost')(function* (
   id: string,
   input: z.output<typeof draftInput>,
 ) {
+  yield* mustChange(READ_ONLY)
   const channel = yield* channelOf(yield* settings(), input.channel)
   const [problem] = checkPost(specOf(channel.network), input.body, input.link)
 
@@ -443,6 +452,8 @@ export const schedulePost = Effect.fn('marketing.schedulePost')(function* (
   when: Date,
   user: CrmUser,
 ) {
+  yield* mustChange(READ_ONLY)
+
   if (when.getTime() < Date.now() - 60_000) {
     return yield* new Invalid({ message: 'Choose a time that has not passed' })
   }
@@ -463,6 +474,8 @@ export const schedulePost = Effect.fn('marketing.schedulePost')(function* (
 
 /** Take a scheduled post back to a draft. */
 export const unschedulePost = Effect.fn('marketing.unschedulePost')(function* (id: string) {
+  yield* mustChange(READ_ONLY)
+
   const changed = yield* (yield* Store).update(MarketingPost, mine(id, ['scheduled']), {
     status: 'draft',
     scheduledAt: null,
@@ -473,6 +486,7 @@ export const unschedulePost = Effect.fn('marketing.unschedulePost')(function* (i
 })
 
 export const deletePost = Effect.fn('marketing.deletePost')(function* (id: string) {
+  yield* mustChange(READ_ONLY)
   const removed = yield* (yield* Store).remove(MarketingPost, mine(id, HELD))
 
   if (removed === 0) {
@@ -613,6 +627,8 @@ export const publishPost = Effect.fn('marketing.publishPost')(function* (
   id: string,
   user: CrmUser,
 ) {
+  // Before the post is taken, and long before anything is sent to its channel.
+  yield* mustChange(READ_ONLY)
   const held = yield* hold(id, HELD, new Date(), user.id)
 
   if (!held) {
@@ -670,6 +686,7 @@ export const postResult = Effect.fn('marketing.postResult')(function* (
  * be sent again. Only offered once the answer is overdue.
  */
 export const releasePost = Effect.fn('marketing.releasePost')(function* (id: string) {
+  yield* mustChange(READ_ONLY)
   const store = yield* Store
   const post = yield* store.first(MarketingPost, { where: { id } })
 
@@ -844,6 +861,8 @@ const syncAccount = Effect.fn('marketing.syncAccount')(function* (
 
 /** Read every configured ad account, each on its own, so one account's failure leaves the others. */
 export const syncAds = Effect.fn('marketing.syncAds')(function* (user: CrmUser | null) {
+  // Before any ad network, or the engine, is asked for anything.
+  yield* mustChange(READ_ONLY)
   const { ads } = yield* settings()
 
   if (Object.keys(ads).length === 0) {

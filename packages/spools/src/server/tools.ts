@@ -6,8 +6,10 @@ import { cleanFilters } from '../crm/filters'
 import { idsKey } from '../crm/links'
 import * as marketing from './marketing'
 import * as records from './records'
+import { type BoundRecord, CurrentAccess, CurrentRecord } from './runtime/access'
 import { Invalid, messageOf, NotFound } from './runtime/errors'
 import type { Json } from './runtime/json'
+import { scopesOn } from './scopes'
 import * as service from './service'
 import { crmConfig, getObject } from './spool'
 import { createNote } from './workspace'
@@ -289,11 +291,75 @@ const tools = {
   // The assistant writes drafts and nothing more: a teammate schedules or publishes
   // each one on the Marketing page. Text the model read could have written the post.
   draft_post: tool(marketing.draftInput, (i) =>
-    marketing.draftPost(i, { id: AGENT_ACTOR.id, name: AGENT_ACTOR.name }),
+    Effect.gen(function* () {
+      // In a Spool with record scopes a draft is a change, and a change is somebody's. A chat's
+      // call says nobody (it carries no grant), and the person chatting may be one who can change
+      // nothing: so the assistant does not draft there. A person writes it on the Marketing page.
+      if (scopesOn() && !(yield* CurrentAccess)) {
+        return yield* new Invalid({
+          message:
+            "The assistant can't draft a post in this CRM: it keeps each group's records apart, and a chat can't say whose work a draft is. Write it on the Marketing page.",
+        })
+      }
+
+      return yield* marketing.draftPost(i, { id: AGENT_ACTOR.id, name: AGENT_ACTOR.name })
+    }),
   ),
 } as const
 
 export type ToolName = keyof typeof tools
+
+/**
+ * What each tool does for a call whose grant was made for one record (a
+ * workflow started for that record: `grantFor` in scopes.ts). Every tool has
+ * to say, so a new one doesn't build until it does.
+ *
+ * - `record`: answers only about that record. The call's `objectKey` and `id` must name it.
+ * - `refused`: reaches other records of the scope, or writes where more people read than
+ *   that record's scope, so it isn't run at all.
+ * - `free`: reaches no record of a scoped object, and writes nothing.
+ *
+ * The marketing tools that write (a draft, the website's profile, a post's
+ * result, ad results) are refused: what they write is read by everyone, the
+ * people of other scopes and people who hold none included, and a workflow that
+ * can read one scope's record could be talked into copying it there by text on
+ * that record's timeline. The marketing workflows that answer through them are
+ * started for no record and carry no grant, so nothing they do is refused.
+ */
+export const BOUND_DECISIONS = {
+  describe: 'free',
+  search: 'refused',
+  get: 'record',
+  create: 'refused',
+  update: 'record',
+  add_note: 'record',
+  save_site_profile: 'refused',
+  post_result: 'refused',
+  save_ads: 'refused',
+  marketing_context: 'free',
+  draft_post: 'refused',
+} as const satisfies { readonly [Tool in ToolName]: 'record' | 'refused' | 'free' }
+
+const calledAbout = z.object({ objectKey: z.string(), id: z.string() })
+
+/** Why a call is refused under a grant made for one record, or null when it may run. */
+function refusedByGrant(name: ToolName, body: Json, bound: BoundRecord | null): string | null {
+  const decision = BOUND_DECISIONS[name]
+
+  if (!bound || decision === 'free') {
+    return null
+  }
+
+  if (decision === 'refused') {
+    return `This call's grant is for one record, and ${name} reaches beyond it. It was not run.`
+  }
+
+  const about = calledAbout.safeParse(body).data
+
+  return about?.objectKey === bound.objectKey && about.id === bound.recordId
+    ? null
+    : "This call's grant is for one record, and the call is about another. It was not run."
+}
 
 /** Own names only: "constructor" and the like are not tools. */
 const isToolName = (name: string): name is ToolName => Object.hasOwn(tools, name)
@@ -305,6 +371,13 @@ const isToolName = (name: string): name is ToolName => Object.hasOwn(tools, name
 export const runTool = Effect.fn('tools.runTool')(function* (name: string, body: Json) {
   if (!isToolName(name)) {
     return { ok: false, error: `Unknown tool "${name}"` } satisfies ToolResult
+  }
+
+  // A grant made for one record answers about that record and no other, whatever the model asks.
+  const refused = refusedByGrant(name, body, yield* CurrentRecord)
+
+  if (refused !== null) {
+    return { ok: false, error: refused } satisfies ToolResult
   }
 
   return yield* tools[name](body ?? {})
