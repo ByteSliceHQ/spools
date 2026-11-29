@@ -115,7 +115,7 @@ ALTER TABLE "public"."mailbox_sync" ADD COLUMN IF NOT EXISTS "account_email" tex
 ALTER TABLE "public"."mailbox_sync" ADD COLUMN IF NOT EXISTS "last_synced_at" timestamptz(3);
 ALTER TABLE "public"."mailbox_sync" ADD COLUMN IF NOT EXISTS "last_error" text;
 ALTER TABLE "public"."mailbox_sync" ENABLE ROW LEVEL SECURITY;
-CREATE TABLE IF NOT EXISTS "public"."integrations" ("id" text NOT NULL PRIMARY KEY, "created_at" timestamptz(3) NOT NULL DEFAULT now(), "updated_at" timestamptz(3) NOT NULL, "user_id" text NOT NULL, "provider" text NOT NULL, "account" text NOT NULL, "credentials" text NOT NULL, "scopes" text NOT NULL, "status" text NOT NULL, "last_error" text);
+CREATE TABLE IF NOT EXISTS "public"."integrations" ("id" text NOT NULL PRIMARY KEY, "created_at" timestamptz(3) NOT NULL DEFAULT now(), "updated_at" timestamptz(3) NOT NULL, "user_id" text NOT NULL, "provider" text NOT NULL, "account" text NOT NULL, "credentials" text NOT NULL, "scopes" text NOT NULL, "status" text NOT NULL, "last_error" text, "shared" text NOT NULL DEFAULT '', "group_key" text NOT NULL DEFAULT '', "connected_by_name" text, "connected_at" timestamptz(3), "owner_key" text);
 ALTER TABLE "public"."integrations" ADD COLUMN IF NOT EXISTS "id" text;
 ALTER TABLE "public"."integrations" ADD COLUMN IF NOT EXISTS "created_at" timestamptz(3) DEFAULT now();
 ALTER TABLE "public"."integrations" ADD COLUMN IF NOT EXISTS "updated_at" timestamptz(3);
@@ -126,6 +126,11 @@ ALTER TABLE "public"."integrations" ADD COLUMN IF NOT EXISTS "credentials" text;
 ALTER TABLE "public"."integrations" ADD COLUMN IF NOT EXISTS "scopes" text;
 ALTER TABLE "public"."integrations" ADD COLUMN IF NOT EXISTS "status" text;
 ALTER TABLE "public"."integrations" ADD COLUMN IF NOT EXISTS "last_error" text;
+ALTER TABLE "public"."integrations" ADD COLUMN IF NOT EXISTS "shared" text DEFAULT '';
+ALTER TABLE "public"."integrations" ADD COLUMN IF NOT EXISTS "group_key" text DEFAULT '';
+ALTER TABLE "public"."integrations" ADD COLUMN IF NOT EXISTS "connected_by_name" text;
+ALTER TABLE "public"."integrations" ADD COLUMN IF NOT EXISTS "connected_at" timestamptz(3);
+ALTER TABLE "public"."integrations" ADD COLUMN IF NOT EXISTS "owner_key" text;
 ALTER TABLE "public"."integrations" ENABLE ROW LEVEL SECURITY;
 CREATE TABLE IF NOT EXISTS "public"."record_folders" ("id" text NOT NULL PRIMARY KEY, "created_at" timestamptz(3) NOT NULL DEFAULT now(), "updated_at" timestamptz(3) NOT NULL, "object_key" text NOT NULL, "record_id" text NOT NULL, "drive_id" text NOT NULL, "folder_id" text NOT NULL, "path" text NOT NULL);
 ALTER TABLE "public"."record_folders" ADD COLUMN IF NOT EXISTS "id" text;
@@ -224,6 +229,204 @@ ALTER TABLE "public"."marketing_ads" ADD COLUMN IF NOT EXISTS "daily_budget" flo
 ALTER TABLE "public"."marketing_ads" ADD COLUMN IF NOT EXISTS "period_days" int4 DEFAULT 30;
 ALTER TABLE "public"."marketing_ads" ADD COLUMN IF NOT EXISTS "synced_at" timestamptz(3);
 ALTER TABLE "public"."marketing_ads" ENABLE ROW LEVEL SECURITY;
+DO $$ DECLARE stale record; BEGIN
+  FOR stale IN
+    SELECT c.relname AS name FROM pg_index i JOIN pg_class c ON c.oid = i.indexrelid
+    WHERE i.indrelid = '"public"."companies"'::regclass
+      AND NOT i.indisprimary
+      AND NOT EXISTS (SELECT 1 FROM pg_constraint k WHERE k.conindid = i.indexrelid)
+      AND c.relname <> ALL (ARRAY[]::text[])
+  LOOP
+    EXECUTE format('DROP INDEX "public".%I', stale.name);
+  END LOOP;
+END $$;
+DO $$ DECLARE stale record; BEGIN
+  FOR stale IN
+    SELECT c.relname AS name FROM pg_index i JOIN pg_class c ON c.oid = i.indexrelid
+    WHERE i.indrelid = '"public"."contacts"'::regclass
+      AND NOT i.indisprimary
+      AND NOT EXISTS (SELECT 1 FROM pg_constraint k WHERE k.conindid = i.indexrelid)
+      AND c.relname <> ALL (ARRAY['contacts_company_id_idx']::text[])
+  LOOP
+    EXECUTE format('DROP INDEX "public".%I', stale.name);
+  END LOOP;
+END $$;
+DO $$ DECLARE stale record; BEGIN
+  FOR stale IN
+    SELECT c.relname AS name FROM pg_index i JOIN pg_class c ON c.oid = i.indexrelid
+    WHERE i.indrelid = '"public"."deals"'::regclass
+      AND NOT i.indisprimary
+      AND NOT EXISTS (SELECT 1 FROM pg_constraint k WHERE k.conindid = i.indexrelid)
+      AND c.relname <> ALL (ARRAY['deals_company_id_idx', 'deals_contact_id_idx']::text[])
+  LOOP
+    EXECUTE format('DROP INDEX "public".%I', stale.name);
+  END LOOP;
+END $$;
+DO $$ DECLARE stale record; BEGIN
+  FOR stale IN
+    SELECT c.relname AS name FROM pg_index i JOIN pg_class c ON c.oid = i.indexrelid
+    WHERE i.indrelid = '"public"."activities"'::regclass
+      AND NOT i.indisprimary
+      AND NOT EXISTS (SELECT 1 FROM pg_constraint k WHERE k.conindid = i.indexrelid)
+      AND c.relname <> ALL (ARRAY['activities_object_key_record_id_external_id_key', 'activities_object_key_record_id_idx', 'activities_created_at_idx', 'activities_search_gin']::text[])
+  LOOP
+    EXECUTE format('DROP INDEX "public".%I', stale.name);
+  END LOOP;
+END $$;
+DO $$ DECLARE stale record; BEGIN
+  FOR stale IN
+    SELECT c.relname AS name FROM pg_index i JOIN pg_class c ON c.oid = i.indexrelid
+    WHERE i.indrelid = '"public"."tasks"'::regclass
+      AND NOT i.indisprimary
+      AND NOT EXISTS (SELECT 1 FROM pg_constraint k WHERE k.conindid = i.indexrelid)
+      AND c.relname <> ALL (ARRAY['tasks_assignee_id_idx', 'tasks_object_key_record_id_idx']::text[])
+  LOOP
+    EXECUTE format('DROP INDEX "public".%I', stale.name);
+  END LOOP;
+END $$;
+DO $$ DECLARE stale record; BEGIN
+  FOR stale IN
+    SELECT c.relname AS name FROM pg_index i JOIN pg_class c ON c.oid = i.indexrelid
+    WHERE i.indrelid = '"public"."notes"'::regclass
+      AND NOT i.indisprimary
+      AND NOT EXISTS (SELECT 1 FROM pg_constraint k WHERE k.conindid = i.indexrelid)
+      AND c.relname <> ALL (ARRAY['notes_object_key_record_id_idx', 'notes_search_gin']::text[])
+  LOOP
+    EXECUTE format('DROP INDEX "public".%I', stale.name);
+  END LOOP;
+END $$;
+DO $$ DECLARE stale record; BEGIN
+  FOR stale IN
+    SELECT c.relname AS name FROM pg_index i JOIN pg_class c ON c.oid = i.indexrelid
+    WHERE i.indrelid = '"public"."saved_views"'::regclass
+      AND NOT i.indisprimary
+      AND NOT EXISTS (SELECT 1 FROM pg_constraint k WHERE k.conindid = i.indexrelid)
+      AND c.relname <> ALL (ARRAY['saved_views_object_key_idx']::text[])
+  LOOP
+    EXECUTE format('DROP INDEX "public".%I', stale.name);
+  END LOOP;
+END $$;
+DO $$ DECLARE stale record; BEGIN
+  FOR stale IN
+    SELECT c.relname AS name FROM pg_index i JOIN pg_class c ON c.oid = i.indexrelid
+    WHERE i.indrelid = '"public"."favorites"'::regclass
+      AND NOT i.indisprimary
+      AND NOT EXISTS (SELECT 1 FROM pg_constraint k WHERE k.conindid = i.indexrelid)
+      AND c.relname <> ALL (ARRAY['favorites_user_id_idx']::text[])
+  LOOP
+    EXECUTE format('DROP INDEX "public".%I', stale.name);
+  END LOOP;
+END $$;
+DO $$ DECLARE stale record; BEGIN
+  FOR stale IN
+    SELECT c.relname AS name FROM pg_index i JOIN pg_class c ON c.oid = i.indexrelid
+    WHERE i.indrelid = '"public"."email_suppressions"'::regclass
+      AND NOT i.indisprimary
+      AND NOT EXISTS (SELECT 1 FROM pg_constraint k WHERE k.conindid = i.indexrelid)
+      AND c.relname <> ALL (ARRAY[]::text[])
+  LOOP
+    EXECUTE format('DROP INDEX "public".%I', stale.name);
+  END LOOP;
+END $$;
+DO $$ DECLARE stale record; BEGIN
+  FOR stale IN
+    SELECT c.relname AS name FROM pg_index i JOIN pg_class c ON c.oid = i.indexrelid
+    WHERE i.indrelid = '"public"."mailbox_sync"'::regclass
+      AND NOT i.indisprimary
+      AND NOT EXISTS (SELECT 1 FROM pg_constraint k WHERE k.conindid = i.indexrelid)
+      AND c.relname <> ALL (ARRAY['mailbox_sync_user_id_provider_account_email_key']::text[])
+  LOOP
+    EXECUTE format('DROP INDEX "public".%I', stale.name);
+  END LOOP;
+END $$;
+DO $$ DECLARE stale record; BEGIN
+  FOR stale IN
+    SELECT c.relname AS name FROM pg_index i JOIN pg_class c ON c.oid = i.indexrelid
+    WHERE i.indrelid = '"public"."integrations"'::regclass
+      AND NOT i.indisprimary
+      AND NOT EXISTS (SELECT 1 FROM pg_constraint k WHERE k.conindid = i.indexrelid)
+      AND c.relname <> ALL (ARRAY['integrations_user_id_provider_account_shared_group_key_key', 'integrations_owner_key_key']::text[])
+  LOOP
+    EXECUTE format('DROP INDEX "public".%I', stale.name);
+  END LOOP;
+END $$;
+DO $$ DECLARE stale record; BEGIN
+  FOR stale IN
+    SELECT c.relname AS name FROM pg_index i JOIN pg_class c ON c.oid = i.indexrelid
+    WHERE i.indrelid = '"public"."record_folders"'::regclass
+      AND NOT i.indisprimary
+      AND NOT EXISTS (SELECT 1 FROM pg_constraint k WHERE k.conindid = i.indexrelid)
+      AND c.relname <> ALL (ARRAY['record_folders_object_key_record_id_key', 'record_folders_folder_id_idx']::text[])
+  LOOP
+    EXECUTE format('DROP INDEX "public".%I', stale.name);
+  END LOOP;
+END $$;
+DO $$ DECLARE stale record; BEGIN
+  FOR stale IN
+    SELECT c.relname AS name FROM pg_index i JOIN pg_class c ON c.oid = i.indexrelid
+    WHERE i.indrelid = '"public"."file_uploads"'::regclass
+      AND NOT i.indisprimary
+      AND NOT EXISTS (SELECT 1 FROM pg_constraint k WHERE k.conindid = i.indexrelid)
+      AND c.relname <> ALL (ARRAY[]::text[])
+  LOOP
+    EXECUTE format('DROP INDEX "public".%I', stale.name);
+  END LOOP;
+END $$;
+DO $$ DECLARE stale record; BEGIN
+  FOR stale IN
+    SELECT c.relname AS name FROM pg_index i JOIN pg_class c ON c.oid = i.indexrelid
+    WHERE i.indrelid = '"public"."sequence_runs"'::regclass
+      AND NOT i.indisprimary
+      AND NOT EXISTS (SELECT 1 FROM pg_constraint k WHERE k.conindid = i.indexrelid)
+      AND c.relname <> ALL (ARRAY['sequence_runs_campaign_key_object_key_record_id_key', 'sequence_runs_status_due_at_idx']::text[])
+  LOOP
+    EXECUTE format('DROP INDEX "public".%I', stale.name);
+  END LOOP;
+END $$;
+DO $$ DECLARE stale record; BEGIN
+  FOR stale IN
+    SELECT c.relname AS name FROM pg_index i JOIN pg_class c ON c.oid = i.indexrelid
+    WHERE i.indrelid = '"public"."guide_progress"'::regclass
+      AND NOT i.indisprimary
+      AND NOT EXISTS (SELECT 1 FROM pg_constraint k WHERE k.conindid = i.indexrelid)
+      AND c.relname <> ALL (ARRAY['guide_progress_user_id_guide_id_key']::text[])
+  LOOP
+    EXECUTE format('DROP INDEX "public".%I', stale.name);
+  END LOOP;
+END $$;
+DO $$ DECLARE stale record; BEGIN
+  FOR stale IN
+    SELECT c.relname AS name FROM pg_index i JOIN pg_class c ON c.oid = i.indexrelid
+    WHERE i.indrelid = '"public"."marketing_sites"'::regclass
+      AND NOT i.indisprimary
+      AND NOT EXISTS (SELECT 1 FROM pg_constraint k WHERE k.conindid = i.indexrelid)
+      AND c.relname <> ALL (ARRAY['marketing_sites_website_key']::text[])
+  LOOP
+    EXECUTE format('DROP INDEX "public".%I', stale.name);
+  END LOOP;
+END $$;
+DO $$ DECLARE stale record; BEGIN
+  FOR stale IN
+    SELECT c.relname AS name FROM pg_index i JOIN pg_class c ON c.oid = i.indexrelid
+    WHERE i.indrelid = '"public"."marketing_posts"'::regclass
+      AND NOT i.indisprimary
+      AND NOT EXISTS (SELECT 1 FROM pg_constraint k WHERE k.conindid = i.indexrelid)
+      AND c.relname <> ALL (ARRAY['marketing_posts_status_scheduled_at_idx', 'marketing_posts_created_at_idx']::text[])
+  LOOP
+    EXECUTE format('DROP INDEX "public".%I', stale.name);
+  END LOOP;
+END $$;
+DO $$ DECLARE stale record; BEGIN
+  FOR stale IN
+    SELECT c.relname AS name FROM pg_index i JOIN pg_class c ON c.oid = i.indexrelid
+    WHERE i.indrelid = '"public"."marketing_ads"'::regclass
+      AND NOT i.indisprimary
+      AND NOT EXISTS (SELECT 1 FROM pg_constraint k WHERE k.conindid = i.indexrelid)
+      AND c.relname <> ALL (ARRAY['marketing_ads_account_external_id_key']::text[])
+  LOOP
+    EXECUTE format('DROP INDEX "public".%I', stale.name);
+  END LOOP;
+END $$;
 CREATE INDEX IF NOT EXISTS "contacts_company_id_idx" ON "public"."contacts" ("company_id");
 CREATE INDEX IF NOT EXISTS "deals_company_id_idx" ON "public"."deals" ("company_id");
 CREATE INDEX IF NOT EXISTS "deals_contact_id_idx" ON "public"."deals" ("contact_id");
@@ -238,7 +441,8 @@ CREATE INDEX IF NOT EXISTS "notes_search_gin" ON "public"."notes" USING gin ((se
 CREATE INDEX IF NOT EXISTS "saved_views_object_key_idx" ON "public"."saved_views" ("object_key");
 CREATE INDEX IF NOT EXISTS "favorites_user_id_idx" ON "public"."favorites" ("user_id");
 CREATE UNIQUE INDEX IF NOT EXISTS "mailbox_sync_user_id_provider_account_email_key" ON "public"."mailbox_sync" ("user_id", "provider", "account_email");
-CREATE UNIQUE INDEX IF NOT EXISTS "integrations_user_id_provider_account_key" ON "public"."integrations" ("user_id", "provider", "account");
+CREATE UNIQUE INDEX IF NOT EXISTS "integrations_user_id_provider_account_shared_group_key_key" ON "public"."integrations" ("user_id", "provider", "account", "shared", "group_key");
+CREATE UNIQUE INDEX IF NOT EXISTS "integrations_owner_key_key" ON "public"."integrations" ("owner_key");
 CREATE UNIQUE INDEX IF NOT EXISTS "record_folders_object_key_record_id_key" ON "public"."record_folders" ("object_key", "record_id");
 CREATE INDEX IF NOT EXISTS "record_folders_folder_id_idx" ON "public"."record_folders" ("folder_id");
 CREATE UNIQUE INDEX IF NOT EXISTS "sequence_runs_campaign_key_object_key_record_id_key" ON "public"."sequence_runs" ("campaign_key", "object_key", "record_id");
