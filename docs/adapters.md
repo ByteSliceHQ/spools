@@ -206,7 +206,7 @@ export const bunPostgres = (url: string): StoreAdapter => ({
 })
 ```
 
-Three promises are easy to break:
+Four promises are easy to break:
 
 - **`update` checks and changes in one step**, and says how many rows it changed.
   Sequences rely on it so that two servers never send the same email.
@@ -215,6 +215,18 @@ Three promises are easy to break:
   failure or an interruption must undo it. A record and its timeline rely on it.
 - **Values come back as the table describes them**: money and days as strings,
   moments as `Date`. Columns are read in terms of the table, never of the driver.
+- **`find` with `perGroup` cuts each group down in the database.** The query a backend is
+  handed has `perGroup: { by, limit }` when the caller wants no more than `limit` rows
+  for each value of the column `by`: the first of each group in the query's order, taken
+  after the conditions and before `limit` and `offset`
+  ([Database](database.md#the-first-rows-of-each-group)). `sqlBackend` does it. A backend
+  you write yourself has to. On Postgres, `selectSql(table, query)` writes the statement
+  (a window function), `rowsOf(table, rows)` reads what your driver gives back for it, and
+  `findWith` makes a `find` of the two, included records and all: the Prisma adapter
+  reads its groups that way and everything else through the ORM. Never read every row
+  and cut in JavaScript, because the rows left out are the reason it is asked for: a tag
+  may be on thirty thousand contacts. A store whose backend gives back more rows for a
+  group than the limit stops with an error that says so.
 
 ### Tables of its own
 
