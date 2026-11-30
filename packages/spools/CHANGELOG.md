@@ -1,5 +1,243 @@
 # @swirls/spools
 
+## 0.4.0
+
+### Minor Changes
+
+- 7602588: Home can show each person their own pipeline and a button that adds a record.
+
+  - **`home` in `crm.config.json`.** `home.create` names an object: Home shows a
+    "New <record>" button beside the greeting, which opens the same form as the list and
+    then the new record. When it is the pipeline's object, the form starts with the
+    person adding it as the owner. `home.pipeline` names the object people sell from, its stage
+    (`select`) and owner (`user`) fields, and which stages are `won` and `lost`;
+    optionally a `value` (`currency`) field to total and a `closed` (`date`) field.
+  - **A shorter Home.** `home.counts: false` leaves the tile per object off Home.
+  - **Your pipeline.** With `home.pipeline`, Home shows the signed-in person how many open
+    records name them, what they add up to (and the total weighted by stage `probability`,
+    when the stages have one), their win rate, and each open stage with its count and
+    total. A stage opens the list filtered to it. The win rate is won over won and lost,
+    for records closed in the last 90 days when `closed` is set and for every closed
+    record otherwise. Someone no record names is shown the whole team's figures.
+  - **Reports.** With `home.pipeline`, Reports shows the same figures for everyone: each
+    person's open records and total, what they won and lost, and their win rate, with a
+    line for the team. New guide anchor `report-pipeline`.
+  - **Nothing changes without it.** A config with no `home` key gets the Home page it had.
+    Run `bun run crm:gen` after adding the key: it checks the fields and regenerates
+    `crm.config.schema.json`. No table changes.
+  - **Guides.** Two new anchors, `home-new` and `home-pipeline`, and a step for the
+    pipeline in the built-in Home guide, shown only where the pipeline is.
+
+- e3b42d0: Many-to-many relations: a field can hold any number of records of another object.
+
+  - **`"type": "relations"`** in `crm.config.json`, with `to` (the target object) and an
+    optional `inverse` (a `relations` field on that object that shows the same links from
+    the other side): a contact has many tags, a person is on several teams. Each field that
+    owns its links gets a table, `<object>_<field>`, with one row per pair. Run
+    `bun run crm:gen` and `bun run db:push` after adding one. Nothing changes for a config
+    without the field: it generates the schema it did before.
+  - **Reading.** A record brings back `<field>` (id and title of each related record),
+    `<field>Ids` and `<field>Count`. Lists, boards and record pages show them as chips.
+  - **Writing.** `<field>Ids` takes a list of ids, which replaces the set, or
+    `{ add, remove }`. It goes through `createRecord` and `updateRecord` like any field, in
+    the same transaction, with a line on the timeline for what was added and removed. Forms
+    and table cells use the relation picker with several records ticked. One write names
+    at most 1,000 ids (as many as an export writes), a record is never linked to itself,
+    and the same pair linked from both sides at once is linked once. Creating, changing and
+    deleting a record each hold the records whose links they write, and the links they let
+    go of without naming the record at the other end, in one order, before they write. Two
+    of them at once then take turns, whichever side or field each started from, and neither
+    is ended by the database as a deadlock.
+  - **Filters.** "Has any of", "has all of", "has none of", "is empty" and "is not empty"
+    (`anyOf`, `allOf`, `noneOf`, `empty`, `notEmpty`) in the filter box, saved views, the
+    config's view filters and the assistant's search.
+  - **CSV.** Export writes the related titles in one cell, separated by `;`, and import
+    matches them by title.
+  - **The store** reads the first rows of each group in one query:
+    `store.find(table, { order, perGroup: { by: 'sourceId', limit: 100 } })` brings back at
+    most 100 rows for each value of `sourceId`. A list reads the links of all its rows this
+    way, in two reads for each relations field however many links a row holds.
+  - **For a database adapter:** an adapter built on `sqlBackend` or `sqlStore` needs no
+    change. One that implements `Backend` itself has three things to do. Its `find` is now
+    handed `perGroup` in the query and must cut each group down in the database: on
+    Postgres, `selectSql`, `rowsOf` and `findWith` (new in `@swirls/spools/adapter`) do it
+    with any way of running a statement. A store whose backend ignores `perGroup` stops
+    with an error that says so. A relation in a table description may now say
+    `onDelete: 'cascade'`, which an adapter that builds its own DDL from table descriptions
+    needs to honour. And `lock` must take the rows of one call in the order of their
+    primary keys (`lockSql` does), so two transactions that hold the same rows never wait
+    for each other. The three adapters that ship do all three. No new condition was added.
+  - **The config** is now refused when an object's table or a relations field's links table
+    would be one of the CRM's own tables (an object named `activities`, or `file` with a
+    field `uploads`). `crm:gen` already refused these; a server that makes its own tables
+    (PGlite) did not.
+  - **In your own code:** `formValues` (the form helper behind `RecordForm`) takes a
+    `FormData` and answers `{ values, unreadable }`. `listRecords` with `fields` may name
+    system columns, and reads the links of the relations fields it names only.
+    `fieldTypes[type].column` can be `null` (a `relations` field has
+    no column), and a field type you render yourself needs a case for `relations`. An
+    assistant workflow that describes how to write fields should mention `<field>Ids`: see
+    `swirls/assistant.swirls` in a new Spool.
+
+- a640bf9: Record scopes: one Spool for a business whose groups (branches, regions, teams) must each see only their own records. Add `scopes` to `crm.config.json` (the scope field of each scoped object, and the roles a scope is held with) and say who holds what with `clerk({ scopes: 'organizations', scopesFrom: ['org_...'] })`, `devAuth({ scopes })` or `scopes` in `src/app/extensions.ts`. Every store is then behind a guard that narrows each read, count, change and delete to the scopes of whoever the request is for, so pages, search, reports, exports, imports, the tool API and extensions all keep to it. A Spool without `scopes` is unchanged. The scope tests run on PGlite, Postgres and Prisma.
+
+  With Clerk, a scope is the organization's id (`org_...`), never its slug, which an organization's administrators can rename. A role marked `all` counts only from the organizations named in `everyScopeFrom`, by id: without it nobody reaches every scope, and the server says so when it starts. Every membership and organization is read, a page at a time.
+
+  For everyone, with or without scopes: seven system tables (`activities`, `tasks`, `notes`, `favorites`, `record_folders`, `file_uploads`, `sequence_runs`) gain a nullable `scope` column. Run `bun run crm:gen` and `bun run db:push` (or plan and apply a migration). Nothing else changes until you add `scopes`.
+
+  Turning scopes on: give every record of a scoped object its scope, then run `spools scopes backfill` (add `"db:scopes": "spools scopes backfill"` to your scripts) so rows written before take their record's scope. Workflows that write back through the tool API must send the `grant` from their input as the `X-Spools-Grant` header: the starter's `new_contact` and `enrich_contact` now do, and `crm_event` in `swirls/schemas.swirls` lists `grant`; copy both changes into a Spool made before, and deploy the workflows. A grant is for the one record its workflow was started for (`get`, `update` and `add_note` answer about that record only; `search` and `create` are refused under it), is refused once the person who started the workflow is off the access list, reaches no more than that person holds when it is used (a scope they have lost is lost to their workflows too), and lasts 15 minutes unless `scopes.grantMinutes` says: set it longer for a workflow that waits before it writes back. Running an action, an automation's target or a sequence for a record needs the right to change that record, checked before anything starts. The assistant needs federation, and its record tools are refused in chat. See docs/security.md#record-scopes.
+
+  What the guard refuses besides: deleting a record while records of a scope the deleter can't change point at it (the database would clear their relation), a shared record included; deleting a record that others take their scope from, when a scope field is a relation (that relation is now `ON DELETE RESTRICT` in the schema: `bun run crm:gen` and push, if you have one); changing a record's id; and `*`, or a value a select scope field doesn't offer, as a record's scope. A scope the resolver doesn't list is refused when a record is saved. A refusal is its own failure, `ScopeRefused`, in every store method's failures beside `DatabaseError`: code that names the store's failures in a type adds it, and `catchTag('DatabaseError', ...)` no longer sees refusals. Sequence runs held for want of a scope are left out of each tick's batch, so they never keep later runs from being sent.
+
+  Someone who can't change what a page shows is given no controls for it: no adding, importing or deleting records, no editing in a cell, on a board or in a record's details, no record actions, tasks, notes, logged calls or emails, and no file changes. The server refuses each as before.
+
+  For a database adapter that writes its own `ORDER BY` (one built on `sqlBackend` needs nothing): `OrderBy` has a new form, `{ related: [relation, column], where }`, which the guard hands on in place of `[relation, column]` when the related object is scoped. A row whose related record doesn't meet `where` must sort as a row with none. See docs/database.md#record-scopes. The guard holds a record a new row points at, and a record being deleted while what points at it is counted, so a backend's `lock` must be a real row lock.
+
+  For a file store adapter of your own: the `FileStore` port has a new method, `fileFolder(id)`, which says which folder a file is in (`null` at the top level; a `FilesError` with `status: 404` when the file is gone). A Spool with scopes asks it about a file that a folder's listing, which stops at a limit, didn't reach.
+
+  Also new: `asSystem` in `@swirls/spools/extensions` for scripts, `@swirls/spools/scopes` (the types), the `spools scopes backfill` command, and `/api/files/<id>?folder=<folder id>`, which the file browser's links now carry. A folder listing says whether its reader can change it (`canWrite`, on the listing and on each folder), and `update`, `remove` and `lock` on the store refuse a call with no condition of the caller's own, whoever makes it.
+
+  With many-to-many relations (`"type": "relations"`): a link has no scope of its own and belongs to the scope of each scoped record it joins. Two scoped records are linked only inside one scope (a link across scopes is a `ScopeRefused`, for a role marked `all` too). A link between a scoped record and a shared object's record is the scoped record's: whoever reads that record reads the link, and adding or removing it takes the right to change that record, so a shared record (a tag) shows each person only the linked records of the scopes they hold, in `<field>`, `<field>Ids` and `<field>Count`, in filters, footer counts, exports and the tool API. A list of ids that replaces a field's records removes only the links its writer was shown. A record can't move to another scope while it is linked to scoped records that would stay behind, and can't be deleted while it is linked to a record of a scope its deleter can't change. A links table with a scoped object at either end refuses a call with nobody said. Under a grant made for one record, only that record's links are written. A line on a shared record's timeline counts the scoped records a field gained or lost ("added Contacts: 2") and says "updated Maker" for a relation to a scoped record, where it used to name them. No schema change: a links table has no scope column. A Spool without `scopes` reads and writes links as before.
+
+  Rows are held in one order everywhere (`inHoldOrder` and `holdAll` in `store/hold.ts`): records by table name and then primary key, then rows of links tables by table name. Creating, changing and deleting a record and the guard's own holds all go through it. With scopes, a change also holds the scoped records its relation fields point at, with everything else it names, so a change that points at one record and links to others can't end up waiting on another change for ever, a move of scope included.
+
+  A read of the first rows of each group (`perGroup`) is narrowed before the groups are cut: a person gets the first links of each record that they can reach, and a count of those. For a database adapter of your own under scopes: apply the conditions before `perGroup`, answer `some` and `none` nested and over both kinds of relation, and keep the backend and its pieces (`sqlBackend`, `findWith`, `rowsOf`) inside the adapter. See docs/adapters.md#under-record-scopes. `TableScope` has a third kind, `{ kind: 'link', ends }`, for code that reads a table's `scope`.
+
+  With shared connections: connections are shared across scopes, and a provider's group is a label for which account to use, not a scope. Nothing about who may use a connection changes when `scopes` is on. A handler that uses one still reads and writes records with the access of whoever it runs for.
+
+  Closing what a second review found, before any of this was released:
+
+  - **A row's mark as everyone's is no longer taken at its word.** A note, task, timeline line, favourite, folder, upload or sequence run made on a record while its object was shared is stamped `*`. Once that object is named in `scopes.objects` the stamp is stale: such a row is now out of reach of every scope, and only there for a role with `all`, until `spools scopes backfill` has given it its record's scope. The backfill does that in one check-and-change per batch that never undoes a move made beside it, gives a shared object's rows to everyone when the object is taken out of `scopes.objects`, and is to be run after every change to `scopes.objects`. A server that stays up says at start-up when rows are waiting (`scopesWaiting` in `server/scope-backfill`). A sequence run with a stale stamp is held, not sent. `*` in a record's own scope field is no scope, and a row hung on an object the config doesn't have is refused, or kept with no scope for the system.
+  - **Nothing outside the database happens before the right to make the change is known.** An email to a record's address is sent only for someone who may change the record (a read-only person's used to go out, with only its timeline line refused). The app's `before` hooks, a workflow, the app's handlers and the file store are likewise reached only for a change that can go ahead: `mustWrite` now refuses work with nobody said and a change that names a scope its maker can't write, a file's upload is not reserved for a record its uploader can't change, an upload begun by someone who has since lost the right is not passed on or kept, and the library folder is not made for a caller who is given nothing. `sendEmailFn`'s work moved to `sendRecordEmail` in `server/workspace`. A unit test reads the server's source for every such place (`tests/unit/effects-after-checks.test.ts`).
+  - **With nobody said, no record is changed, a shared object's included.** The guard refuses it itself (`ScopeRefused`), where it used to be the timeline write that did. Code with nobody signed in that writes a shared object's records now says it is the system (`asSystem`).
+  - **Saved views everyone shares are changed only by someone who can change something.** A read-only person, and someone who holds nothing, are refused renaming, re-filtering, rearranging, deleting and resetting them, and are shown "Save as my view" in place of the controls. Views only their maker sees stay theirs. A change to a view no longer makes a private one shared.
+  - **A grant's one record goes with the call into the app's own code.** A hook, handler or run target set off by a tool call made under a grant is bound to that record through `@swirls/spools/extensions`: the functions about that record work, and `listRecords`, `countMatching`, `createRecord`, `updateTask`, `deleteTask` and `shareRecordFolder` are refused. `asSystem` lifts it.
+  - **A `required` relation's refusal is in words for staff.** Deleting a record that others must have says "This product can't be deleted while parts need it", with or without scopes, where the database's own error named its foreign key.
+
+  Closing what a third review found:
+
+  - **A scope counts only when it is one of this Spool's.** A scope a resolver says a person holds gives them something only when it is holdable: an option of a scoped object's scope field where that field is a select, and for a text or relation field, one the resolver lists (`holdableScopes` in `@swirls/spools/scopes`; every resolver is behind `Scopes.holdable`). Before this, any scope at all, an organization someone made for themselves at Clerk included, let its holder change shared records, shared views, the file library, and whatever else "whoever writes some scope" may. `clerk()` takes `scopesFrom`, the organizations that are scopes, by id: a membership in any other gives nothing, `list` holds only those, and without it no organization is a scope and the server says so. `toGrants` takes them as a third argument. A resolver of your own must `list` its scopes where a scope field is text or a relation.
+  - **The backfill gives every row its record's scope, not only rows with none.** After a change of which field holds an object's scope, rows kept the old field's scope, and where both fields use the same scope names the old scope's people went on reading a record's timeline, notes, tasks and files. The backfill now settles any row that carries another scope than its record's, holding the record and reading its scope again in the transaction that writes the row, so a move beside it is waited for or waits. A row on a record with no scope is given none; a row whose record is gone is left. The guard can't close this before the backfill runs, so the start-up check also holds a sample of each table's rows against their records and names what is exposed. `scopesWaiting` answers `{ unsettled, astray }` and `waitingNotices` replaces `waitingNotice`.
+  - **Marketing is not written under a record's grant, or from a chat.** `draft_post`, `save_site_profile`, `post_result` and `save_ads` are refused under a grant made for one record, and with scopes on `draft_post` is refused with no grant at all.
+  - **Someone who can change nothing changes nothing of the business's.** With scopes on, a read-only person and someone who holds no scope read Marketing and Integrations and are refused every write and everything sent from there, before it happens: posts (draft, edit, schedule, unschedule, publish, release, delete), the website's check and profile, ad results, and connecting, replacing or disconnecting a connection the team or a group shares. The pages show them no controls. Their own connections, guides, favourites and private views stay theirs. A Spool without scopes is unchanged.
+
+  The browser tests gain a server with record scopes laid over the starter's config (`e2e/scoped.ts`), two branches' records and a stand-in file store, and the `e2e_as` cookie that makes a request one of the teammates. `E2E_PORT` now moves six ports: the fourth is left free.
+
+- 7e6211b: A connection on the Integrations page can belong to the team, or to one group of it, instead
+  of to the teammate who connected it.
+
+  - **`shared` on an integration provider.** In `integrations` in `src/app/extensions.ts`,
+    `shared: 'team'` makes a provider's connections everyone's (one accounting system for the
+    company), and `shared: 'group'` with `groups` makes each one a group's, chosen when it is
+    connected (one per branch or region). Left out, a connection is its teammate's own, as
+    before. `canManage`, a list of email addresses or a function, limits who may connect,
+    reconnect and disconnect a shared one; without it anyone on the access list may.
+  - **`IntegrationProvider`** is exported from `@swirls/spools/extensions`, for an app that
+    builds its providers with a function of its own.
+  - **Using one.** `findConnections` takes `shared: 'team'`, `group: '<key>'` and `usableBy`,
+    and `getAccessToken(id, { as })` takes the person the call is for. Both refuse someone who
+    is not on the access list, their own connections included, and a personal connection to
+    anyone but its owner. When the person named is nobody (`as: ctx.actor` or
+    `usableBy: ctx.actor` in a handler that ran with no one signed in), `getAccessToken`
+    refuses and `findConnections` finds nothing: a missing actor is never taken to mean
+    "trusted". Code nobody is behind stays trusted by naming no person at all, exactly as
+    before this release: `getAccessToken(id)` and `findConnections` without `usableBy`.
+    `findConnections({ userId })` now means that teammate's own connections: it no longer
+    returns one they connected for the team.
+  - **Which account was connected comes from the provider.** A provider's `account` should ask
+    the provider with `get`, which uses the token just issued. The callback's query string
+    passes through the browser, so for a shared provider a connection whose `account` did not
+    get an answer through `get` is refused. If yours reads `query.get(...)` and you add
+    `shared`, have it confirm that value with `get` (docs/integrations.md, "Add a provider").
+    Providers that are each person's own are not refused, but should do the same.
+  - **One connection for each shared account.** Two people connecting the same account for
+    the team at once now make one connection, not two, and a token renewed while its
+    connection was being connected again or handed to the team no longer overwrites the new
+    one.
+  - **A token renewal is finished whoever asked for it.** A renewal started by a request (a
+    post being published, an email being sent) used to stop when that request's browser went
+    away. Everyone who needed the same connection afterwards waited on a renewal nobody was
+    running, until the server restarted, and a provider that retires a refresh token when it
+    is used could be left with one the CRM never stored. A renewal now runs to its end, or to
+    the provider's time limit, and the next caller gets its answer.
+  - **Disconnecting** no longer asks the provider to revoke the token while another connection
+    holds the same account at the same OAuth client: at many providers that ended the other
+    connection's access too. The stored tokens are deleted either way, and the last connection
+    to an account is revoked as before.
+  - **The page.** Shared connections are listed for everyone under "Shared with the team":
+    the account, the whole team or which group, who connected it and when, and whether it
+    needs reconnecting. Reconnect and Disconnect are for the people who may manage it.
+  - **After someone leaves.** A shared connection keeps working, and stays listed with their
+    name, when whoever connected it is removed from the access list. A connected mailbox still
+    stops being read, as before: the built-in Google and Microsoft mailboxes can't be shared.
+  - **The OAuth `state`** carries whose the connection will be, and the callback takes it from
+    there alone. A shared connection's tokens are sealed for a name that includes its kind and
+    group. A connection of one's own is signed and sealed exactly as it was.
+  - **Marketing accounts** (LinkedIn, X, Google Ads) are shared connections now. Publishing is
+    unchanged, and accounts already connected keep working without being touched. What changes:
+    every teammate sees them on the Integrations page, and any teammate can reconnect or
+    disconnect one, where only whoever connected it could before. To limit that, set
+    `marketing.canManage` in `src/app/extensions.ts` (email addresses or a function, as
+    `canManage` on a provider): only those people may then connect and disconnect the
+    built-in networks' accounts, and everyone still publishes through them.
+
+  **The tables change.** `integrations` gains `shared`, `group_key` (both default to empty),
+  `connected_by_name`, `connected_at` and `owner_key`. Its unique set becomes user, provider,
+  account, shared, group, and `owner_key` is unique on its own: it is filled in on a shared
+  connection (provider, account, and the team or which group) and empty on a personal one, so
+  there is one row per shared account whoever connected it and one per person otherwise.
+
+  - **A Postgres you push to:** `bun run crm:gen`, then `bun run db:push`.
+  - **A Postgres you migrate:** `bun run crm:gen`, then
+    `bun run db:plan -- --name shared-connections`, commit the migration, and
+    `bun run db:migrate`. Plan before you run `db:push` on a local database. If `db:plan`
+    stops with `MIGRATION.HASH_NOT_IN_GRAPH` or `MIGRATION.PLAN_ORIGIN_UNKNOWN`, add
+    `--from <the last migration's folder name>` (docs/upgrading.md, "When an update changes
+    the tables").
+
+  Either way it is the same eight operations: the old unique constraint on user, provider and
+  account is dropped, the five columns are added, and the two unique constraints are added.
+  Nothing is deleted, so the plan asks for no `--delete` or `--rename`, and a second run
+  changes nothing. Both were run on Postgres 17 from a 0.3.0 database holding connected
+  mailboxes, one inbox connected by two people, and marketing accounts: every row was kept,
+  opened, renewed, and could be connected again and disconnected.
+
+  No row needs rewriting: a row stored before is a personal connection as it stands, and a
+  marketing account connected before gets its `owner_key` the next time it is connected. If
+  two teammates had each connected the same marketing account, the page lists it twice and
+  both rows keep working until then: each renews its own token, and either can be
+  disconnected without ending the other. Connecting the account again leaves one connection,
+  in the row of whoever connects it if they had one, with the other removed.
+
+  **PGlite data directories upgrade by themselves.** PGlite's schema step now drops an index
+  its table no longer declares, as well as adding what is missing. Before, a `.data/pglite`
+  made by an earlier version kept the old unique index on user, provider and account, and
+  anything the new rules allow but the old index did not failed with a database error:
+  reconnecting a team account when you also hold that account as your own, or connecting one
+  account for two groups. There is nothing to delete. An index you added to a PGlite table by
+  hand is dropped too, since the table does not declare it; tables and columns are never
+  dropped.
+
+  No new route files: `?group=` is read by the connect route you already have.
+
+- 7602588: Sequences can start when a record reaches a stage, and write to a related record's address.
+
+  - **`when` on an automation.** `{ "on": "deals.updated", "when": { "stage": ["lost"] },
+    "run": "campaign:winBack" }` runs only for records whose `select` fields hold one of the
+    values named. On `.updated` it runs when a record comes to hold them, not each time a
+    record that already does is changed. An automation without `when` runs as before.
+  - **A campaign's `emailField` may be a related record's.** `"emailField": "contact.email"`
+    on a campaign for deals writes to the contact each deal names. The sequence stays the
+    deal's: its timeline, its `stopWhen`. A deal with no contact, or a contact with no
+    address, has the email skipped.
+  - **`{{relation.field}}` in a subject or body** prints a field of the related record:
+    `{{contact.name}}`.
+  - **Compose email on a record with no address of its own.** A deal's page offers
+    "Compose email" to the first related record that has an address (its contact). The
+    message is kept on the deal's timeline.
+  - The Workflows page shows an automation's `when` beside it. `crm:gen` checks the fields
+    and values each names. No table changes.
+
 ## 0.3.0
 
 ### Minor Changes
