@@ -284,16 +284,22 @@ export const runActionFn = createServerFn({ method: 'POST' })
 export const dashboardFn = createServerFn({ method: 'GET' }).handler(
   crmHandler('crm.dashboard', ({ user }) =>
     Effect.gen(function* () {
-      const [counts, activities, tasks] = yield* Effect.all(
+      const [counts, activities, tasks, pipeline] = yield* Effect.all(
         [
           records.countRecords(),
           records.recentActivities(12),
           workspace.listTasks({ assigneeId: user.id }),
+          workspace.pipelineSummary(user.id),
         ],
         { concurrency: 'unbounded' },
       )
 
-      return { counts, activities, tasks: tasks.filter((t) => !t.completedAt).slice(0, 8) }
+      return {
+        counts,
+        activities,
+        tasks: tasks.filter((t) => !t.completedAt).slice(0, 8),
+        pipeline,
+      }
     }),
   ),
 )

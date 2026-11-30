@@ -8,7 +8,7 @@ import { checkGuides } from './guides'
 import { inverseOf, linkEnds, linksTableName, reservedBy } from './links'
 import { DELIVERIES, type TagKind, TAGS } from './marketing'
 import { modelName, tableName } from './naming'
-import { durationPattern } from './sequences'
+import { durationPattern, fieldPath, fieldPathPattern, placeholderPattern } from './sequences'
 
 export { type CrmField, fieldSchema } from './field-types'
 
@@ -118,7 +118,10 @@ const campaignStepSchema = z.object({
   /** Delay before this step, relative to the previous one. */
   wait: z.string().regex(durationPattern, 'use a duration like "0m", "2h" or "3d"'),
   subject: z.string().min(1),
-  /** Plain text. `{{field}}` placeholders are replaced with the record's values. */
+  /**
+   * Plain text. `{{field}}` placeholders are replaced with the record's values,
+   * and `{{relation.field}}` with those of a record it is related to.
+   */
   body: z.string().min(1),
 })
 
@@ -126,8 +129,13 @@ const campaignSchema = z.object({
   label: z.string(),
   /** Object whose records can be enrolled. */
   object: ident,
-  /** An `email` field on that object holding the recipient address. */
-  emailField: ident,
+  /**
+   * An `email` field on that object holding the recipient address, or one on a
+   * record it is related to: `client.email` for the email of a deal's client.
+   */
+  emailField: z
+    .string()
+    .regex(fieldPathPattern, 'name an email field, or one of a related record ("client.email")'),
   /** Stop the campaign when any listed select field holds one of these values. */
   stopWhen: z.record(ident, z.array(z.string())).default({}),
   steps: z.array(campaignStepSchema).min(1).max(20),
@@ -291,8 +299,47 @@ const guideSchema = z.object({
   steps: z.array(guideStepSchema).min(1).max(8),
 })
 
+/**
+ * What Home puts in front of each person as they sign in, beside what it always
+ * shows. `create` names an object: Home gets a button that adds one. `pipeline`
+ * names the object people sell from, and Home shows each person their own open
+ * records by stage, what they are worth and how often they win.
+ */
+const homeSchema = z.object({
+  /** An object. Home shows a "New <record>" button for it, beside the greeting. */
+  create: ident.optional(),
+  /** The tile per object saying how many records there are. `false` leaves them off Home. */
+  counts: z.boolean().default(true),
+  pipeline: z
+    .object({
+      object: ident,
+      /** The `select` field that is a record's stage. */
+      stage: ident,
+      /** A `user` field: whose each record is. People see the records that name them. */
+      owner: ident,
+      /** Stage values that mean the record was won. */
+      won: z.array(z.string().min(1)).min(1),
+      /** Stage values that mean it was lost. Every stage that is neither is open. */
+      lost: z.array(z.string().min(1)).default([]),
+      /** A `currency` field to total. Without it, Home counts records only. */
+      value: ident.optional(),
+      /**
+       * A `date` field holding the day a record was won or lost. With it, the
+       * win rate is over the last 90 days; without it, over every record.
+       */
+      closed: ident.optional(),
+    })
+    .optional(),
+})
+
 const automationSchema = z.object({
   on: z.string().regex(/^[a-z][a-zA-Z0-9]*\.(created|updated|deleted)$/, 'e.g. "contacts.created"'),
+  /**
+   * Only run for records whose `select` fields hold one of these values:
+   * `{ "stage": ["lost"] }`. On `.updated` it runs when a record comes to hold
+   * them, not each time a record that already does is changed.
+   */
+  when: z.record(ident, z.array(z.string().min(1)).min(1)).optional(),
   run: runTarget,
 })
 
@@ -390,6 +437,11 @@ export const crmConfigSchema = z
         grantMinutes: z.number().int().min(1).max(10_080).optional(),
       })
       .optional(),
+    /**
+     * What Home shows each person beside the built-in sections: a button that
+     * adds a record, and their own pipeline. See docs/configuration.md#home.
+     */
+    home: homeSchema.optional(),
     automations: z.array(automationSchema).default([]),
     /** Email sequences: a few emails with waits between them, sent with Resend. */
     campaigns: z.record(ident, campaignSchema).default({}),
@@ -815,6 +867,112 @@ export const crmConfigSchema = z
           path: ['automations', i, 'on'],
           message: `unknown object "${objKey}"`,
         })
+
+        continue
+      }
+
+      for (const [field, values] of Object.entries(a.when ?? {})) {
+        const fields = cfg.objects[objKey]?.fields ?? {}
+        const f = Object.hasOwn(fields, field) ? fields[field] : undefined
+        const path = ['automations', i, 'when', field]
+
+        if (f?.type !== 'select') {
+          ctx.addIssue({
+            code: 'custom',
+            path,
+            message: `"${field}" must be a select field on ${objKey}`,
+          })
+
+          continue
+        }
+
+        for (const v of values) {
+          if (!f.options.some((o) => o.value === v)) {
+            ctx.addIssue({ code: 'custom', path, message: `"${v}" is not an option of ${field}` })
+          }
+        }
+      }
+    }
+
+    if (cfg.home?.create !== undefined && !objectKeys.has(cfg.home.create)) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['home', 'create'],
+        message: `unknown object "${cfg.home.create}"`,
+      })
+    }
+
+    if (cfg.home?.pipeline) {
+      const p = cfg.home.pipeline
+      const path = ['home', 'pipeline']
+      const obj = Object.hasOwn(cfg.objects, p.object) ? cfg.objects[p.object] : undefined
+
+      if (!obj) {
+        ctx.addIssue({
+          code: 'custom',
+          path: [...path, 'object'],
+          message: `unknown object "${p.object}"`,
+        })
+      } else {
+        const fieldOn = (key: string) =>
+          Object.hasOwn(obj.fields, key) ? obj.fields[key] : undefined
+
+        const expectType = (
+          key: 'stage' | 'owner' | 'value' | 'closed',
+          type: string,
+          a: string,
+        ) => {
+          const name = p[key]
+
+          if (name !== undefined && fieldOn(name)?.type !== type) {
+            ctx.addIssue({
+              code: 'custom',
+              path: [...path, key],
+              message: `"${name}" must be ${a} field on ${p.object}`,
+            })
+          }
+        }
+
+        expectType('stage', 'select', 'a select')
+        expectType('owner', 'user', 'a user')
+        expectType('value', 'currency', 'a currency')
+        expectType('closed', 'date', 'a date')
+
+        const stage = fieldOn(p.stage)
+
+        if (stage?.type === 'select') {
+          const stages = new Set(stage.options.map((o) => o.value))
+
+          for (const key of ['won', 'lost'] as const) {
+            for (const [i, value] of p[key].entries()) {
+              if (!stages.has(value)) {
+                ctx.addIssue({
+                  code: 'custom',
+                  path: [...path, key, i],
+                  message: `"${value}" is not an option of ${p.object}.${p.stage}`,
+                })
+              }
+            }
+          }
+
+          const both = p.won.find((value) => p.lost.includes(value))
+
+          if (both !== undefined) {
+            ctx.addIssue({
+              code: 'custom',
+              path: [...path, 'lost'],
+              message: `"${both}" can't be both won and lost`,
+            })
+          }
+
+          if (stage.options.every((o) => p.won.includes(o.value) || p.lost.includes(o.value))) {
+            ctx.addIssue({
+              code: 'custom',
+              path,
+              message: `every stage of ${p.object}.${p.stage} is won or lost: leave at least one open`,
+            })
+          }
+        }
       }
     }
 
@@ -865,11 +1023,24 @@ export const crmConfigSchema = z
         continue
       }
 
-      if (obj.fields[c.emailField]?.type !== 'email') {
+      // A field of the campaign's object, or of the object one of its relations points to.
+      const fieldAt = (at: string) => {
+        const { relation, field } = fieldPath(at)
+
+        if (relation === undefined) {
+          return Object.hasOwn(obj.fields, field) ? obj.fields[field] : undefined
+        }
+
+        const via = Object.hasOwn(obj.fields, relation) ? obj.fields[relation] : undefined
+        const fields = via?.type === 'relation' ? cfg.objects[via.to]?.fields : undefined
+        return fields && Object.hasOwn(fields, field) ? fields[field] : undefined
+      }
+
+      if (fieldAt(c.emailField)?.type !== 'email') {
         ctx.addIssue({
           code: 'custom',
           path: [...path, 'emailField'],
-          message: `"${c.emailField}" must be an email field on ${c.object}`,
+          message: `"${c.emailField}" must be an email field on ${c.object}, or on a record it is related to ("contact.email")`,
         })
       }
 
@@ -910,8 +1081,8 @@ export const crmConfigSchema = z
 
         ids.add(step.id)
 
-        for (const m of `${step.subject} ${step.body}`.matchAll(/\{\{\s*([a-zA-Z0-9]+)\s*\}\}/g)) {
-          if (!Object.hasOwn(obj.fields, m[1] ?? '') && m[1] !== 'unsubscribeUrl') {
+        for (const m of `${step.subject} ${step.body}`.matchAll(placeholderPattern)) {
+          if (!fieldAt(m[1] ?? '') && m[1] !== 'unsubscribeUrl') {
             ctx.addIssue({
               code: 'custom',
               path: [...path, 'steps', i],
@@ -988,5 +1159,6 @@ export type CrmView = CrmObject['views'][number]
 export type CrmAction = CrmObject['actions'][number]
 export type CrmCampaign = CrmConfig['campaigns'][string]
 export type CrmMarketing = NonNullable<CrmConfig['marketing']>
+export type CrmHomePipeline = NonNullable<NonNullable<CrmConfig['home']>['pipeline']>
 
 export { fieldLabel, modelName, SYSTEM_FIELDS } from './naming'

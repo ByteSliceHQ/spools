@@ -8,13 +8,14 @@ import {
   type PersonActivity,
   RANGE_PRESETS,
 } from '../crm/activity'
+import { winRate } from '../crm/home'
 import { fieldLabel } from '../crm/naming'
 import { ObjectIcon } from '../crm/ui/icons'
 import { Avatar, Button, cx, inputClass } from '../crm/ui/kit'
 import { objectIndex, TopBar } from '../crm/ui/shell'
 import { useCrmConfig } from '../crm/ui/use-crm'
 import { DEFAULT_RANGE, rangeChoice, rangeOf } from '../pages/reports'
-import { activityReportCsvFn } from '../server/workspace.functions'
+import { activityReportCsvFn, type reportsFn } from '../server/workspace.functions'
 
 const route = getRouteApi('/_crm/reports')
 
@@ -199,8 +200,117 @@ function TeamActivity({ rows, truncated }: { rows: PersonActivity[]; truncated: 
   )
 }
 
+/** A win rate as it is shown: a percentage, or a dash when nothing has closed. */
+const rate = (won: number, lost: number) => {
+  const share = winRate(won, lost)
+  return share === null ? '\u2013' : `${share}%`
+}
+
+type PipelineReport = NonNullable<Awaited<ReturnType<typeof reportsFn>>['pipeline']>
+
+/** Each person's open pipeline and how often they win (`home.pipeline` in the config). */
+function PipelineByPerson({ report }: { report: PipelineReport }) {
+  const config = useCrmConfig()
+  const pipeline = config.home?.pipeline
+  const obj = pipeline ? config.objects[pipeline.object] : undefined
+
+  if (!pipeline || !obj) {
+    return null
+  }
+
+  const valueDef = pipeline.value ? obj.fields[pipeline.value] : undefined
+
+  const money = (n: number) =>
+    new Intl.NumberFormat(undefined, {
+      style: 'currency',
+      currency: valueDef?.type === 'currency' ? valueDef.currency : 'USD',
+      maximumFractionDigits: 0,
+    }).format(n)
+
+  const sum = (key: 'open' | 'total' | 'won' | 'lost') =>
+    report.rows.reduce((n, r) => n + r[key], 0)
+
+  const cell = 'border-c-line border-b px-4 py-2 text-right'
+  const head = 'border-c-line border-y px-4 py-2 text-right font-medium'
+
+  return (
+    <section
+      className="border-c-line bg-c-raised rounded-xl border lg:col-span-2"
+      aria-label="Pipeline by person"
+      data-guide="report-pipeline"
+    >
+      <header className="flex flex-wrap items-center gap-2 p-4 pb-3">
+        <ObjectIcon icon={obj.icon} index={objectIndex(config, pipeline.object)} size="sm" />
+        <h2 className="font-medium">
+          {obj.labelPlural} by{' '}
+          {fieldLabel(pipeline.owner, obj.fields[pipeline.owner]).toLowerCase()}
+        </h2>
+        <span className="text-c-fg3">
+          {report.days === null
+            ? 'Won and lost over all time'
+            : `Won and lost in the last ${report.days} days`}
+        </span>
+      </header>
+      <div className="overflow-x-auto">
+        <table className="w-full border-separate border-spacing-0 tabular-nums">
+          <thead>
+            <tr className="text-c-fg2 text-left text-xs">
+              <th className="border-c-line border-y px-4 py-2 font-medium">Person</th>
+              <th className={head}>Open</th>
+              {pipeline.value && <th className={head}>Open value</th>}
+              <th className={head}>Won</th>
+              <th className={head}>Lost</th>
+              <th className={head}>Win rate</th>
+            </tr>
+          </thead>
+          <tbody>
+            {report.rows.map((r) => (
+              <tr key={r.id}>
+                <td className="border-c-line border-b px-4 py-2">
+                  <span className="flex items-center gap-2">
+                    <Avatar name={r.name} size="sm" />
+                    <span className="truncate">{r.name}</span>
+                  </span>
+                </td>
+                <td className={cx(cell, r.open === 0 && 'text-c-fg3')}>
+                  {r.open.toLocaleString()}
+                </td>
+                {pipeline.value && (
+                  <td className={cx(cell, r.total === 0 && 'text-c-fg3')}>{money(r.total)}</td>
+                )}
+                <td className={cx(cell, r.won === 0 && 'text-c-fg3')}>{r.won.toLocaleString()}</td>
+                <td className={cx(cell, r.lost === 0 && 'text-c-fg3')}>
+                  {r.lost.toLocaleString()}
+                </td>
+                <td className={cx(cell, 'font-medium')}>{rate(r.won, r.lost)}</td>
+              </tr>
+            ))}
+          </tbody>
+          <tfoot>
+            <tr className="font-medium">
+              <td className="px-4 py-2.5">Total</td>
+              <td className="px-4 py-2.5 text-right">{sum('open').toLocaleString()}</td>
+              {pipeline.value && <td className="px-4 py-2.5 text-right">{money(sum('total'))}</td>}
+              <td className="px-4 py-2.5 text-right">{sum('won').toLocaleString()}</td>
+              <td className="px-4 py-2.5 text-right">{sum('lost').toLocaleString()}</td>
+              <td className="px-4 py-2.5 text-right">{rate(sum('won'), sum('lost'))}</td>
+            </tr>
+          </tfoot>
+        </table>
+      </div>
+      {(report.rows.length === 0 || report.truncated) && (
+        <p className="border-c-line text-c-fg3 border-t px-4 py-3">
+          {report.truncated
+            ? `There are more ${obj.labelPlural.toLowerCase()} than one report can count: these figures cover the newest of them.`
+            : `No ${obj.labelPlural.toLowerCase()} to count yet.`}
+        </p>
+      )}
+    </section>
+  )
+}
+
 export function Reports(): ReactNode {
-  const { breakdowns, created, activity } = route.useLoaderData()
+  const { breakdowns, created, pipeline, activity } = route.useLoaderData()
   const config = useCrmConfig()
 
   return (
@@ -208,6 +318,7 @@ export function Reports(): ReactNode {
       <TopBar icon={<BarChart3 className="text-c-fg2 size-3.5" />} title="Reports" />
       <div className="min-h-0 flex-1 overflow-y-auto p-3">
         <div className="mx-auto grid max-w-6xl grid-cols-1 gap-3 lg:grid-cols-2">
+          {pipeline && <PipelineByPerson report={pipeline} />}
           <TeamActivity rows={activity.rows} truncated={activity.truncated} />
           {created.map(({ objectKey, weeks }, i) => {
             const obj = config.objects[objectKey]

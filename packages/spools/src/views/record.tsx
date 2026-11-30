@@ -20,7 +20,7 @@ import { z } from 'zod'
 import type { LoggableKind } from '../crm/activity'
 import { idsKey } from '../crm/links'
 import { fieldLabel } from '../crm/naming'
-import { FieldValue } from '../crm/ui/fields'
+import { FieldValue, relatedSchema } from '../crm/ui/fields'
 import { FileBrowser } from '../crm/ui/files'
 import { fieldTypeIcons } from '../crm/ui/icons'
 import { InlineField } from '../crm/ui/inline-field'
@@ -168,13 +168,28 @@ export function RecordPage(): ReactNode {
   const title = titleOf(record[obj.titleField], 'Untitled')
   const link = { objectKey: object, recordId: id, title }
 
-  // The first email field with an address in it: where "Send email" writes to.
-  const email = Object.keys(obj.fields)
-    .flatMap((key) => {
-      const address = obj.fields[key]?.type === 'email' ? emailAddress.safeParse(record[key]) : null
-      return address?.success ? [{ field: key, to: address.data }] : []
-    })
-    .at(0)
+  // The first email field with an address in it: where "Send email" writes to. A record with
+  // no address of its own (a deal) writes to the first related record that has one (its client).
+  const own = Object.keys(obj.fields).flatMap((key) => {
+    const address = obj.fields[key]?.type === 'email' ? emailAddress.safeParse(record[key]) : null
+    return address?.success ? [{ field: key, to: address.data }] : []
+  })
+
+  const email =
+    own.at(0) ??
+    Object.entries(obj.fields)
+      .flatMap(([key, field]) => {
+        const other = field.type === 'relation' ? config.objects[field.to] : undefined
+        const held = relatedSchema.safeParse(record[key]).data
+
+        return Object.keys(other?.fields ?? {}).flatMap((name) => {
+          const address =
+            other?.fields[name]?.type === 'email' ? emailAddress.safeParse(held?.[name]) : null
+
+          return address?.success ? [{ field: `${key}.${name}`, to: address.data }] : []
+        })
+      })
+      .at(0)
 
   const emails = activities.filter((a) => a.kind === 'email')
   const openTasks = tasks.filter((t) => !t.completedAt)

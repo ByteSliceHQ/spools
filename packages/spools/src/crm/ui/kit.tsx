@@ -120,6 +120,22 @@ export function Kbd({ children }: { children: ReactNode }) {
   )
 }
 
+const dotColors = new Map([
+  ['gray', 'bg-zinc-400'],
+  ['red', 'bg-red-500'],
+  ['orange', 'bg-orange-500'],
+  ['amber', 'bg-amber-500'],
+  ['green', 'bg-green-500'],
+  ['teal', 'bg-teal-500'],
+  ['blue', 'bg-blue-500'],
+  ['indigo', 'bg-indigo-500'],
+  ['purple', 'bg-purple-500'],
+  ['pink', 'bg-pink-500'],
+])
+
+/** The solid colour of a select option, for the dot beside its name. Gray when it has none. */
+export const dotColor = (color?: string) => dotColors.get(color ?? 'gray') ?? 'bg-zinc-400'
+
 /** A count next to a tab or heading. */
 export function Count({ children }: { children: ReactNode }) {
   return (

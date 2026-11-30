@@ -3,13 +3,14 @@ import { z } from 'zod'
 
 import type { CrmCampaign } from '../crm/config-schema'
 import type { Actor } from '../crm/extensions'
-import { dueAt, stepAfter } from '../crm/sequences'
+import { dueAt, fieldPath, stepAfter } from '../crm/sequences'
 import { isSuppressed, renderTemplate, textToHtml, unsubscribeUrl } from './email'
 import {
   addActivity,
   type CrmRecord,
   type CrmValue,
   getRecord,
+  relatedField,
   relatedRecord,
   valueText,
 } from './records'
@@ -98,7 +99,12 @@ const checkStep = Effect.fn('campaigns.checkStep')(function* (
   }
 
   // These can change before the next email is due, so only this one is skipped.
-  const to = address.safeParse(record[campaign.emailField]).data
+  // The record's own address, or that of the record it is related to (`client.email`).
+  const { relation, field } = fieldPath(campaign.emailField)
+
+  const to = address.safeParse(
+    relation === undefined ? record[field] : relatedField(record[relation], field),
+  ).data
 
   if (to === undefined || !to.includes('@')) {
     return { skip: 'no email address' }
@@ -141,9 +147,9 @@ export function templateValues(
   record: CrmRecord,
   zone?: string,
 ): Record<string, string> {
-  const { fields } = getObject(objectKey)
+  const own = getObject(objectKey).fields
 
-  const show = (key: string, value: CrmValue): string => {
+  const show = (fields: typeof own, key: string, value: CrmValue): string => {
     if (value === null || value === undefined) {
       return ''
     }
@@ -200,7 +206,26 @@ export function templateValues(
     return valueText(value)
   }
 
-  return Object.fromEntries(Object.entries(record).map(([key, value]) => [key, show(key, value)]))
+  const values = Object.fromEntries(
+    Object.entries(record).map(([key, value]) => [key, show(own, key, value)]),
+  )
+
+  // `{{client.firstName}}`: the fields of each record this one is related to.
+  for (const [key, field] of Object.entries(own)) {
+    const related = field.type === 'relation' ? relatedRecord(record[key]) : undefined
+
+    if (!related || field.type !== 'relation') {
+      continue
+    }
+
+    const theirs = getObject(field.to).fields
+
+    for (const [name, value] of Object.entries(related)) {
+      values[`${key}.${name}`] = show(theirs, name, value)
+    }
+  }
+
+  return values
 }
 
 /**

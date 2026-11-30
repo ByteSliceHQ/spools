@@ -2,6 +2,7 @@ import { getRouteApi, Link } from '@tanstack/react-router'
 import { ArrowRight, Mail, MousePointerClick, Workflow, Zap } from 'lucide-react'
 import type { ReactNode } from 'react'
 
+import { fieldLabel } from '../crm/naming'
 import { Avatar, Count, cx, relativeTime } from '../crm/ui/kit'
 import { TopBar } from '../crm/ui/shell'
 import { useCrmConfig } from '../crm/ui/use-crm'
@@ -58,6 +59,17 @@ export function Workflows(): ReactNode {
   const config = useCrmConfig()
   const objectLabel = (key: string) => config.objects[key]?.label.toLowerCase() ?? key
 
+  /** An automation's `when` in words: "stage is Lost or Stalled". */
+  const describeWhen = (objectKey: string, when?: Record<string, string[]>) =>
+    Object.entries(when ?? {})
+      .map(([key, values]) => {
+        const field = config.objects[objectKey]?.fields[key]
+        const options = field?.type === 'select' ? field.options : []
+        const labels = values.map((v) => options.find((o) => o.value === v)?.label ?? v)
+        return `${fieldLabel(key, field).toLowerCase()} is ${labels.join(' or ')}`
+      })
+      .join(', ')
+
   return (
     <>
       <TopBar icon={<Workflow className="text-c-fg2 size-3.5" />} title="Workflows" />
@@ -96,14 +108,16 @@ export function Workflows(): ReactNode {
               {data.automations.map((a) => {
                 const [objectKey = '', event = ''] = a.on.split('.')
                 const target = describeTarget(a.run)
+                const only = describeWhen(objectKey, a.when)
                 return (
                   <div
-                    key={`${a.on}:${a.run}`}
+                    key={`${a.on}:${a.run}:${only}`}
                     className="border-c-line flex h-10 items-center gap-2 border-b px-3 last:border-b-0"
                   >
                     <Zap className="size-3.5 shrink-0 text-amber-500" />
                     <span className="truncate">
                       When a {objectLabel(objectKey)} is {event}
+                      {only && <span className="text-c-fg2"> and {only}</span>}
                     </span>
                     <ArrowRight className="text-c-fg3 size-3 shrink-0" />
                     <span className="truncate font-medium">{target.name}</span>

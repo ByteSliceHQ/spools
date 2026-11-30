@@ -2,6 +2,7 @@ import { createHmac, timingSafeEqual } from 'node:crypto'
 
 import { Effect } from 'effect'
 
+import { placeholderPattern } from '../crm/sequences'
 import * as config from './runtime/config'
 import { Invalid } from './runtime/errors'
 import { Store } from './store/store'
@@ -26,12 +27,12 @@ const escapeHtml = (s: string) =>
   )
 
 /**
- * Replace `{{field}}` with values; missing values become an empty string. Only
+ * Replace `{{field}}` and `{{relation.field}}` with values; missing values become an empty string. Only
  * the values' own keys count: `{{constructor}}` is a missing value, not the
  * text of a built-in function.
  */
 export function renderTemplate(template: string, values: Readonly<Record<string, string>>): string {
-  return template.replace(/\{\{\s*([a-zA-Z0-9]+)\s*\}\}/g, (_, key: string) =>
+  return template.replace(placeholderPattern, (_, key: string) =>
     Object.hasOwn(values, key) ? (values[key] ?? '') : '',
   )
 }

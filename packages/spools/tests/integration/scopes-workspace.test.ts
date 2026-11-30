@@ -67,6 +67,19 @@ test('CSV import: rows take the active scope, and a row for another scope is ref
   }
 })
 
+test('the pipeline on Home counts the scope alone', async () => {
+  // No deal names anyone, so each person is shown the whole team's: the team they may read.
+  const figures = async (who: 'nora' | 'sam' | 'hana', wanted?: null) => {
+    const summary = await as(who, workspace.pipelineSummary(people[who].id), wanted)
+
+    return summary && [summary.whose, summary.count, summary.total, summary.won]
+  }
+
+  expect(await figures('nora')).toEqual(['everyone', 1, 1000, 0])
+  expect(await figures('sam')).toEqual(['everyone', 0, 0, 2])
+  expect(await figures('hana', null)).toEqual(['everyone', 1, 1000, 2])
+})
+
 test('reports break down the scope alone', async () => {
   const stages = async (who: 'nora' | 'hana', wanted?: null) => {
     const { breakdowns } = await as(who, workspace.buildReports(), wanted)

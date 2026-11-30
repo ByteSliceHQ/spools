@@ -9,13 +9,16 @@ import {
   type PersonActivity,
   summariseActivity,
 } from '../crm/activity'
-import type { Filters, Sort } from '../crm/filters'
+import { addDays, type Condition, type Filters, type Sort, todayIn } from '../crm/filters'
+import { OPEN_PIPELINE_LIMIT, summariseByOwner, summariseOpen, WIN_RATE_DAYS } from '../crm/home'
 import { LINKS_EXPORT, LINKS_SEPARATOR } from '../crm/links'
 import { hasProbabilities, weighted } from '../crm/options'
+import { fieldPath } from '../crm/sequences'
 import { textToHtml } from './email'
 import { sendFromMailbox } from './mailbox'
 import {
   addActivity,
+  countMatching,
   type CrmValue,
   emailSummary,
   getRecord,
@@ -323,7 +326,7 @@ export const logActivity = (input: LogActivityInput, user: { id: string; name: s
 export type RecordEmailInput = {
   objectKey: string
   recordId: string
-  /** The email field of the record the message goes to. */
+  /** The email field the message goes to: the record's own, or a related record's (`client.email`). */
   field: string
   subject: string
   body: string
@@ -346,8 +349,16 @@ export const sendRecordEmail = Effect.fn('workspace.sendRecordEmail')(function* 
   user: CrmUser,
 ) {
   const obj = getObject(input.objectKey)
+  // The record's own address, or that of a record it is related to (`client.email` on a deal).
+  const { relation, field } = fieldPath(input.field)
 
-  if (obj.fields[input.field]?.type !== 'email') {
+  const via =
+    relation !== undefined && Object.hasOwn(obj.fields, relation) ? obj.fields[relation] : undefined
+
+  const holder =
+    relation === undefined ? obj : via?.type === 'relation' ? getObject(via.to) : undefined
+
+  if (!holder || !Object.hasOwn(holder.fields, field) || holder.fields[field]?.type !== 'email') {
     return yield* new Invalid({ message: 'Not an email field' })
   }
 
@@ -359,7 +370,10 @@ export const sendRecordEmail = Effect.fn('workspace.sendRecordEmail')(function* 
 
   // Before any mailbox or provider is asked for anything.
   yield* mustWrite(input.objectKey, record)
-  const to = emailAddress.safeParse(record[input.field]).data
+
+  const to = emailAddress.safeParse(
+    relation === undefined ? record[field] : relatedField(record[relation], field),
+  ).data
 
   if (to === undefined || !to.includes('@')) {
     return yield* new Invalid({ message: 'This record has no email address' })
@@ -531,13 +545,50 @@ const weekStart = (d: Date) => {
   return day.toISOString().slice(0, 10)
 }
 
-/** One breakdown per select field, plus records created per week, for every object. */
-export const buildReports = Effect.fn('workspace.buildReports')(function* () {
+/** A stored value as text, and an empty field as no text at all (`valueText` writes "null"). */
+const textOrNone = (value: CrmValue): string =>
+  value === null || value === undefined ? '' : valueText(value)
+
+/** A stored date as its day, YYYY-MM-DD; empty when there is none. */
+const dayOf = (value: CrmValue): string =>
+  value instanceof Date ? value.toISOString().slice(0, 10) : textOrNone(value).slice(0, 10)
+
+/**
+ * One breakdown per select field, plus records created per week, for every
+ * object. With `home.pipeline` in the config, also the pipeline per person:
+ * `users` are the teammates to name them by.
+ */
+export const buildReports = Effect.fn('workspace.buildReports')(function* (
+  users: readonly { id: string; name: string }[] = [],
+) {
   const breakdowns: Breakdown[] = []
   const created: { objectKey: string; weeks: { week: string; count: number }[] }[] = []
+  const selling = crmConfig().home?.pipeline
+  let pipeline = null
 
   for (const [objectKey, obj] of Object.entries(crmConfig().objects)) {
     const rows = yield* allRows(objectKey)
+
+    if (selling?.object === objectKey) {
+      const { stage, owner, value, closed } = selling
+
+      pipeline = {
+        /** How many days back won and lost reach; null when they count every record. */
+        days: closed ? WIN_RATE_DAYS : null,
+        truncated: rows.length >= REPORT_ROW_LIMIT,
+        rows: summariseByOwner(
+          rows.map((r) => ({
+            owner: textOrNone(r[owner]),
+            stage: textOrNone(r[stage]),
+            value: value ? Number(r[value]) || 0 : 0,
+            closedOn: closed ? dayOf(r[closed]) : '',
+          })),
+          selling,
+          users,
+          closed ? addDays(todayIn(crmConfig().app.timezone), -WIN_RATE_DAYS) : undefined,
+        ),
+      }
+    }
 
     const valueField =
       Object.keys(obj.fields).find((k) => obj.fields[k]?.type === 'currency') ?? null
@@ -592,7 +643,95 @@ export const buildReports = Effect.fn('workspace.buildReports')(function* () {
     })
   }
 
-  return { breakdowns, created }
+  return { breakdowns, created, pipeline }
+})
+
+// ── Home ────────────────────────────────────────────────────────────────────
+
+/**
+ * The pipeline Home shows someone (`home.pipeline`): their open records by
+ * stage, and how many they won and lost. Someone no record names (an owner, a
+ * bookkeeper) is shown everyone's. Null in a Spool whose config has no
+ * `home.pipeline`.
+ */
+export const pipelineSummary = Effect.fn('workspace.pipelineSummary')(function* (userId: string) {
+  const pipeline = crmConfig().home?.pipeline
+
+  if (!pipeline) {
+    return null
+  }
+
+  const { object: objectKey, stage, owner, value, closed, won, lost } = pipeline
+  const stageField = getObject(objectKey).fields[stage]
+
+  // The config is checked as it loads: this only tells the compiler what it found.
+  if (stageField?.type !== 'select') {
+    return null
+  }
+
+  const mine = { [owner]: userId }
+
+  const whose: 'mine' | 'everyone' =
+    (yield* countMatching({ objectKey, where: mine })) > 0 ? 'mine' : 'everyone'
+
+  const where = whose === 'mine' ? mine : undefined
+  const within: Condition[] = closed ? [{ field: closed, op: 'inLast', value: WIN_RATE_DAYS }] : []
+
+  const closedAt = (stages: string[]) =>
+    stages.length === 0
+      ? Effect.succeed(0)
+      : countMatching({
+          objectKey,
+          where,
+          filters: [[{ field: stage, op: 'in', value: stages }, ...within]],
+        })
+
+  const open = Effect.gen(function* () {
+    const rows = []
+
+    for (let offset = 0; offset < OPEN_PIPELINE_LIMIT; offset += 500) {
+      const page = yield* listRecords({
+        objectKey,
+        where,
+        filters: [[{ field: stage, op: 'notIn', value: [...won, ...lost] }]],
+        fields: value ? [stage, value] : [stage],
+        relations: 'none',
+        limit: 500,
+        offset,
+      })
+
+      rows.push(...page)
+
+      if (page.length < 500) {
+        return { rows, truncated: false }
+      }
+    }
+
+    return { rows, truncated: true }
+  })
+
+  const [{ rows, truncated }, wonCount, lostCount] = yield* Effect.all(
+    [open, closedAt(won), closedAt(lost)],
+    { concurrency: 'unbounded' },
+  )
+
+  return {
+    ...summariseOpen(
+      stageField.options,
+      rows.map((r) => ({
+        stage: textOrNone(r[stage]),
+        value: value ? Number(r[value]) || 0 : 0,
+      })),
+    ),
+    /** Whose records these are: the person's own, or everyone's when none name them. */
+    whose,
+    won: wonCount,
+    lost: lostCount,
+    /** How many days back `won` and `lost` reach; null when they count every record. */
+    days: closed ? WIN_RATE_DAYS : null,
+    /** There are more open records than were read: the figures cover the first of them. */
+    truncated,
+  }
 })
 
 // ── CSV ─────────────────────────────────────────────────────────────────────

@@ -1,8 +1,9 @@
 import { Cause, Effect } from 'effect'
 
 import type { RunContext, RunResult, RunTargetHandler } from '../crm/extensions'
+import { automationRuns } from '../crm/sequences'
 import { enroll } from './campaigns'
-import { addActivity } from './records'
+import { addActivity, type CrmRecord, valueText } from './records'
 import { Agents } from './runtime/agents'
 import { runServer } from './runtime/app'
 import { fromHook, Invalid } from './runtime/errors'
@@ -160,13 +161,33 @@ export function validateRunTargets(): string[] {
   return problems
 }
 
-/** Fire automations for a record event. Failures are logged, never passed to the caller. */
+/** A record's fields as text, to compare with the values an automation's `when` names. */
+const asText = (record: CrmRecord) =>
+  Object.fromEntries(
+    Object.entries(record).map(([key, value]) => [
+      key,
+      // An empty field is no text: `valueText` would write it as "null".
+      value === null || value === undefined ? '' : valueText(value),
+    ]),
+  )
+
+/**
+ * Fire automations for a record event. `previous` is the record before an
+ * update: an automation with a `when` runs only when the record comes to hold
+ * what it asks. Failures are logged, never passed to the caller.
+ */
 export const fireAutomations = Effect.fn('actions.fireAutomations')(function* (
   event: 'created' | 'updated' | 'deleted',
   ctx: Omit<RunContext, 'trigger'>,
+  previous?: CrmRecord,
 ) {
   const on = `${ctx.objectKey}.${event}`
-  const matches = crmConfig().automations.filter((a) => a.on === on)
+  const now = asText(ctx.record)
+  const before = event === 'updated' && previous ? asText(previous) : undefined
+
+  const matches = crmConfig().automations.filter(
+    (a) => a.on === on && automationRuns(a.when, now, before),
+  )
 
   yield* Effect.forEach(
     matches,

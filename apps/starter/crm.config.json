@@ -279,6 +279,18 @@
       }
     }
   },
+  "home": {
+    "create": "deals",
+    "pipeline": {
+      "object": "deals",
+      "stage": "stage",
+      "owner": "owner",
+      "won": ["won"],
+      "lost": ["lost"],
+      "value": "value",
+      "closed": "closeDate"
+    }
+  },
   "automations": [
     {
       "on": "contacts.created",

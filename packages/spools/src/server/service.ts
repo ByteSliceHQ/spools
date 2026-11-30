@@ -300,7 +300,7 @@ export const updateRecord = Effect.fn('service.updateRecord')(function* (
     hooks().afterUpdate?.({ objectKey, record, previous, actor }),
   )
 
-  yield* fireAutomations('updated', { objectKey, record, actor })
+  yield* fireAutomations('updated', { objectKey, record, actor }, previous)
   return record
 })
 

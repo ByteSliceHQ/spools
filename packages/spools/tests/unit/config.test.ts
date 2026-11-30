@@ -222,6 +222,168 @@ describe('config schema', () => {
     expect(issues(noVersion).length).toBeGreaterThan(0)
   })
 
+  describe('sequences from a related record, and automations for some records only', () => {
+    const withContacts = () => {
+      const cfg = structuredClone(base) as any
+
+      cfg.objects.contacts = {
+        label: 'Contact',
+        labelPlural: 'Contacts',
+        titleField: 'name',
+        fields: { name: { type: 'text' }, email: { type: 'email' } },
+        views: [{ id: 'all', label: 'All', type: 'table', columns: ['name'] }],
+      }
+
+      cfg.objects.companies.fields.contact = { type: 'relation', to: 'contacts' }
+
+      cfg.objects.companies.fields.stage = {
+        type: 'select',
+        options: [{ value: 'open' }, { value: 'lost' }],
+      }
+
+      return cfg
+    }
+
+    const campaign = (emailField: string, body = 'Hello {{contact.name}} at {{name}}') => ({
+      label: 'Win back',
+      object: 'companies',
+      emailField,
+      steps: [{ id: 'one', wait: '0m', subject: 'Hi', body }],
+    })
+
+    test("a campaign may write to a related record's email, and print its fields", () => {
+      const cfg = withContacts()
+      cfg.campaigns = { winBack: campaign('contact.email') }
+      expect(issues(cfg)).toEqual([])
+    })
+
+    test('the related field must be an email field that exists', () => {
+      for (const emailField of ['contact.name', 'contact.nope', 'nope.email', 'name.email']) {
+        const cfg = withContacts()
+        cfg.campaigns = { winBack: campaign(emailField) }
+        expect(issues(cfg).join()).toContain(`"${emailField}" must be an email field`)
+      }
+
+      const deep = withContacts()
+      deep.campaigns = { winBack: campaign('contact.company.email') }
+      expect(issues(deep).join()).toContain('name an email field')
+    })
+
+    test('a placeholder for a related field must name one', () => {
+      const cfg = withContacts()
+      cfg.campaigns = { winBack: campaign('contact.email', 'Hello {{contact.nope}}') }
+      expect(issues(cfg).join()).toContain('unknown placeholder {{contact.nope}}')
+    })
+
+    test('an automation may be for records at some values of a select', () => {
+      const cfg = withContacts()
+      cfg.campaigns = { winBack: campaign('contact.email') }
+
+      cfg.automations = [
+        { on: 'companies.updated', when: { stage: ['lost'] }, run: 'campaign:winBack' },
+      ]
+
+      expect(issues(cfg)).toEqual([])
+
+      cfg.automations = [
+        { on: 'companies.updated', when: { stage: ['gone'] }, run: 'campaign:winBack' },
+        { on: 'companies.updated', when: { name: ['x'] }, run: 'campaign:winBack' },
+      ]
+
+      const msgs = issues(cfg).join()
+      expect(msgs).toContain('"gone" is not an option of stage')
+      expect(msgs).toContain('"name" must be a select field on companies')
+    })
+  })
+
+  describe('home', () => {
+    const withDeals = (pipeline: Record<string, unknown>, create?: string) => {
+      const cfg = structuredClone(base) as any
+
+      cfg.objects.deals = {
+        label: 'Deal',
+        labelPlural: 'Deals',
+        titleField: 'title',
+        fields: {
+          title: { type: 'text' },
+          amount: { type: 'currency' },
+          stage: {
+            type: 'select',
+            options: [{ value: 'open' }, { value: 'won' }, { value: 'lost' }],
+          },
+          designer: { type: 'user' },
+          closedOn: { type: 'date' },
+        },
+        views: [{ id: 'all', label: 'All', type: 'table', columns: ['title'] }],
+      }
+
+      cfg.home = { create, pipeline }
+      return cfg
+    }
+
+    const pipeline = {
+      object: 'deals',
+      stage: 'stage',
+      owner: 'designer',
+      won: ['won'],
+      lost: ['lost'],
+      value: 'amount',
+      closed: 'closedOn',
+    }
+
+    test('takes a pipeline and an object to add, and neither is required', () => {
+      expect(issues(withDeals(pipeline, 'deals'))).toEqual([])
+      expect(issues({ ...base, home: {} })).toEqual([])
+      expect(crmConfigSchema.parse({ ...base, home: {} }).home?.counts).toBe(true)
+      expect(crmConfigSchema.parse({ ...base, home: { counts: false } }).home?.counts).toBe(false)
+
+      expect(
+        issues(withDeals({ object: 'deals', stage: 'stage', owner: 'designer', won: ['won'] })),
+      ).toEqual([])
+    })
+
+    test('the objects it names must exist', () => {
+      expect(issues({ ...base, home: { create: 'nope' } }).join()).toContain(
+        'unknown object "nope"',
+      )
+
+      expect(issues(withDeals({ ...pipeline, object: 'nope' })).join()).toContain(
+        'unknown object "nope"',
+      )
+    })
+
+    test('each field must be of the type it is read as', () => {
+      const msgs = issues(
+        withDeals({
+          ...pipeline,
+          stage: 'title',
+          owner: 'stage',
+          value: 'title',
+          closed: 'missing',
+        }),
+      ).join()
+
+      expect(msgs).toContain('"title" must be a select field on deals')
+      expect(msgs).toContain('"stage" must be a user field on deals')
+      expect(msgs).toContain('"title" must be a currency field on deals')
+      expect(msgs).toContain('"missing" must be a date field on deals')
+    })
+
+    test('won and lost must be stages, different ones, and leave one open', () => {
+      expect(issues(withDeals({ ...pipeline, won: ['signed'] })).join()).toContain(
+        '"signed" is not an option of deals.stage',
+      )
+
+      expect(issues(withDeals({ ...pipeline, lost: ['won'] })).join()).toContain(
+        `"won" can't be both won and lost`,
+      )
+
+      expect(issues(withDeals({ ...pipeline, won: ['won', 'open'] })).join()).toContain(
+        'leave at least one open',
+      )
+    })
+  })
+
   test('run targets must look like <kind>:<name>, and campaigns must exist', () => {
     const cfg = structuredClone(base) as any
 

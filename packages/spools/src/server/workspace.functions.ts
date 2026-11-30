@@ -452,7 +452,11 @@ export const toggleFavoriteFn = createServerFn({ method: 'POST' })
 // ── Reports ─────────────────────────────────────────────────────────────────
 
 export const reportsFn = createServerFn({ method: 'GET' }).handler(
-  crmHandler('workspace.reports', () => workspace.buildReports()),
+  crmHandler('workspace.reports', () =>
+    Effect.gen(function* () {
+      return yield* workspace.buildReports(yield* (yield* Users).team)
+    }),
+  ),
 )
 
 // ── Logged activities and the activity report ───────────────────────────────

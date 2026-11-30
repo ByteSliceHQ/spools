@@ -12,6 +12,18 @@ Add an action with `"run": "campaign:<key>"` to the campaign's object, or an
 automation such as `{ "on": "contacts.created", "run": "campaign:onboarding" }`.
 A record can be enrolled in a campaign only once; repeat clicks do nothing.
 
+To start a sequence when a record reaches a stage, give the automation a `when`.
+It runs when a record comes to hold one of the values, not on every later edit:
+
+```json
+{ "on": "deals.updated", "when": { "stage": ["lost"] }, "run": "campaign:winBack" }
+```
+
+A sequence on a record that has no address of its own writes to a related one:
+`"object": "deals", "emailField": "contact.email"` emails the contact a deal names,
+and `{{contact.name}}` prints that contact's name. A deal with no contact, or a
+contact with no address, has that email skipped and noted on its timeline.
+
 Every enrollment, send and skip is written to the record's activity timeline.
 
 ## With record scopes

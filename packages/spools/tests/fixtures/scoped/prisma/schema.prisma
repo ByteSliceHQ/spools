@@ -64,6 +64,7 @@ model Deal {
   contactId String? @map("contact_id")
   productId String? @map("product_id")
   branch String?
+  owner String?
   contact Contact? @relation("Deal_contact", fields: [contactId], references: [id], onDelete: SetNull)
   product Product? @relation("Deal_product", fields: [productId], references: [id], onDelete: SetNull)
 

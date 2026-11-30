@@ -3,9 +3,11 @@ import { describe, expect, test } from 'bun:test'
 import raw from '../../../../apps/starter/crm.config.json'
 import { crmConfigSchema } from '../../src/crm/config-schema'
 import {
+  automationRuns,
   deferToHours,
   dueAt,
   durationMs,
+  fieldPath,
   type SendingHours,
   stepAfter,
   withinHours,
@@ -179,6 +181,21 @@ describe("a record's values in an email", () => {
     )
   })
 
+  test('a related record brings its own fields, as `relation.field`', () => {
+    const deal = templateValues('deals', {
+      ...row,
+      title: 'Kitchen refit',
+      contactId: 'p1',
+      contact: { id: 'p1', name: 'Ada Lopez', email: 'ada@example.com', status: 'customer' },
+      company: null,
+    })
+
+    expect(deal['contact']).toBe('Ada Lopez')
+    expect(deal['contact.name']).toBe('Ada Lopez')
+    expect(deal['contact.status']).toBe('Customer')
+    expect(deal['company.name']).toBeUndefined()
+  })
+
   test('nothing prints as an object', () => {
     const values = templateValues('contacts', {
       ...row,
@@ -217,5 +234,50 @@ describe('sending hours in the config', () => {
 
   test('left out, every email goes out when it is due', () => {
     expect(crmConfigSchema.parse(raw).app.sendingHours).toBeUndefined()
+  })
+})
+
+describe('a field of a record, or of one it is related to', () => {
+  test("one name is the record's own field, two are a relation and its field", () => {
+    expect(fieldPath('email')).toEqual({ field: 'email' })
+    expect(fieldPath('client.email')).toEqual({ relation: 'client', field: 'email' })
+  })
+})
+
+describe('an automation with a `when`', () => {
+  const lost = { stage: ['lost', 'stalled'] }
+
+  test('without one, it runs for every change', () => {
+    expect(automationRuns(undefined, { stage: 'open' })).toBe(true)
+  })
+
+  test('a new record runs it when it holds one of the values', () => {
+    expect(automationRuns(lost, { stage: 'lost' })).toBe(true)
+    expect(automationRuns(lost, { stage: 'open' })).toBe(false)
+    expect(automationRuns(lost, {})).toBe(false)
+  })
+
+  test('a change runs it when the record comes to hold them, not while it already does', () => {
+    expect(automationRuns(lost, { stage: 'lost' }, { stage: 'open' })).toBe(true)
+    // Edited while lost, or moved between two of the values: nothing new happened.
+    expect(automationRuns(lost, { stage: 'lost' }, { stage: 'lost' })).toBe(false)
+    expect(automationRuns(lost, { stage: 'stalled' }, { stage: 'lost' })).toBe(false)
+    expect(automationRuns(lost, { stage: 'open' }, { stage: 'lost' })).toBe(false)
+  })
+
+  test('every field named must hold one of its values', () => {
+    const when = { stage: ['lost'], pipeline: ['sales'] }
+
+    expect(automationRuns(when, { stage: 'lost', pipeline: 'sales' })).toBe(true)
+    expect(automationRuns(when, { stage: 'lost', pipeline: 'bids' })).toBe(false)
+
+    // Coming to match on either field counts.
+    expect(
+      automationRuns(
+        when,
+        { stage: 'lost', pipeline: 'sales' },
+        { stage: 'lost', pipeline: 'bids' },
+      ),
+    ).toBe(true)
   })
 })

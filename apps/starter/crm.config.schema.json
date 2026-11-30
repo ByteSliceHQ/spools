@@ -1314,6 +1314,66 @@
         "roles"
       ]
     },
+    "home": {
+      "type": "object",
+      "properties": {
+        "create": {
+          "type": "string",
+          "pattern": "^[a-z][a-zA-Z0-9]*$"
+        },
+        "counts": {
+          "default": true,
+          "type": "boolean"
+        },
+        "pipeline": {
+          "type": "object",
+          "properties": {
+            "object": {
+              "type": "string",
+              "pattern": "^[a-z][a-zA-Z0-9]*$"
+            },
+            "stage": {
+              "type": "string",
+              "pattern": "^[a-z][a-zA-Z0-9]*$"
+            },
+            "owner": {
+              "type": "string",
+              "pattern": "^[a-z][a-zA-Z0-9]*$"
+            },
+            "won": {
+              "minItems": 1,
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1
+              }
+            },
+            "lost": {
+              "default": [],
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1
+              }
+            },
+            "value": {
+              "type": "string",
+              "pattern": "^[a-z][a-zA-Z0-9]*$"
+            },
+            "closed": {
+              "type": "string",
+              "pattern": "^[a-z][a-zA-Z0-9]*$"
+            }
+          },
+          "required": [
+            "object",
+            "stage",
+            "owner",
+            "won"
+          ]
+        }
+      }
+    },
     "automations": {
       "default": [],
       "type": "array",
@@ -1323,6 +1383,21 @@
           "on": {
             "type": "string",
             "pattern": "^[a-z][a-zA-Z0-9]*\\.(created|updated|deleted)$"
+          },
+          "when": {
+            "type": "object",
+            "propertyNames": {
+              "type": "string",
+              "pattern": "^[a-z][a-zA-Z0-9]*$"
+            },
+            "additionalProperties": {
+              "minItems": 1,
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1
+              }
+            }
           },
           "run": {
             "type": "string",
@@ -1354,7 +1429,7 @@
           },
           "emailField": {
             "type": "string",
-            "pattern": "^[a-z][a-zA-Z0-9]*$"
+            "pattern": "^[a-z][a-zA-Z0-9]*(\\.[a-z][a-zA-Z0-9]*)?$"
           },
           "stopWhen": {
             "default": {},
