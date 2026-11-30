@@ -300,6 +300,11 @@ export function builtInGuides(config: GuideConfig): Guide[] {
           target: 'home-ask',
         },
         {
+          title: 'The pipeline',
+          body: 'Open records by stage, and how many of the closed ones were won. You see your own when any name you, and the whole team otherwise. Click a stage to list its records.',
+          target: 'home-pipeline',
+        },
+        {
           title: 'What the CRM holds',
           body: 'One tile for each kind of record, with how many there are. Click a tile to open its list.',
           target: 'home-counts',
@@ -568,6 +573,11 @@ export function builtInGuides(config: GuideConfig): Guide[] {
       where: 'reports',
       steps: [
         {
+          title: 'Who is winning',
+          body: 'The open records each person has and what they add up to, then how many they won and lost, and the share they won.',
+          target: 'report-pipeline',
+        },
+        {
           title: 'Who did what',
           body: "Team activity counts each person's calls, emails, meetings, completed tasks and notes. Choose the period at the top right of the table, or export it as a CSV.",
           target: 'report-activity',
@@ -713,6 +723,8 @@ export const ANCHORS = [
   'theme',
   // Home
   'home-ask',
+  'home-new',
+  'home-pipeline',
   'home-counts',
   'home-tasks',
   'home-activity',
@@ -756,6 +768,7 @@ export const ANCHORS = [
   'files-path',
   'files-search',
   'files-add',
+  'report-pipeline',
   'report-activity',
   'report-charts',
   'workflow-status',

@@ -21,7 +21,7 @@ import { allowedOptions, hasProbabilities, weighted } from '../options'
 import { type FieldData, FieldValue, type RecordData, textOf } from './fields'
 import { fieldTypeIcons } from './icons'
 import { InlineField } from './inline-field'
-import { Avatar, Count, cx, MenuDivider, MenuItem, MenuLabel, Popover } from './kit'
+import { Avatar, Count, cx, dotColor, MenuDivider, MenuItem, MenuLabel, Popover } from './kit'
 import { useWriteReach } from './write-reach'
 
 /**
@@ -491,19 +491,6 @@ function TableView(props: ViewProps) {
   )
 }
 
-const dotColors = new Map([
-  ['gray', 'bg-zinc-400'],
-  ['red', 'bg-red-500'],
-  ['orange', 'bg-orange-500'],
-  ['amber', 'bg-amber-500'],
-  ['green', 'bg-green-500'],
-  ['teal', 'bg-teal-500'],
-  ['blue', 'bg-blue-500'],
-  ['indigo', 'bg-indigo-500'],
-  ['purple', 'bg-purple-500'],
-  ['pink', 'bg-pink-500'],
-])
-
 const isEmpty = (value: FieldData) => value === null || value === undefined || value === ''
 
 function BoardView({ object, obj, view, rows, titleFieldOf, onCreate, onOpen }: ViewProps) {
@@ -611,7 +598,7 @@ function BoardView({ object, obj, view, rows, titleFieldOf, onCreate, onOpen }: 
               )}
             >
               <header className="flex h-10 items-center gap-2 px-3">
-                <span className={cx('size-2.5 rounded-full', dotColors.get(opt.color ?? 'gray'))} />
+                <span className={cx('size-2.5 rounded-full', dotColor(opt.color))} />
                 <h2 className="truncate font-semibold">{opt.label ?? opt.value}</h2>
                 <Count>{items.length}</Count>
                 {opt.probability !== undefined && (

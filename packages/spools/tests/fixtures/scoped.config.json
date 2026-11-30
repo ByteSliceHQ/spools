@@ -209,6 +209,9 @@
               "label": "South"
             }
           ]
+        },
+        "owner": {
+          "type": "user"
         }
       },
       "views": [
@@ -372,6 +375,16 @@
           "columns": ["name", "contacts"]
         }
       ]
+    }
+  },
+  "home": {
+    "pipeline": {
+      "object": "deals",
+      "stage": "stage",
+      "owner": "owner",
+      "won": ["won"],
+      "lost": ["lost"],
+      "value": "value"
     }
   },
   "automations": [

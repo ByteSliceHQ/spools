@@ -127,3 +127,44 @@ export function stepAfter<S extends SequenceStep>(
 
   return steps[at + 1] ?? null
 }
+
+/**
+ * A field of a record, or of the record one of its relations points to:
+ * `email`, or `client.email` for the email of a deal's client. A campaign's
+ * `emailField` and the `{{placeholders}}` in its emails are written this way.
+ */
+export const fieldPathPattern = /^[a-z][a-zA-Z0-9]*(\.[a-z][a-zA-Z0-9]*)?$/
+
+/** `{{name}}` and `{{client.name}}` in an email's subject or body. The path is the first group. */
+export const placeholderPattern = /\{\{\s*([a-zA-Z0-9]+(?:\.[a-zA-Z0-9]+)?)\s*\}\}/g
+
+/** `client.email` as its relation and its field; `email` as its field alone. */
+export function fieldPath(path: string): { relation?: string; field: string } {
+  const [first = '', second] = path.split('.')
+  return second === undefined ? { field: first } : { relation: first, field: second }
+}
+
+/** What an automation's `when` asks: select fields, and the values each may hold. */
+export type AutomationWhen = Readonly<Record<string, readonly string[]>>
+
+/** Whether a record's fields, as text, hold what `when` asks of each. */
+export const holds = (when: AutomationWhen, values: Readonly<Record<string, string>>): boolean =>
+  Object.entries(when).every(([field, allowed]) => allowed.includes(values[field] ?? ''))
+
+/**
+ * Whether an automation with this `when` runs for a change. Without `when`, it
+ * always does. With it, the record must hold what it asks, and on an update
+ * must not have held it before: an automation for deals that are lost runs
+ * when a deal becomes lost, not each time a lost deal is edited.
+ */
+export function automationRuns(
+  when: AutomationWhen | undefined,
+  now: Readonly<Record<string, string>>,
+  before?: Readonly<Record<string, string>>,
+): boolean {
+  if (!when) {
+    return true
+  }
+
+  return holds(when, now) && !(before && holds(when, before))
+}

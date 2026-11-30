@@ -2,23 +2,165 @@ import { getRouteApi, Link, useNavigate, useRouteContext } from '@tanstack/react
 import { ArrowUp, Home as HomeIcon, Plus } from 'lucide-react'
 import { type ReactNode, useState } from 'react'
 
+import { type Condition, ME } from '../crm/filters'
+import { OPEN_PIPELINE_LIMIT, winRate } from '../crm/home'
+import { fieldLabel } from '../crm/naming'
 import { ObjectIcon } from '../crm/ui/icons'
-import { Count, IconButton, relativeTime } from '../crm/ui/kit'
+import { Button, Count, cx, dotColor, IconButton, relativeTime } from '../crm/ui/kit'
+import { NewRecordDialog } from '../crm/ui/new-record-dialog'
 import { objectIndex, TopBar } from '../crm/ui/shell'
 import { useCrmConfig } from '../crm/ui/use-crm'
 import { TaskDialog, TaskRow } from '../crm/ui/workspace'
 import { useWriteReach } from '../crm/ui/write-reach'
+import type { dashboardFn } from '../server/crm.functions'
 
 const route = getRouteApi('/_crm/')
 
+type PipelineSummary = NonNullable<Awaited<ReturnType<typeof dashboardFn>>['pipeline']>
+
+/** One figure with what it counts above it and, when there is more to say, a line below. */
+function Figure({ label, value, note }: { label: string; value: string; note?: string }) {
+  return (
+    <div className="border-c-line rounded-xl border p-3">
+      <div className="text-c-fg2 truncate">{label}</div>
+      <div className="mt-2 text-lg font-semibold tabular-nums">{value}</div>
+      {note && <div className="text-c-fg3 mt-0.5 text-xs">{note}</div>}
+    </div>
+  )
+}
+
+/** The signed-in person's open records by stage, and how often they win (`home.pipeline`). */
+function Pipeline({ summary }: { summary: PipelineSummary }) {
+  const config = useCrmConfig()
+  const pipeline = config.home?.pipeline
+  const obj = pipeline ? config.objects[pipeline.object] : undefined
+
+  if (!pipeline || !obj) {
+    return null
+  }
+
+  const plural = obj.labelPlural.toLowerCase()
+  const valueDef = pipeline.value ? obj.fields[pipeline.value] : undefined
+
+  const money = (n: number) =>
+    new Intl.NumberFormat(undefined, {
+      style: 'currency',
+      currency: valueDef?.type === 'currency' ? valueDef.currency : 'USD',
+      maximumFractionDigits: 0,
+    }).format(n)
+
+  // A filtered list reads best as a table: a board would show one column of it.
+  const table = obj.views.find((v) => v.type === 'table')?.id
+
+  const mine: Condition[] =
+    summary.whose === 'mine' ? [{ field: pipeline.owner, op: 'in', value: [ME] }] : []
+
+  const listOf = (stage: Condition) => ({ view: table, f: [[stage, ...mine]] })
+  const rate = winRate(summary.won, summary.lost)
+  const period = summary.days === null ? '' : ` in the last ${summary.days} days`
+
+  return (
+    <section className="mt-8" data-guide="home-pipeline">
+      <header className="mb-1 flex h-7 items-center gap-1.5">
+        <h2 className="text-c-fg2 font-medium">
+          {summary.whose === 'mine' ? 'Your pipeline' : 'Team pipeline'}
+        </h2>
+        <Link
+          to="/$object"
+          params={{ object: pipeline.object }}
+          search={listOf({
+            field: pipeline.stage,
+            op: 'notIn',
+            value: [...pipeline.won, ...pipeline.lost],
+          })}
+          className="text-c-fg2 hover:text-c-fg ml-auto text-xs"
+        >
+          View all
+        </Link>
+      </header>
+      {summary.whose === 'everyone' && (
+        <p className="text-c-fg3 mb-2 text-xs">
+          No {plural} name you as{' '}
+          {fieldLabel(pipeline.owner, obj.fields[pipeline.owner]).toLowerCase()}, so this is the
+          whole team.
+        </p>
+      )}
+      <div
+        className={cx(
+          'grid grid-cols-1 gap-2',
+          pipeline.value ? 'sm:grid-cols-3' : 'sm:grid-cols-2',
+        )}
+      >
+        <Figure label={`Open ${plural}`} value={summary.count.toLocaleString()} />
+        {pipeline.value && (
+          <Figure
+            label="Open value"
+            value={money(summary.total)}
+            note={summary.weighted === null ? undefined : `${money(summary.weighted)} weighted`}
+          />
+        )}
+        <Figure
+          label="Win rate"
+          value={rate === null ? '\u2013' : `${rate}%`}
+          note={
+            rate === null
+              ? `None closed${period}`
+              : `${summary.won.toLocaleString()} won, ${summary.lost.toLocaleString()} lost${period}`
+          }
+        />
+      </div>
+      <div className="border-c-line mt-2 overflow-hidden rounded-xl border">
+        {summary.stages.length === 0 && (
+          <p className="text-c-fg3 px-3 py-5 text-center">No open {plural}.</p>
+        )}
+        {summary.stages.map((s) => (
+          <Link
+            key={s.value}
+            to="/$object"
+            params={{ object: pipeline.object }}
+            search={listOf(
+              s.value === ''
+                ? { field: pipeline.stage, op: 'empty' }
+                : { field: pipeline.stage, op: 'in', value: [s.value] },
+            )}
+            className="hover:bg-c-hov flex h-9 items-center gap-2 px-3"
+          >
+            <span className={cx('size-2.5 shrink-0 rounded-full', dotColor(s.color))} />
+            <span className="min-w-0 flex-1 truncate">{s.label}</span>
+            {pipeline.value && <span className="text-c-fg2 tabular-nums">{money(s.total)}</span>}
+            <span className="w-8 text-right font-medium tabular-nums">
+              {s.count.toLocaleString()}
+            </span>
+          </Link>
+        ))}
+      </div>
+      {summary.truncated && (
+        <p className="text-c-fg3 mt-1.5 text-xs">
+          These figures cover the first {OPEN_PIPELINE_LIMIT.toLocaleString()} open {plural}.
+        </p>
+      )}
+    </section>
+  )
+}
+
 export function Home(): ReactNode {
-  const { counts, activities, tasks } = route.useLoaderData()
+  const { counts, activities, tasks, pipeline } = route.useLoaderData()
   const config = useCrmConfig()
   const navigate = useNavigate()
   const { user } = useRouteContext({ from: '/_crm' })
   const [prompt, setPrompt] = useState('')
   const [addingTask, setAddingTask] = useState(false)
+  const [creating, setCreating] = useState(false)
   const canAdd = useWriteReach().any
+  // `home.create`: the record people most often come here to add.
+  const createKey = config.home?.create
+  const createObj = createKey ? config.objects[createKey] : undefined
+  const selling = config.home?.pipeline
+
+  // Someone adding to the pipeline from their own Home is adding their own record.
+  const preset =
+    user && selling && selling.object === createKey ? { [selling.owner]: user.id } : undefined
+
   const hour = new Date().getHours()
   const greeting = hour < 12 ? 'Good morning' : hour < 18 ? 'Good afternoon' : 'Good evening'
 
@@ -33,10 +175,17 @@ export function Home(): ReactNode {
       <TopBar icon={<HomeIcon className="text-c-fg2 size-3.5" />} title="Home" />
       <div className="min-h-0 flex-1 overflow-y-auto">
         <div className="mx-auto max-w-[580px] px-4 py-10">
-          <h1 className="text-lg font-semibold">
-            {greeting}
-            {user ? `, ${user.name.split(' ')[0]}` : ''}.
-          </h1>
+          <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
+            <h1 className="text-lg font-semibold">
+              {greeting}
+              {user ? `, ${user.name.split(' ')[0]}` : ''}.
+            </h1>
+            {createObj && canAdd && (
+              <Button variant="primary" data-guide="home-new" onClick={() => setCreating(true)}>
+                <Plus className="size-3.5" /> New {createObj.label}
+              </Button>
+            )}
+          </div>
 
           <form
             data-guide="home-ask"
@@ -75,24 +224,28 @@ export function Home(): ReactNode {
             </div>
           </form>
 
-          <div data-guide="home-counts" className="mt-8 grid grid-cols-2 gap-2 sm:grid-cols-4">
-            {Object.entries(config.objects).map(([key, obj]) => (
-              <Link
-                key={key}
-                to="/$object"
-                params={{ object: key }}
-                className="border-c-line hover:bg-c-hov rounded-xl border p-3"
-              >
-                <div className="text-c-fg2 flex items-center gap-2">
-                  <ObjectIcon icon={obj.icon} index={objectIndex(config, key)} size="sm" />
-                  <span className="truncate">{obj.labelPlural}</span>
-                </div>
-                <div className="mt-2 text-lg font-semibold tabular-nums">
-                  {(counts[key] ?? 0).toLocaleString()}
-                </div>
-              </Link>
-            ))}
-          </div>
+          {pipeline && <Pipeline summary={pipeline} />}
+
+          {config.home?.counts !== false && (
+            <div data-guide="home-counts" className="mt-8 grid grid-cols-2 gap-2 sm:grid-cols-4">
+              {Object.entries(config.objects).map(([key, obj]) => (
+                <Link
+                  key={key}
+                  to="/$object"
+                  params={{ object: key }}
+                  className="border-c-line hover:bg-c-hov rounded-xl border p-3"
+                >
+                  <div className="text-c-fg2 flex items-center gap-2">
+                    <ObjectIcon icon={obj.icon} index={objectIndex(config, key)} size="sm" />
+                    <span className="truncate">{obj.labelPlural}</span>
+                  </div>
+                  <div className="mt-2 text-lg font-semibold tabular-nums">
+                    {(counts[key] ?? 0).toLocaleString()}
+                  </div>
+                </Link>
+              ))}
+            </div>
+          )}
 
           <section className="mt-8" data-guide="home-tasks">
             <header className="mb-1 flex h-7 items-center gap-1.5">
@@ -150,6 +303,16 @@ export function Home(): ReactNode {
         </div>
       </div>
       <TaskDialog open={addingTask} onClose={() => setAddingTask(false)} />
+      {createKey && createObj && (
+        <NewRecordDialog
+          open={creating && canAdd}
+          onClose={() => setCreating(false)}
+          objectKey={createKey}
+          obj={createObj}
+          preset={preset}
+          onCreated={(id) => navigate({ to: '/$object/$id', params: { object: createKey, id } })}
+        />
+      )}
     </>
   )
 }

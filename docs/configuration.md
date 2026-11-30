@@ -24,6 +24,7 @@ bun run db:push   # with DATABASE_URL set: apply the schema to that database
 | `objects`          | yes      | The record types. See [Objects](#objects).                                                                                                                                                                          |
 | `scopes`           | no       | Keep groups of the business (branches, regions, teams) to their own records. See [Scopes](#scopes).                                                                                                                 |
 | `files`            | no       | The shared library on the Files page: `{ "label": "Company files", "folders": ["Templates"] }`. The library exists without it. See [Files](files.md#the-library).                                                   |
+| `home`             | no       | What Home shows each person beside its built-in sections: a button that adds a record, and their own pipeline. See [Home](#home).                                                                                   |
 | `automations`      | no       | Run something when records change. See [Automations](#automations).                                                                                                                                                 |
 | `app.sendingHours` | no       | The hours a sequence's later emails may go out in, on the clock of `app.timezone`: `{ "from": "08:00", "to": "18:00" }`, weekdays only unless `"weekdaysOnly": false`. See [Campaigns](campaigns.md#sending-hours). |
 | `campaigns`        | no       | Durable email sequences. See [Campaigns](#campaigns).                                                                                                                                                               |
@@ -394,21 +395,22 @@ the `saved_views` table and shared with everyone, so they need no deploy.
 
 These need no configuration:
 
-| Page      | What it does                                                                                                                                                                                                                                                                                                          |
-| --------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Home      | Record counts, your open tasks, recent activity, and a box that asks the assistant                                                                                                                                                                                                                                    |
-| Tasks     | To-dos with a due date and assignee, optionally linked to a record                                                                                                                                                                                                                                                    |
-| Files     | A file browser over the whole drive: a folder per record, a shared library, and any folders the team adds. Needs a file store: see [Files](files.md)                                                                                                                                                                  |
-| Notes     | Titled notes, optionally linked to a record                                                                                                                                                                                                                                                                           |
-| Reports   | Team activity: calls, emails, meetings, completed tasks and notes per teammate for a period you pick, with CSV export. Records created per week, and a breakdown of every `select` field. If the object has a `currency` field, each breakdown also totals it, weighted by win probability when the options have one. |
-| Workflows | Your automations, record actions and campaigns, with recent runs                                                                                                                                                                                                                                                      |
-| Ask       | The assistant, laid out like the chat assistants people already use: past chats in the sidebar, a reply column, and a box at the bottom. Needs Swirls: see [The assistant](swirls.md#the-assistant)                                                                                                                   |
+| Page      | What it does                                                                                                                                                                                                                                                                                                                                                                                   |
+| --------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Home      | Record counts, your open tasks, recent activity, and a box that asks the assistant. With [`home`](#home) in the config: a button that adds a record, and your own pipeline                                                                                                                                                                                                                     |
+| Tasks     | To-dos with a due date and assignee, optionally linked to a record                                                                                                                                                                                                                                                                                                                             |
+| Files     | A file browser over the whole drive: a folder per record, a shared library, and any folders the team adds. Needs a file store: see [Files](files.md)                                                                                                                                                                                                                                           |
+| Notes     | Titled notes, optionally linked to a record                                                                                                                                                                                                                                                                                                                                                    |
+| Reports   | Team activity: calls, emails, meetings, completed tasks and notes per teammate for a period you pick, with CSV export. With [`home.pipeline`](#home): each person's open pipeline and win rate. Records created per week, and a breakdown of every `select` field. If the object has a `currency` field, each breakdown also totals it, weighted by win probability when the options have one. |
+| Workflows | Your automations, record actions and campaigns, with recent runs                                                                                                                                                                                                                                                                                                                               |
+| Ask       | The assistant, laid out like the chat assistants people already use: past chats in the sidebar, a reply column, and a box at the bottom. Needs Swirls: see [The assistant](swirls.md#the-assistant)                                                                                                                                                                                            |
 
 Every page also has a short [guide](guides.md), offered to each person once
 and replayable from Help at the bottom of the sidebar.
 
-Record pages add an activity timeline, favourites, and (for objects with an `email`
-field) a button that sends a one-off email, from the teammate's [own mailbox](mailbox.md)
+Record pages add an activity timeline, favourites, and a button that sends a one-off
+email to the record's `email` field (or, for a record with no address of its own, to
+the first related record that has one: a deal's contact), from the teammate's [own mailbox](mailbox.md)
 when their sign-in allows it and otherwise through your email provider. Calls and
 meetings are logged from a record page with an outcome, when they took place and
 notes.
@@ -463,6 +465,59 @@ Buttons on the record page:
 `crm:gen` and server start-up check that every target resolves, so a misspelt
 campaign, handler or kind fails early instead of when someone clicks the button.
 
+## Home
+
+Home greets each person with a box that asks the assistant, a tile per object,
+their open tasks and recent activity. `home` adds the two things people who sell
+come for: a way to add the record they add most, and their own pipeline.
+
+```json
+"home": {
+  "create": "deals",
+  "pipeline": {
+    "object": "deals",
+    "stage": "stage",
+    "owner": "owner",
+    "won": ["won"],
+    "lost": ["lost"],
+    "value": "value",
+    "closed": "closeDate"
+  }
+}
+```
+
+| Key               | Required | Description                                                                                                                                                                                                               |
+| ----------------- | -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `create`          | no       | An object. Home shows a "New <record>" button beside the greeting. It opens the same form as the list, and then the new record. When it is the pipeline's object, the form starts with the person adding it as the owner. |
+| `counts`          | no       | `false` leaves the tile per object, with how many records there are, off Home.                                                                                                                                            |
+| `pipeline.object` | yes      | The object people sell from.                                                                                                                                                                                              |
+| `pipeline.stage`  | yes      | The `select` field that is a record's stage. See [Pipelines and stages](#pipelines-and-stages).                                                                                                                           |
+| `pipeline.owner`  | yes      | A `user` field saying whose each record is. Its label is what you call that person: "Owner", "Rep", "Designer".                                                                                                           |
+| `pipeline.won`    | yes      | The stage values that mean a record was won.                                                                                                                                                                              |
+| `pipeline.lost`   | no       | The stage values that mean it was lost. Every stage that is neither won nor lost is open.                                                                                                                                 |
+| `pipeline.value`  | no       | A `currency` field. Home totals it for the open records and for each stage. Without it, Home counts records only.                                                                                                         |
+| `pipeline.closed` | no       | A `date` field holding the day a record was won or lost. With it, the win rate covers the last 90 days; without it, every closed record.                                                                                  |
+
+With `pipeline`, Home shows the person who is signed in:
+
+- **Open records**: how many of the records that name them are at an open stage, and
+  what they add up to. When the stages have a `probability`, the total weighted by it
+  is shown beneath.
+- **Win rate**: of their records that were won or lost, the share that were won.
+- **Each open stage** that holds a record, in the config's order, with its count and
+  total. A stage opens the list filtered to it, and "View all" opens every open record.
+
+Someone no record names (an owner of the business, a bookkeeper) is shown the whole
+team's figures instead, under "Team pipeline". [Scopes](#scopes) apply as they do
+everywhere: the figures only cover records the person may read. Home reads up to
+2,000 open records, and says so when there are more.
+
+Reports gains a table of the same figures for everyone: each person's open records
+and total, what they won and lost, and their win rate, with a line for the team.
+
+`crm:gen` checks that each field exists and has the type above, that `won` and
+`lost` are options of the stage, and that at least one stage is left open.
+
 ## Automations
 
 ```json
@@ -474,7 +529,19 @@ campaign, handler or kind fails early instead of when someone clicks the button.
 
 Events: `<objectKey>.created`, `.updated`, `.deleted`. They fire for changes made
 in the CRM UI and the assistant. Failures are logged and
-never block the change that triggered them. To change or reject a write, or to
+never block the change that triggered them.
+
+`when` keeps an automation to some records: `select` fields, each with the values
+it may hold. All of them must match.
+
+```json
+{ "on": "deals.updated", "when": { "stage": ["lost"] }, "run": "campaign:winBack" }
+```
+
+On `.created` and `.deleted` it runs for a record that matches. On `.updated` it
+runs when a record comes to match, not each time one that already does is
+changed: a deal that is moved to Lost starts the sequence, and a note added to a
+lost deal does not. To change or reject a write, or to
 compare against the previous value, use [hooks](extending.md#hooks-react-to-record-changes).
 
 ## Campaigns
@@ -497,6 +564,10 @@ compare against the previous value, use [hooks](extending.md#hooks-react-to-reco
 - `wait` is relative to the previous step: `"0m"`, `"90m"`, `"12h"`, `"3d"`.
 - `{{field}}` placeholders are filled from the record when each step sends, so edits
   made mid-campaign are picked up. `{{unsubscribeUrl}}` is also available.
+- `emailField` is an `email` field of the campaign's object, or one of a record it is
+  related to: `"contact.email"` writes to the contact a deal names. Placeholders
+  reach the same way: `{{contact.name}}`. The sequence still belongs to the deal: it
+  is on the deal's timeline, and the deal's `stopWhen` stops it.
 - Before every step the record is re-read. If it was deleted or a `stopWhen` field
   matches, the sequence stops for that record. If the address is missing or on the
   suppression list, that one email is skipped and the next is tried when it is due.

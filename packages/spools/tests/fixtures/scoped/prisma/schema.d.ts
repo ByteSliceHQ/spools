@@ -23,7 +23,7 @@ import type {
 } from '@internal/contract/types';
 
 export type StorageHash =
-  StorageHashBase<'d10477cb18398e3009f98fd6bad270c4b3311f7f73717b96f86f463a0c59970e'>;
+  StorageHashBase<'ea67e8ca18644ebda79a719f00e45047cafe143dac82572399a60e7dbe80386f'>;
 export type ExecutionHash =
   ExecutionHashBase<'d93681919f1dea61847893845404a567246ffa2bec9d2560e95f458affa4837d'>;
 export type ProfileHash =
@@ -394,6 +394,7 @@ export namespace Models {
     lastActivityAt: FieldOutputTypes['public']['Deal']['lastActivityAt'];
     lastContactedAt: FieldOutputTypes['public']['Deal']['lastContactedAt'];
     nextTaskDue: FieldOutputTypes['public']['Deal']['nextTaskDue'];
+    owner: FieldOutputTypes['public']['Deal']['owner'];
     productId: FieldOutputTypes['public']['Deal']['productId'];
     stage: FieldOutputTypes['public']['Deal']['stage'];
     title: FieldOutputTypes['public']['Deal']['title'];
@@ -1287,6 +1288,12 @@ type ContractBase = Omit<
                 readonly next_task_due: {
                   readonly dataType: 'pg/date';
                   readonly codecId: 'pg/date-string@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly owner: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
                   readonly nullable: true;
                   readonly many: false;
                 };
@@ -3789,6 +3796,10 @@ type ContractBase = Omit<
                 readonly nullable: true;
                 readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/date-string@1' };
               };
+              readonly owner: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
               readonly productId: {
                 readonly nullable: true;
                 readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
@@ -3856,6 +3867,7 @@ type ContractBase = Omit<
                 readonly lastActivityAt: { readonly column: 'last_activity_at' };
                 readonly lastContactedAt: { readonly column: 'last_contacted_at' };
                 readonly nextTaskDue: { readonly column: 'next_task_due' };
+                readonly owner: { readonly column: 'owner' };
                 readonly productId: { readonly column: 'product_id' };
                 readonly stage: { readonly column: 'stage' };
                 readonly title: { readonly column: 'title' };

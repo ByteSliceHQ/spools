@@ -952,6 +952,13 @@
                   "kind": "scalar"
                 }
               },
+              "owner": {
+                "nullable": true,
+                "type": {
+                  "codecId": "pg/text@1",
+                  "kind": "scalar"
+                }
+              },
               "productId": {
                 "nullable": true,
                 "type": {
@@ -1054,6 +1061,9 @@
                 },
                 "nextTaskDue": {
                   "column": "next_task_due"
+                },
+                "owner": {
+                  "column": "owner"
                 },
                 "productId": {
                   "column": "product_id"
@@ -4620,6 +4630,11 @@
                   "dataType": "pg/date",
                   "nullable": true
                 },
+                "owner": {
+                  "codecId": "pg/text@1",
+                  "dataType": "pg/text",
+                  "nullable": true
+                },
                 "product_id": {
                   "codecId": "pg/text@1",
                   "dataType": "pg/text",
@@ -6775,7 +6790,7 @@
         "kind": "postgres-schema"
       }
     },
-    "storageHash": "d10477cb18398e3009f98fd6bad270c4b3311f7f73717b96f86f463a0c59970e"
+    "storageHash": "ea67e8ca18644ebda79a719f00e45047cafe143dac82572399a60e7dbe80386f"
   },
   "execution": {
     "executionHash": "d93681919f1dea61847893845404a567246ffa2bec9d2560e95f458affa4837d",

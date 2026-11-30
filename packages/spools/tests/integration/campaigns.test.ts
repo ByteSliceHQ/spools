@@ -15,7 +15,8 @@ import { Email } from '../../src/server/runtime/email'
 import { type SequenceSource, Sequences } from '../../src/server/sequences'
 import { crmConfig } from '../../src/server/spool'
 import { SequenceRun } from '../../src/server/store/tables'
-import { db, run as go, installLiveServices, installStandIns } from '../../src/testing/run'
+import { sendRecordEmail } from '../../src/server/workspace'
+import { db, failure, run as go, installLiveServices, installStandIns } from '../../src/testing/run'
 import { exampleTest, isExampleApp } from './example-app'
 
 // Email sequences against the local Supabase database (`bun run db:start`), with
@@ -43,6 +44,17 @@ const campaigns = crmConfigSchema.parse({
       steps: [
         { id: 'one', wait: '0m', subject: 'Hello {{name}}', body: 'First {{name}}' },
         { id: 'two', wait: '0m', subject: 'Again', body: 'Second' },
+      ],
+    },
+    // To the contact a deal names, with that contact's own fields in the email.
+    winBack: {
+      label: 'Win back',
+      object: 'deals',
+      emailField: 'contact.email',
+      stopWhen: { stage: ['won'] },
+      steps: [
+        { id: 'one', wait: '0m', subject: 'About {{title}}', body: 'Hello {{contact.name}}' },
+        { id: 'two', wait: '0m', subject: 'Still about {{title}}', body: 'Again' },
       ],
     },
     // One now, one two days later, one a day after that.
@@ -145,6 +157,93 @@ exampleTest('sends every step with rendered content, unsubscribe link and header
     dueAt: null,
   })
 })
+
+exampleTest("a deal's sequence writes to the contact the deal names", async () => {
+  const { record: person, email } = await contact('Dana')
+
+  const deal = await go(
+    createRecord('deals', { title: `Kitchen ${tag}`, stage: 'lost', contactId: person.id }, 'test'),
+  )
+
+  try {
+    const result = await go(
+      enroll('winBack', 'deals', (await go(getRecord('deals', deal.id)))!, staff),
+    )
+
+    expect(result.message).toBe('Enrolled in Win back')
+    expect(to(email).map((e) => e.subject)).toEqual([`About Kitchen ${tag}`])
+    expect(to(email)[0]!.text).toContain(`Hello Dana ${tag}`)
+
+    // The email is on the deal's timeline, where the sequence runs.
+    const acts = await go(listActivities('deals', deal.id))
+    expect(acts.filter((a) => a.kind === 'email').length).toBe(1)
+
+    // Won before the second email: the sequence stops, as it does for any record.
+    await go(updateRecord('deals', deal.id, { stage: 'won' }))
+    await go(tick())
+    expect(to(email).length).toBe(1)
+
+    expect(
+      await db.first(SequenceRun, {
+        where: { campaignKey: 'winBack', objectKey: 'deals', recordId: deal.id },
+      }),
+    ).toMatchObject({ status: 'stopped' })
+  } finally {
+    await db.remove(SequenceRun, { where: { objectKey: 'deals', recordId: deal.id } })
+    await go(deleteRecord('deals', deal.id))
+  }
+})
+
+exampleTest(
+  "a one-off email from a deal goes to its contact, and onto the deal's timeline",
+  async () => {
+    const { record: person, email } = await contact('Elle')
+
+    const deal = await go(
+      createRecord('deals', { title: `Bath ${tag}`, stage: 'lost', contactId: person.id }, 'test'),
+    )
+
+    // The person the development sign-in knows: sending looks up whose mailbox to use.
+    const me = { id: 'user_dev', email: 'dev@example.com', name: 'Dev User' }
+    const message = { objectKey: 'deals', recordId: deal.id, subject: 'Checking in', body: 'Hello' }
+
+    try {
+      const result = await go(sendRecordEmail({ ...message, field: 'contact.email' }, me))
+      expect(result.sent).toBe(true)
+      expect(to(email).map((e) => e.subject)).toEqual(['Checking in'])
+
+      const acts = await go(listActivities('deals', deal.id))
+      expect(acts.filter((a) => a.kind === 'email').map((a) => a.outcome)).toEqual(['sent'])
+
+      // Only an email field is written to, on the record or on one it is related to.
+      for (const field of ['contact.name', 'contact.nope', 'title.email', 'nope']) {
+        const refused = await failure(sendRecordEmail({ ...message, field }, me))
+        expect(refused.message).toBe('Not an email field')
+      }
+    } finally {
+      await go(deleteRecord('deals', deal.id))
+    }
+  },
+)
+
+exampleTest(
+  'a deal with no contact, or a contact with no address, is skipped, not failed',
+  async () => {
+    const deal = await go(createRecord('deals', { title: `Orphan ${tag}`, stage: 'lost' }, 'test'))
+
+    try {
+      await go(enroll('winBack', 'deals', (await go(getRecord('deals', deal.id)))!, staff))
+      await go(tick())
+
+      const acts = await go(listActivities('deals', deal.id))
+      expect(acts.map((a) => a.summary)).toContain('skipped "one" of Win back (no email address)')
+      expect(acts.filter((a) => a.kind === 'email').length).toBe(0)
+    } finally {
+      await db.remove(SequenceRun, { where: { objectKey: 'deals', recordId: deal.id } })
+      await go(deleteRecord('deals', deal.id))
+    }
+  },
+)
 
 exampleTest('a record is enrolled in a sequence once, for good', async () => {
   const { record, email } = await contact('Once')
