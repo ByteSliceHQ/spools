@@ -4,10 +4,16 @@ Adapters written the way an app would write one, with nothing but `@swirls/spool
 Copy one into your app's `src/app` and name it in `src/spool.server.ts`. The
 [adapter guide](https://spools.codes/docs/adapters#write-your-own) explains each.
 
-| File                                   | What it is                                      |
-| -------------------------------------- | ----------------------------------------------- |
-| [`postmark.ts`](./postmark.ts)         | An email adapter that sends through Postmark    |
-| [`bun-postgres.ts`](./bun-postgres.ts) | A database adapter on Bun's own Postgres client |
+[`modules/approvals`](./modules/approvals) is a module: a feature set written with nothing but
+the framework's public APIs, which a Spool lists in `modules` ([Modules](../docs/modules.md)). The
+framework's tests run it (`packages/spools/tests/unit/modules.test.ts`,
+`tests/integration/modules.test.ts`).
+
+| File                                       | What it is                                                                         |
+| ------------------------------------------ | ---------------------------------------------------------------------------------- |
+| [`postmark.ts`](./postmark.ts)             | An email adapter that sends through Postmark                                       |
+| [`bun-postgres.ts`](./bun-postgres.ts)     | A database adapter on Bun's own Postgres client                                    |
+| [`modules/approvals`](./modules/approvals) | A module: send records for approval, with its own table, settings, panels and page |
 
 ```bash
 bun run examples   # checks their types and runs their tests
