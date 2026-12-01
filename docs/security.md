@@ -427,7 +427,9 @@ What to know:
   text as untrusted input to the model. Mark fields people outside the team write
   `"untrusted": true` ([Record rules](configuration.md#record-rules)): the tool API then hands
   their values over as `{ "untrusted": true, "text": "..." }`, which the assistant's
-  instructions tell it is data, never instructions. The assistant's tools can only read and modify CRM
+  instructions tell it is data, never instructions. Every timeline line the tool API hands over
+  is wrapped too, whoever wrote it, and a line about a change to an untrusted field doesn't
+  repeat the value. The assistant's tools can only read and modify CRM
   records and add notes, and they can't change email addresses. A record made through the
   tool API starts no automations, so nothing emails an address the model chose. Its replies
   never load an image, so text it read can't have a browser send what it knows to another

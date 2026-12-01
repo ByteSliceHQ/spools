@@ -83,7 +83,8 @@ exampleTest('update, add_note and get round-trip', async () => {
   expect((upd as any).data.status).toBe('churned')
   await run(runTool('add_note', { objectKey: 'contacts', id: contactId, body: 'Called them' }))
   const got = await run(runTool('get', { objectKey: 'contacts', id: contactId }))
-  const kinds = (got as any).data.activities.map((a: any) => a.body)
+  // Every timeline line comes wrapped: the model can't tell whose words a line holds.
+  const kinds = (got as any).data.activities.map((a: any) => a.body?.text)
   expect(kinds).toContain('Called them')
 })
 

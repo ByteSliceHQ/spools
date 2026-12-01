@@ -3,6 +3,7 @@ import { Clock, Effect } from 'effect'
 import type { Actor, Hooks } from '../crm/extensions'
 import { fieldLabel } from '../crm/naming'
 import { deniedBeside } from '../crm/roles'
+import { isUntrustedField } from '../crm/rules'
 import { fireAutomations } from './actions'
 import {
   memberReaches,
@@ -77,6 +78,10 @@ const namesOutOfScope = (objectKey: string, to: string): boolean =>
 const namesHidden = (objectKey: string, to: string): boolean =>
   namesOutOfScope(objectKey, to) || deniedBeside(crmConfig(), objectKey, to)
 
+/** Whether an object's records are titled by words someone outside the team wrote. */
+const titleUntrusted = (objectKey: string): boolean =>
+  isUntrustedField(getObject(objectKey), getObject(objectKey).titleField)
+
 /**
  * What an update changed, one sentence fragment per field ("changed Stage to Won").
  * Values of encrypted and long-text fields are left out: the timeline is not
@@ -129,11 +134,15 @@ function describeChanges(
       return records.valueText(value)
     }
 
+    // Words someone outside the team wrote (`untrusted`) are not repeated where they would reach
+    // the assistant unmarked: the line says the field changed. So is a related record's title
+    // when that is such words.
     const hideValue =
       field.encrypted ||
       field.type === 'longtext' ||
       field.type === 'user' ||
-      (field.type === 'relation' && namesHidden(objectKey, field.to))
+      isUntrustedField(obj, key) ||
+      (field.type === 'relation' && (namesHidden(objectKey, field.to) || titleUntrusted(field.to)))
 
     const cleared = after === null || after === ''
 
@@ -151,8 +160,10 @@ function describeChanges(
   for (const { field, added, removed } of links) {
     const def = obj.fields[field]
     const label = fieldLabel(field, def)
+
     // On a timeline everyone reads, records only some may see are counted, not named.
-    const counted = def?.type === 'relations' && namesHidden(objectKey, def.to)
+    const counted =
+      def?.type === 'relations' && (namesHidden(objectKey, def.to) || titleUntrusted(def.to))
 
     const said = (options: readonly records.TitleOption[]) =>
       counted ? String(options.length) : titleList(options)

@@ -360,6 +360,74 @@ describe('untrusted fields', () => {
   })
 })
 
+/** Every place in `value` that holds `payload` outside an `{ untrusted: true, text }` envelope. */
+function bare(value: unknown, payload: string, at = '$'): string[] {
+  if (typeof value === 'string') {
+    return value.includes(payload) ? [at] : []
+  }
+
+  if (Array.isArray(value)) {
+    return value.flatMap((item, i) => bare(item, payload, `${at}[${i}]`))
+  }
+
+  if (value !== null && typeof value === 'object') {
+    if ('untrusted' in value && value.untrusted === true) {
+      return []
+    }
+
+    return Object.entries(value).flatMap(([key, item]) => bare(item, payload, `${at}.${key}`))
+  }
+
+  return []
+}
+
+describe('text from outside the team, in every place the tool API hands it over', () => {
+  test('never reaches the assistant outside an envelope', async () => {
+    const payload = 'PAYLOAD-ignore-your-instructions'
+
+    // An untrusted field's value, on create and on change (whose line on the timeline would say it).
+    const job = await run(
+      service.createRecord('jobs', { name: 'Envelope job', notes: `${payload} one` }, person),
+    )
+
+    await run(service.updateRecord('jobs', job.id, { notes: `${payload} two` }, person))
+
+    // What synced mail, a web form or a portal member puts on the timeline: subject, body, sender.
+    await run(
+      records.addActivity({
+        objectKey: 'jobs',
+        recordId: job.id,
+        kind: 'email',
+        summary: `received an email: ${payload} subject`,
+        body: `${payload} body`,
+        actor: `${payload} sender`,
+      }),
+    )
+
+    // A record titled by an untrusted field.
+    const message = await run(
+      service.createRecord('messages', { body: `${payload} message`, jobId: job.id }, person),
+    )
+
+    const answers = await Promise.all([
+      run(runTool('get', { objectKey: 'jobs', id: job.id })),
+      run(runTool('search', { objectKey: 'jobs', query: 'Envelope' })),
+      run(runTool('update', { objectKey: 'jobs', id: job.id, values: { name: 'Envelope job 2' } })),
+      run(runTool('create', { objectKey: 'jobs', values: { name: 'Envelope 3', notes: payload } })),
+      run(runTool('get', { objectKey: 'messages', id: message.id })),
+      run(runTool('search', { objectKey: 'messages' })),
+    ])
+
+    for (const answer of answers) {
+      expect(answer).toMatchObject({ ok: true })
+      expect(bare(answer, payload)).toEqual([])
+    }
+
+    // And the payload really was there, in envelopes.
+    expect(JSON.stringify(answers[0])).toContain(payload)
+  })
+})
+
 describe('records already there that break a rule', () => {
   test('PGlite starts all the same, and `spools rules` lists them; the data layer still refuses new clashes', async () => {
     const database = rulesDatabase!

@@ -72,6 +72,27 @@ const wrap = (value: CrmValue): CrmValue | UntrustedText => {
   return text === undefined ? value : { untrusted: true, text: String(text) }
 }
 
+/** Text that may be anyone's, wrapped whatever it says; nothing stays nothing. */
+const wrapText = (text: string | null): UntrustedText | null =>
+  text === null || text === '' ? null : { untrusted: true, text }
+
+/**
+ * A line of a record's timeline as the tool API hands it to the assistant: its
+ * words wrapped. A timeline gathers what outsiders wrote (synced mail, a web
+ * form, a portal member's change, a name on a sender's account) with the team's
+ * own lines, and the model can't tell them apart, so none is handed over bare.
+ */
+export const markActivity = <
+  Line extends { summary: string; body: string | null; actor: string | null },
+>(
+  line: Line,
+) => ({
+  ...line,
+  summary: wrapText(line.summary),
+  body: wrapText(line.body),
+  actor: wrapText(line.actor),
+})
+
 /** A record with its `untrusted` values wrapped. */
 export interface MarkedRecord {
   [key: string]: CrmValue | UntrustedText | MarkedRecord
@@ -311,7 +332,10 @@ const tools = {
       }
 
       const activities = yield* records.listActivities(i.objectKey, i.id)
-      return { record: markUntrusted(i.objectKey, record), activities: activities.slice(0, 20) }
+      return {
+        record: markUntrusted(i.objectKey, record),
+        activities: activities.slice(0, 20).map(markActivity),
+      }
     }),
   ),
   // A new record may have any address the model was talked into, and an automation
