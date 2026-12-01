@@ -220,6 +220,22 @@ describe('the config refuses rules it cannot keep', () => {
             },
           },
         },
+      })),
+    ).toContain('"member" must be a readonly field: a trail anyone could write is no trail')
+
+    expect(
+      refused((raw) => ({
+        ...raw,
+        objects: {
+          ...raw.objects,
+          visits: {
+            ...raw.objects.visits,
+            fields: {
+              ...raw.objects.visits.fields,
+              hours: { type: 'number', audit: { note: 'timeNote' } },
+            },
+          },
+        },
       })).length,
     ).toBe(0)
 
