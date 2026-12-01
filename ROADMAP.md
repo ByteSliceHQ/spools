@@ -18,6 +18,20 @@ What's planned, roughly in order. Open an issue to discuss any of it.
 - **Files over 1 GB.** The store takes them as a multipart transfer, which the
   browser upload does not do yet.
 - **Automatic call logging** from a phone system.
+- **Modules: views on objects they don't own, a public composed config for an app's tests, and
+  change-signal keys for any record id the stores use** (today a module adds fields and actions
+  to another object but not views, and signal keys take UUID record ids only).
+- **The `route-adapters` lint rule knows `portalRoute` and a module's handlers** (today it must be
+  turned off for portal routes).
+- **A denied or missing object's page answers 404** (today it renders "Record not found" as a 500).
+- **Module UI slots with a loader each, run with the page's own loading, and a position for Home
+  panels** (today a slot panel gets only `{ config }` or `{ objectKey, record, config }`, its data
+  comes after first paint, and Home panels go after the counts).
+- **The Files tab ignores a folder listing that arrives after another folder was opened** (today a
+  late listing can draw over the folder just opened).
+- **Portal row reach through a reverse relation** (records some in-reach record points at, such as
+  the clients of a member's jobs). Today, read those behind the server (`asSystem`) and answer
+  only what the member may see.
 
 ## Later
 
