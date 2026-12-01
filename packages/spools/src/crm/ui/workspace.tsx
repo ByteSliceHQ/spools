@@ -37,7 +37,7 @@ import {
   Dialog,
   IconButton,
   inputClass,
-  relativeTime,
+  RelativeTime,
 } from './kit'
 import { useWriteReach } from './write-reach'
 
@@ -103,12 +103,11 @@ export function ActivityList({
                 <span className="font-medium">{a.actor ?? 'System'}</span>{' '}
                 <span className="text-c-fg2">{a.summary}</span>
               </p>
-              <time
+              {/* Fixed on the server and the first render, relative once mounted: no hydration mismatch. */}
+              <RelativeTime
                 className="text-c-fg3 shrink-0 text-xs"
-                title={new Date(a.occurredAt ?? a.createdAt).toLocaleString()}
-              >
-                {relativeTime(a.occurredAt ?? a.createdAt)}
-              </time>
+                value={a.occurredAt ?? a.createdAt}
+              />
             </div>
             {a.body && (
               <p className="border-c-line bg-c-raised text-c-fg2 mt-1.5 ml-[26px] rounded-lg border px-2.5 py-2 whitespace-pre-wrap">
@@ -471,7 +470,7 @@ export function NoteCard({
         )}
         <span className="ml-auto shrink-0">
           {note.authorName ? `${note.authorName} · ` : ''}
-          {relativeTime(note.updatedAt)}
+          <RelativeTime value={note.updatedAt} />
         </span>
       </div>
     </button>
