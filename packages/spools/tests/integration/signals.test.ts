@@ -1,16 +1,18 @@
 import { describe, expect, test } from 'bun:test'
 
-import { Effect, Layer } from 'effect'
+import { Effect, Exit, Layer } from 'effect'
 
 import { asPerson } from '../../src/server/object-access'
 import * as records from '../../src/server/records'
 import * as service from '../../src/server/service'
 import { changedSince, changedSinceFor, recordKey } from '../../src/server/signals'
+import { objectTable } from '../../src/server/spool'
+import { oneOf } from '../../src/server/store/query'
 import { Store } from '../../src/server/store/store'
 import { ChangeSignal, TeamRole } from '../../src/server/store/tables'
 import * as workspace from '../../src/server/workspace'
 import { db, failure, run } from '../../src/testing/run'
-import { useRulesSpool } from '../support/rules-spool'
+import { rulesDatabase, useRulesSpool } from '../support/rules-spool'
 
 // Change signals (src/server/signals.ts) on the rules fixture: what each kind of
 // write touches, that a touch comes only once a change is kept, that a failing
@@ -93,6 +95,38 @@ describe('what a write touches', () => {
     await failure(service.createRecord('jobs', { name: 'Again', jobNumber: 'S-1' }, person))
     expect(await moved()).toEqual([])
   })
+
+  test('inside a transaction: told once it is kept, and nothing when it is rolled back', async () => {
+    const moved = await watch(['crews'])
+    const { token } = await run(changedSince(['crews']))
+
+    const undone = await run(
+      Effect.exit(
+        Store.use((store) =>
+          store.transaction(
+            Effect.gen(function* () {
+              yield* service.createRecord('crews', { name: 'Rolled back' }, person)
+              // Told nothing yet: the change is not kept until the transaction is.
+              expect(yield* changedSince(['crews'], token)).toMatchObject({ changed: [] })
+              return yield* Effect.fail('undo it')
+            }),
+          ),
+        ),
+      ),
+    )
+
+    expect(Exit.isFailure(undone)).toBe(true)
+    expect(await db.find(objectTable('crews'), { where: { name: 'Rolled back' } })).toEqual([])
+    expect(await moved()).toEqual([])
+
+    await run(
+      Store.use((store) =>
+        store.transaction(service.createRecord('crews', { name: 'Kept' }, person)),
+      ),
+    )
+
+    expect(await moved()).toEqual(['crews'])
+  })
 })
 
 describe('a touch never fails a change', () => {
@@ -120,6 +154,32 @@ describe('a touch never fails a change', () => {
     )
 
     expect(made['name']).toBe('Still saved')
+  })
+
+  test('the database failing the touch, in a transaction or not, still saves the record', async () => {
+    const database = rulesDatabase!
+    // A real refusal from the database, not a stand-in's: the signals table is not there.
+    await database.exec('ALTER TABLE change_signals RENAME TO change_signals_away')
+
+    try {
+      const alone = await run(service.createRecord('crews', { name: 'Saved alone' }, person))
+
+      const inside = await run(
+        Store.use((store) =>
+          store.transaction(service.createRecord('crews', { name: 'Saved inside' }, person)),
+        ),
+      )
+
+      expect([alone['name'], inside['name']]).toEqual(['Saved alone', 'Saved inside'])
+
+      const kept = await db.find(objectTable('crews'), {
+        filter: oneOf('name', ['Saved alone', 'Saved inside']),
+      })
+
+      expect(kept).toHaveLength(2)
+    } finally {
+      await database.exec('ALTER TABLE change_signals_away RENAME TO change_signals')
+    }
   })
 })
 

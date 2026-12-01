@@ -1,8 +1,5 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
 
-import { PGlite } from '@electric-sql/pglite'
-
-import { pglite } from '../../src/adapters/database/pglite/server'
 import { defineModule } from '../../src/crm/modules'
 import * as records from '../../src/server/records'
 import { disposeRuntime } from '../../src/server/runtime/app'
@@ -13,11 +10,14 @@ import { defineSpool, ModuleConflict, type Spool, spool } from '../../src/server
 import { db, installStandIns, run } from '../../src/testing/run'
 import { crewDesk, crewDeskVisits, hookSightings, Visits } from '../fixtures/crew-desk.module'
 import fixture from '../fixtures/portal.config.json' with { type: 'json' }
+import { type FixtureStore, OPENING, openFixtureStore } from '../support/fixture-store'
 
 // A module is how an app ships a portal: the Crew desk module brings a roster
 // object, a relation on the app's jobs, a portal over them, a private table and
 // the endpoint that serves the portal. The composed config is what the portal
-// checks validate, and the member's reach holds in the module's own code.
+// checks validate, and the member's reach holds in the module's own code. On
+// the store TEST_STORE names (`_portal_modules` on Postgres), whose schema has
+// the module's parts in it as `spools gen` would write it.
 
 const people = [
   { id: 'user_mia', name: 'Mia (her own name)', email: 'mia@crew.example', accounts: [] },
@@ -36,17 +36,12 @@ const auth: AuthAdapter = {
 
 const ids = { mia: '', job: '', other: '' }
 let before: Spool
+let opened: FixtureStore
 
 beforeAll(async () => {
   before = spool()
 
-  defineSpool({
-    crm: fixture,
-    modules: [crewDesk],
-    auth,
-    database: pglite({ client: await PGlite.create() }),
-  })
-
+  opened = await openFixtureStore('portal_modules', { crm: fixture, modules: [crewDesk], auth })
   await installStandIns({ auth: directory, tokens })
 
   const make = async (objectKey: string, values: Record<string, unknown>) =>
@@ -67,11 +62,12 @@ beforeAll(async () => {
   })
 
   ids.other = await make('jobs', { title: 'Cellar', officeNotes: 'SECRET-office two' })
-})
+}, OPENING)
 
 afterAll(async () => {
   defineSpool({ ...before, crm: before.config })
   await disposeRuntime()
+  await opened.close()
 })
 
 const visit = (jobId: string) =>

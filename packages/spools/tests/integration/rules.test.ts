@@ -1,8 +1,9 @@
 import { describe, expect, test } from 'bun:test'
 
-import { Effect } from 'effect'
+import { Cause, Effect, Exit } from 'effect'
+import { z } from 'zod'
 
-import { uniqueViolations } from '../../src/server/record-rules'
+import { isUniqueViolation, uniqueViolations } from '../../src/server/record-rules'
 import * as records from '../../src/server/records'
 import { Conflict, Invalid } from '../../src/server/runtime/errors'
 import * as service from '../../src/server/service'
@@ -12,9 +13,10 @@ import { allTables, schemaSql } from '../../src/server/store/schema-sql'
 import { Store } from '../../src/server/store/store'
 import { runTool } from '../../src/server/tools'
 import { failure, run } from '../../src/testing/run'
+import { STORE } from '../support/fixture-store'
 import { rulesDatabase, useRulesSpool } from '../support/rules-spool'
 
-// Record rules (src/crm/rules.ts) end to end, on a Spool of its own (PGlite),
+// Record rules (src/crm/rules.ts) end to end, on a Spool of its own (on the store TEST_STORE names),
 // through every way a record is written: the service (the CRM's forms and server
 // functions), the data layer (app code), the tool API (the assistant) and a CSV
 // import.
@@ -32,6 +34,27 @@ const extensions = {
 }
 
 useRulesSpool(extensions)
+
+/** What a driver said of a refusal: the first code (or SQLSTATE) and constraint found down its causes. */
+const said = z.object({
+  code: z.string().optional(),
+  sqlState: z.string().optional(),
+  constraint: z.string().optional(),
+  cause: z.unknown().optional(),
+})
+
+function driverFacts(error: { cause?: unknown }): { code?: string; constraint?: string } {
+  const facts: { code?: string; constraint?: string } = {}
+  let at = said.safeParse(error.cause).data
+
+  for (let depth = 0; depth < 6 && at; depth++) {
+    facts.code ??= at.code ?? at.sqlState
+    facts.constraint ??= at.constraint
+    at = said.safeParse(at.cause).data
+  }
+
+  return facts
+}
 
 const job = async (name: string, values: Record<string, unknown> = {}) =>
   await run(service.createRecord('jobs', { name, ...values }, person))
@@ -82,6 +105,38 @@ describe('uniqueness rules', () => {
     )
 
     expect(raw._tag).toBe('DatabaseError')
+
+    // Postgres's own refusal (23505), naming the rule's index, however the adapter wrapped it.
+    expect(raw._tag === 'DatabaseError' && isUniqueViolation(raw)).toBe(true)
+    expect(driverFacts(raw)).toMatchObject({ code: '23505' })
+    expect(driverFacts(raw).constraint).toStartWith('jobs_oneJobPerNumber')
+  })
+
+  test('writes that race past the check: the index lets one in, and every other is a Conflict', async () => {
+    // On a Postgres each is a connection of its own; PGlite takes them in turn.
+    const exits = await Promise.all(
+      Array.from({ length: 8 }, (_, i) =>
+        run(
+          Effect.exit(
+            service.createRecord('jobs', { name: `Racer ${i}`, jobNumber: 'J-RACE' }, person),
+          ),
+        ),
+      ),
+    )
+
+    const made = exits.filter(Exit.isSuccess)
+
+    const refused = exits.flatMap((exit) =>
+      Exit.isFailure(exit) ? [Cause.squash(exit.cause)] : [],
+    )
+
+    expect(made).toHaveLength(1)
+    expect(refused).toHaveLength(7)
+
+    for (const error of refused) {
+      expect(error).toBeInstanceOf(Conflict)
+      expect(error).toMatchObject({ rule: 'oneJobPerNumber' })
+    }
   })
 
   test('a partial rule holds only among the records its condition picks out', async () => {
@@ -374,9 +429,11 @@ describe('records already there that break a rule', () => {
     await run(records.updateRecord('jobs', a.id, { messageCount: 1 }))
     await database.exec(`UPDATE jobs SET job_number = 'D-1' WHERE id IN ('${a.id}', '${b.id}')`)
 
-    // The schema step meets the duplicates, warns, and goes on.
-    for (const statement of schemaSql(allTables(crmConfig()))) {
-      await database.exec(statement)
+    // PGlite's schema step meets the duplicates, warns, and goes on. (Prisma's push would refuse them.)
+    if (STORE === 'pglite') {
+      for (const statement of schemaSql(allTables(crmConfig()))) {
+        await database.exec(statement)
+      }
     }
 
     const found = await run(uniqueViolations('jobs'))

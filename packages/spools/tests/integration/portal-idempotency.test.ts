@@ -1,17 +1,29 @@
 import { beforeEach, describe, expect, test } from 'bun:test'
 
-import { Effect } from 'effect'
+import { Effect, Exit } from 'effect'
 
 import { apiRoute, portalRoute } from '../../src/server/handlers'
-import { PENDING_MS, replayable } from '../../src/server/idempotency'
+import { type Claim, PENDING_MS, replayable } from '../../src/server/idempotency'
 import { Vault } from '../../src/server/runtime/vault'
 import { IdempotentRequest } from '../../src/server/store/tables'
 import { db, run } from '../../src/testing/run'
-import { crewRequest, installWorld, portalWorld, SIGNED_IN_AS, tokens, users } from './portal-world'
+import { MANY_CONNECTIONS } from '../support/fixture-store'
+import { onAll, servers, shutDown } from '../support/servers'
+import {
+  crewRequest,
+  installWorld,
+  portalWorld,
+  SIGNED_IN_AS,
+  tokens,
+  users,
+  worldSql,
+} from './portal-world'
 
 // A write sent with an Idempotency-Key runs once: the first answer below 500 is
 // given again, a key used for another body is refused, a copy that arrives
-// while the first runs is told to wait, and a failure lets the key go.
+// while the first runs is told to wait, and a failure lets the key go. On a
+// Postgres store the copies that race are sent by servers of the test's own,
+// each with its own pool (tests/support/servers.ts): they meet only in the database.
 
 portalWorld()
 
@@ -231,6 +243,113 @@ describe('a key', () => {
     const left = await db.find(IdempotentRequest, { where: { caller } })
     expect(left.every((row) => row.expiresAt.getTime() > Date.now())).toBe(true)
   })
+})
+
+describe('copies racing from several servers', () => {
+  const SERVERS = 6
+  const EACH = 3
+
+  /** Runs one claim's work on every server at once; says the statuses and how many times the work ran. */
+  const race = async (claim: Claim) => {
+    let ran = 0
+    let inside = 0
+    let most = 0
+
+    const work = Effect.sync(() => {
+      ran++
+      inside++
+      most = Math.max(most, inside)
+    }).pipe(
+      // Long enough that every copy arrives while the first is still running.
+      Effect.delay('150 millis'),
+      Effect.tap(() => Effect.sync(() => inside--)),
+      Effect.as(Response.json({ ok: true }, { status: 201 })),
+    )
+
+    const running = servers(SERVERS, Vault.none)
+
+    try {
+      const racing = onAll(running, replayable(claim, work), EACH)
+      // Halfway through the first copy's work: who is connected to the world's database.
+      await Bun.sleep(75)
+      const connections = MANY_CONNECTIONS ? await connectedNow() : 0
+      const exits = await racing
+      const statuses = exits.map((exit) => (Exit.isSuccess(exit) ? exit.value.status : 0))
+      return { statuses: statuses.toSorted(), ran, most, connections }
+    } finally {
+      await shutDown(running)
+    }
+  }
+
+  /** How many connections the world's database has, but the one asking. */
+  const connectedNow = async () => {
+    const [row] = await worldSql().query<{ n: number }>(
+      'select count(*)::int as n from pg_stat_activity where datname = current_database() and pid <> pg_backend_pid()',
+    )
+
+    return row?.n ?? 0
+  }
+
+  /** What every copy was told when exactly one ran: one 201, and 409 for the rest. */
+  const oneRan = [201, ...Array.from({ length: SERVERS * EACH - 1 }, () => 409)]
+
+  const claimOf = (key: string): Claim => ({
+    caller: 'portal:crew:racer',
+    endpoint: 'POST /race',
+    key,
+    body: '{"n":1}',
+  })
+
+  test('a new key: exactly one copy runs, every other is in_progress', async () => {
+    const outcome = await race(claimOf(freshKey()))
+    expect(outcome).toMatchObject({ statuses: oneRan, ran: 1, most: 1 })
+  })
+
+  test('a claim left behind by a stopped server: exactly one takes it over', async () => {
+    const claim = claimOf(freshKey())
+
+    await db.insert(IdempotentRequest, {
+      caller: claim.caller,
+      endpoint: claim.endpoint,
+      key: claim.key,
+      fingerprint: 'left-behind',
+      status: 0,
+      expiresAt: new Date(Date.now() + 86_400_000),
+      createdAt: new Date(Date.now() - PENDING_MS - 1000),
+    })
+
+    const outcome = await race(claim)
+    expect(outcome).toMatchObject({ statuses: oneRan, ran: 1, most: 1 })
+
+    const [row] = await db.find(IdempotentRequest, { where: { key: claim.key } })
+    expect(row?.status).toBe(201)
+  })
+
+  test('an answer past keeping: exactly one runs the key anew', async () => {
+    const claim = claimOf(freshKey())
+
+    await db.insert(IdempotentRequest, {
+      caller: claim.caller,
+      endpoint: claim.endpoint,
+      key: claim.key,
+      fingerprint: 'old',
+      status: 201,
+      answer: '{"old":true}',
+      expiresAt: new Date(Date.now() - 1000),
+    })
+
+    const outcome = await race(claim)
+    expect(outcome).toMatchObject({ statuses: oneRan, ran: 1, most: 1 })
+  })
+
+  test.if(MANY_CONNECTIONS)(
+    'on Postgres the copies were in the database at once, on many connections',
+    async () => {
+      const outcome = await race(claimOf(freshKey()))
+      // Every server held a connection of its own while the first copy ran.
+      expect(outcome.connections).toBeGreaterThanOrEqual(SERVERS)
+    },
+  )
 })
 
 describe('kept answers', () => {

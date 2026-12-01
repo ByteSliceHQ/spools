@@ -1,8 +1,5 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
 
-import { PGlite } from '@electric-sql/pglite'
-
-import { pglite } from '../../src/adapters/database/pglite/server'
 import * as api from '../../src/server/extension-api'
 import { portalRoute } from '../../src/server/handlers'
 import * as records from '../../src/server/records'
@@ -13,11 +10,13 @@ import { asSystem, Scopes } from '../../src/server/scopes'
 import { defineSpool, type Spool, spool } from '../../src/server/spool'
 import { installStandIns, run } from '../../src/testing/run'
 import fixture from '../fixtures/scoped.config.json' with { type: 'json' }
+import { type FixtureStore, OPENING, openFixtureStore } from '../support/fixture-store'
 
 // Portals in a Spool with record scopes. A member holds the scope of their own
 // roster record, to read and write within their portal's fields, when the
 // roster object is scoped; when it is shared they hold no scope: they read
 // shared objects and change nothing. Records of another scope are not there.
+// On the store TEST_STORE names (`_portal_scopes` on Postgres).
 
 const config = structuredClone(fixture) as Record<string, any>
 const branch = config.objects.deals.fields.branch
@@ -78,11 +77,11 @@ const auth: AuthAdapter = {
 
 const ids = { north: '', south: '', product: '' }
 let before: Spool
+let opened: FixtureStore
 
 beforeAll(async () => {
   before = spool()
-  const client = await PGlite.create()
-  defineSpool({ crm: config, auth, database: pglite({ client }) })
+  opened = await openFixtureStore('portal_scopes', { crm: config, auth })
 
   await installStandIns({
     auth: directory,
@@ -116,11 +115,12 @@ beforeAll(async () => {
   await make('crews', { name: 'Nico North', login: 'user_nico', branch: 'north' })
   await make('crews', { name: 'Sid South', login: 'user_sid', branch: 'south' })
   await make('guests', { name: 'Gail Guest', login: 'user_gail' })
-})
+}, OPENING)
 
 afterAll(async () => {
   defineSpool({ ...before, crm: before.config })
   await disposeRuntime()
+  await opened.close()
 })
 
 type Probe = () => Promise<unknown>

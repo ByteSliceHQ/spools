@@ -286,13 +286,18 @@ Point `DATABASE_URL` at a database made for tests, with the schema pushed
 (`bun run db:push` in `apps/starter`). The tests write to it.
 
 The tests of record rules, role access and change signals (`rules.test.ts`,
-`role-access.test.ts`, `signals.test.ts`) run on a Spool of their own
-(`packages/spools/tests/fixtures/rules.config.json`) on PGlite only, whatever `TEST_STORE` says.
-What they prove of the Postgres and Prisma stores is what PGlite shares with them (it is
-Postgres): the SQL of a partial unique index, and the data layer above the store. The Prisma
-schema's `@@index(..., unique: true, where: ...)` is checked as text in
-`tests/unit/rules.test.ts`, and its contract emitted, but no test has run it against a real
-Postgres through `db:push`, nor raced two writes on `postgres()` or `prisma()`.
+`role-access.test.ts`, `signals.test.ts`), portals (`portal-*.test.ts`) and modules
+(`modules.test.ts`, `module-rules.test.ts`) run on Spools of their own, on the store
+`TEST_STORE` names (`packages/spools/tests/support/fixture-store.ts`). On a real Postgres each
+has a database of its own beside the one `DATABASE_URL` names, with its name after it
+(`_rules`, `_portal`, `_portal_modules`, `_portal_scopes`, `_modules`, `_module_rules`), on the
+same server. The tests make it if it isn't there, empty it, and push the Spool's schema to it
+as an app's is: the Prisma schema `spools gen` would write (modules' objects and private tables
+in it, uniqueness rules as partial unique indexes), its contract emitted, and
+`prisma db update`. The Prisma projects are written to `packages/spools/tests/fixtures/stores`
+(not committed). Claims and limits that must hold across servers (idempotent requests, the
+database rate limiter, uniqueness rules) are raced from several runtimes at once, each with a
+pool of its own (`tests/support/servers.ts`).
 
 The record-scope tests (`scopes-*.test.ts`) run on a Spool of their own, whose config is not
 the starter's, so on a real Postgres they use a second database: the one `DATABASE_URL` names

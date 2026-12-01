@@ -1,28 +1,34 @@
 import { afterAll, beforeAll } from 'bun:test'
 
-import { PGlite } from '@electric-sql/pglite'
 import { Effect, Layer } from 'effect'
 
-import { pglite } from '../../src/adapters/database/pglite/server'
 import { flashdrive } from '../../src/adapters/files/flashdrive/server'
+import { storeRateLimits } from '../../src/adapters/rate-limits/store/server'
 import { defineExtensions, type Extensions } from '../../src/crm/extensions'
 import * as api from '../../src/server/extension-api'
 import * as records from '../../src/server/records'
 import { Roles } from '../../src/server/roles'
 import { disposeRuntime } from '../../src/server/runtime/app'
 import { Auth, type AuthAdapter, type AuthUser } from '../../src/server/runtime/auth'
+import { RateLimiter } from '../../src/server/runtime/rate-limit'
 import { Tokens } from '../../src/server/runtime/tokens'
 import { asSystem } from '../../src/server/scopes'
 import { defineSpool, type Spool, spool } from '../../src/server/spool'
 import { createFakeStore } from '../../src/testing/fake-file-store'
 import { installStandIns, run } from '../../src/testing/run'
 import fixture from '../fixtures/portal.config.json' with { type: 'json' }
+import { type FixtureStore, OPENING, openFixtureStore, type RawSql } from '../support/fixture-store'
 
 /**
  * A Spool with a portal, for the tests in portal-*.test.ts: a fit-out business
  * whose installation crews (not teammates) reach their jobs through a front end
- * of their own. On its own PGlite, so nothing here touches the Spool the other
- * integration tests use. Every value a crew must never see has SECRET in it, so
+ * of their own. On a database of its own, on the store TEST_STORE names
+ * (tests/support/fixture-store.ts: a PGlite, or a Postgres database `_portal`),
+ * so nothing here touches the Spool the other integration tests use. The files
+ * of one run share it, seeded once. Its rate limits are counted in that
+ * database (`storeRateLimits`, so its table is there), though the tests run on
+ * the in-memory limiter unless they ask for the database's: theirs must start
+ * at nothing each time. Every value a crew must never see has SECRET in it, so
  * a leak is SECRET anywhere in what a crew was answered (`secretsIn`).
  *
  *   Cara   a crew member: the crew role, an active roster record
@@ -168,14 +174,18 @@ const ENV = {
 }
 
 /** The stand-ins, with any a test replaces. Fresh services each time: no cached identity or rate count is kept. */
+const standIns: Parameters<typeof installStandIns>[0] = {
+  auth: directory,
+  tokens: tokenLayer,
+  roles,
+  fetch: (url, init) => drive.handle(url, init),
+}
+
 export const installWorld = (replace: Parameters<typeof installStandIns>[0] = {}) =>
-  installStandIns({
-    auth: directory,
-    tokens: tokenLayer,
-    roles,
-    fetch: (url, init) => drive.handle(url, init),
-    ...replace,
-  })
+  installStandIns({ ...standIns, rateLimits: RateLimiter.memory, ...replace })
+
+/** The stand-ins, with rate limits counted in the world's database, as its Spool says (`storeRateLimits`). */
+export const installWorldCountingInDatabase = () => installStandIns(standIns)
 
 const make = async (objectKey: string, values: Record<string, unknown>) =>
   (await run(asSystem(records.createRecord(objectKey, values, 'seed')))).id
@@ -229,8 +239,17 @@ async function seed() {
   await make('logs', { note: 'Arrived on site', jobId: ids.job, crewId: ids.cara, billable: true })
 }
 
-let client: PGlite | undefined
 let seeded = false
+let opened: FixtureStore | undefined
+
+/** SQL straight to the world's database, past the store: for a test that looks under it. */
+export const worldSql = (): RawSql => {
+  if (!opened) {
+    throw new Error('The portal world is not open')
+  }
+
+  return opened.sql
+}
 
 /**
  * Makes the portal Spool this process's for the tests of one file, and puts
@@ -250,15 +269,12 @@ export function portalWorld(): void {
 
     saved.set('FLASHDRIVE_BASE_URL', process.env['FLASHDRIVE_BASE_URL'])
     delete process.env['FLASHDRIVE_BASE_URL']
-    client ??= await PGlite.create()
 
-    defineSpool({
-      crm: fixture,
-      extensions,
-      auth,
-      database: pglite({ client }),
-      files: flashdrive(),
-    })
+    opened = await openFixtureStore(
+      'portal',
+      { crm: fixture, extensions, auth, files: flashdrive(), rateLimits: storeRateLimits() },
+      { shared: true },
+    )
 
     await installWorld()
 
@@ -266,7 +282,7 @@ export function portalWorld(): void {
       seeded = true
       await seed()
     }
-  })
+  }, OPENING)
 
   afterAll(async () => {
     for (const [name, value] of saved) {
@@ -279,6 +295,8 @@ export function portalWorld(): void {
 
     defineSpool({ ...before, crm: before.config })
     await disposeRuntime()
+    await opened?.close()
+    opened = undefined
   })
 }
 

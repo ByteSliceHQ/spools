@@ -1,14 +1,11 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
 
-import { PGlite } from '@electric-sql/pglite'
-
 import starter from '../../../../apps/starter/crm.config.json'
 import starterExtensions from '../../../../apps/starter/src/app/extensions'
 import { approvalHandlers } from '../../../../examples/modules/approvals/api'
 import { approvals } from '../../../../examples/modules/approvals/approvals.server'
 import { Decisions } from '../../../../examples/modules/approvals/tables'
 import { devAuth } from '../../src/adapters/auth/dev/server'
-import { pglite } from '../../src/adapters/database/pglite/server'
 import type { Extensions } from '../../src/crm/extensions'
 import { moduleTable } from '../../src/crm/modules'
 import {
@@ -25,17 +22,17 @@ import * as service from '../../src/server/service'
 import { defineSpool, type Spool, spool } from '../../src/server/spool'
 import { id, text } from '../../src/server/store/table'
 import { failure, installStandIns } from '../../src/testing/run'
+import { type FixtureStore, OPENING, openFixtureStore } from '../support/fixture-store'
 
 /**
  * The example Approvals module (examples/modules/approvals) in a Spool of its
  * own: the starter's config and code, with the module set to approve deals.
  * Its hooks, handlers, run targets, automations, private table, settings and
- * endpoint all run on a real store.
- *
- * It always runs on a PGlite of its own, whatever TEST_STORE says: the
- * Postgres the other stores use is pushed from the starter's schema, which has
- * no module's tables. A store adapter is a store adapter: the module reaches
- * its table through the same `Store` calls as every system table.
+ * endpoint all run on a real store: the one TEST_STORE names. On Postgres that
+ * is a database of its own (`_modules`), as the starter's schema has no
+ * module's tables: its schema is the composed Spool's, with the module's
+ * object and private table, written and pushed by Prisma as `spools gen` and
+ * `db:push` would for an app that uses the module (tests/support/fixture-store.ts).
  */
 
 /** What the app's own hooks were handed, in order: to see that they run after the module's. */
@@ -61,27 +58,25 @@ const app: Extensions = {
 }
 
 let before: Spool
-let client: PGlite
+let opened: FixtureStore
 
 beforeAll(async () => {
   before = spool()
-  client = await PGlite.create()
 
-  defineSpool({
+  opened = await openFixtureStore('modules', {
     crm: { ...starter, modules: { approvals: { object: 'deals' } } },
     extensions: app,
     modules: [approvals],
     auth: devAuth(),
-    database: pglite({ client }),
   })
 
   await installStandIns({})
-})
+}, OPENING)
 
 afterAll(async () => {
   defineSpool({ ...before, crm: before.config })
   await disposeRuntime()
-  await client.close()
+  await opened.close()
 })
 
 const actor = { id: 'user_ada', email: 'ada@example.com', name: 'Ada' }
@@ -91,11 +86,11 @@ describe('a module in a running Spool', () => {
     // The store makes its tables when it is first used.
     expect(await moduleTables.count(Decisions)).toBe(0)
 
-    const tables = await client.query<{ name: string }>(
-      "SELECT table_name AS name FROM information_schema.tables WHERE table_name LIKE 'approval%' ORDER BY 1",
+    const tables = await opened.sql.query<{ name: string }>(
+      "SELECT table_name AS name FROM information_schema.tables WHERE table_schema = 'public' AND table_name LIKE 'approval%' ORDER BY 1",
     )
 
-    expect(tables.rows.map((r) => r.name)).toEqual(['approval_requests', 'approvals_decisions'])
+    expect(tables.map((r) => r.name)).toEqual(['approval_requests', 'approvals_decisions'])
     expect(Object.keys(spool().config.objects)).not.toContain('approvalsDecisions')
   })
 

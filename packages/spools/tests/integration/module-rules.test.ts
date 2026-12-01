@@ -1,9 +1,6 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
 
-import { PGlite } from '@electric-sql/pglite'
-
 import { devAuth } from '../../src/adapters/auth/dev/server'
-import { pglite } from '../../src/adapters/database/pglite/server'
 import { defineModule, moduleTable, type ObjectInput } from '../../src/crm/modules'
 import { objectAccess } from '../../src/crm/roles'
 import { asPerson } from '../../src/server/object-access'
@@ -17,11 +14,13 @@ import { crmConfig, defineSpool, ModuleConflict, type Spool, spool } from '../..
 import { createdAt, id, text } from '../../src/server/store/table'
 import { ChangeSignal, TeamRole } from '../../src/server/store/tables'
 import { db, failure, installStandIns, run } from '../../src/testing/run'
+import { type FixtureStore, OPENING, openFixtureStore } from '../support/fixture-store'
 
 // Modules meet record rules, role access and change signals: a module's part of the config
 // carries every new key, composed and clash-checked like the rest; a rule on a field a module
 // adds to the app's object holds; `spools rules` reads the composed config; and a module's
-// private tables are its own, out of reach of rules, access and signals.
+// private tables are its own, out of reach of rules, access and signals. On the store
+// TEST_STORE names (`_module_rules` on Postgres, its indexes made by Prisma).
 
 const object = (label: string, fields: ObjectInput['fields'], title = 'name'): ObjectInput => ({
   label,
@@ -91,19 +90,24 @@ const fieldOps = defineModule({
 
 const person = { id: 'user_pat', email: 'pat@example.com', name: 'Pat' }
 let before: Spool
-let client: PGlite
+let opened: FixtureStore
 
 beforeAll(async () => {
   before = spool()
-  client = await PGlite.create()
-  defineSpool({ crm: app, auth: devAuth(), database: pglite({ client }), modules: [fieldOps] })
+
+  opened = await openFixtureStore('module_rules', {
+    crm: app,
+    auth: devAuth(),
+    modules: [fieldOps],
+  })
+
   await installStandIns({})
-})
+}, OPENING)
 
 afterAll(async () => {
   defineSpool({ ...before, crm: before.config })
   await disposeRuntime()
-  await client.close()
+  await opened.close()
 })
 
 describe('a module carries every new key', () => {
@@ -137,7 +141,7 @@ describe('a module carries every new key', () => {
       defineSpool({
         crm: app,
         auth: devAuth(),
-        database: pglite({ client }),
+        database: opened.adapter,
         modules: [fieldOps, again],
       })
     } catch (error) {
@@ -149,7 +153,7 @@ describe('a module carries every new key', () => {
     ])
 
     // The Spool the tests run on is still the one with one module.
-    defineSpool({ crm: app, auth: devAuth(), database: pglite({ client }), modules: [fieldOps] })
+    defineSpool({ crm: app, auth: devAuth(), database: opened.adapter, modules: [fieldOps] })
   })
 })
 
