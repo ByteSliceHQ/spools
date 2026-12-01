@@ -77,7 +77,10 @@ export const rowOf = (values: RecordValues): Row =>
   )
 
 /** The field a row's key is the value of: `company` for `companyId`, `tags` for `tagsIds`. */
-function fieldOfKey(obj: CrmObject, key: string): { field: string; links: boolean } | undefined {
+export function fieldOfKey(
+  obj: CrmObject,
+  key: string,
+): { field: string; links: boolean } | undefined {
   if (Object.hasOwn(obj.fields, key) && obj.fields[key]?.type !== 'relations') {
     return { field: key, links: false }
   }

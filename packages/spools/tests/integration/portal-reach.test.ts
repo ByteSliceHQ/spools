@@ -200,6 +200,7 @@ const READS: Record<string, Probe> = {
 
 /** Refused in a portal member's request: they reach what no portal names. */
 const REFUSED: Record<string, Probe> = {
+  writeKeptFields: () => api.writeKeptFields('checkins', ids.job, { stampedBy: 'x' }),
   sealText: () => api.sealText('x', 'jobs:1'),
   openText: () => api.openText('x', 'jobs:1'),
   vaultProblem: () => api.vaultProblem(),

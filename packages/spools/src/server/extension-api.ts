@@ -7,7 +7,9 @@ import * as actions from './actions'
 import * as appVault from './app-vault'
 import * as files from './files'
 import * as integrations from './integrations'
+import * as kept from './kept'
 import * as portals from './portals'
+import type { CrmValue, RecordInput } from './records'
 import * as records from './records'
 import {
   carriedPerson,
@@ -484,6 +486,29 @@ export const portalFileLink = (file: {
   folder: string
   fileId: string
 }) => runServer(bound('portalFileLink', 'free', portals.portalFileLink(file)))
+
+// ── Kept fields (src/server/kept.ts) ───────────────────────────────────────
+
+/**
+ * Writes fields the server keeps on a record for itself (only fields the
+ * config marks `readonly`): no timeline line, hooks or automations, as the
+ * server. With `when`, only if the record still holds those values once held.
+ * The record as written, or null when it is gone or `when` no longer holds.
+ * Not open to a portal member's request but through `asSystem`.
+ */
+export const writeKeptFields = (
+  objectKey: string,
+  recordId: string,
+  values: RecordInput,
+  options?: { when?: Record<string, CrmValue> },
+) =>
+  runServer(
+    bound(
+      'writeKeptFields',
+      { objectKey, recordId },
+      kept.writeKeptFields(objectKey, recordId, values, options),
+    ),
+  )
 
 // ── The vault, for an app's own secrets (src/server/app-vault.ts) ──────────
 

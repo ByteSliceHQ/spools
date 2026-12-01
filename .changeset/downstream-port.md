@@ -36,3 +36,6 @@ What an app ported onto modules and portals had to work around, closed in the fr
 - **A public vault for an app's own secrets**: `sealText`, `openText` and `vaultProblem` in
   `@swirls/spools/extensions`, sealed for an owner the app names and kept apart from the
   framework's; never in the clear.
+- **`writeKeptFields`** in `@swirls/spools/extensions` writes server-owned (`readonly`) fields
+  with no timeline line, hooks or automations, as the server, held, with an optional
+  compare-and-set (`when`). Any other field is refused.

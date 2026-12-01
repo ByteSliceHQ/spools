@@ -154,6 +154,35 @@ Three things follow from "whoever caused it":
   `runServer` inside a hook works with the caller's whole access, grant or not: the binding
   to one record is what the functions above do.
 
+### Kept fields: values the server keeps for itself
+
+A count of open visits on a job, the time a notice last went out: values no person writes, which
+your code keeps up to date. Mark the field `readonly` in the config and write it with
+`writeKeptFields` from `@swirls/spools/extensions`:
+
+```ts
+import { writeKeptFields } from '@swirls/spools/extensions'
+
+await writeKeptFields('projects', jobId, { openVisits: count })
+
+// Claim a notice once: written only if nobody claimed it since `seenAt` was read.
+const claimed = await writeKeptFields(
+  'projects',
+  jobId,
+  { fieldNoticeAt: now },
+  { when: { fieldNoticeAt: seenAt } },
+)
+```
+
+It writes no timeline line and runs no hook or automation, as the server (role access and record
+scopes don't refuse it). That is safe because it writes **only `readonly` fields**, which no
+person writes, so no person's change goes untold; any other field is refused. The record's
+rules still hold (values are checked; `unique`, `lock` and `appendOnly` apply: add a kept field
+to a lock's `except` to keep it counting on a locked record), the record is held for the write,
+and `when` makes it a compare-and-set. It returns the record, or `null` when the record is gone
+or `when` no longer holds. In a portal member's request it is refused unless the route says
+`asSystem`.
+
 ## Scopes: who holds what
 
 When your sign-in provider doesn't say which scopes a person holds, say it yourself:
