@@ -169,6 +169,18 @@ function onColumn(
     }
   }
 
+  // To the minute, on a column of moments: "changed in the last 30 minutes".
+  if (family === 'date' && (op === 'newerThanMinutes' || op === 'olderThanMinutes')) {
+    const minutes = Number(Array.isArray(value) ? undefined : value)
+
+    if (field.type === 'date' || !Number.isFinite(minutes) || ctx.now === undefined) {
+      return undefined
+    }
+
+    const at = new Date(ctx.now.getTime() - minutes * 60_000)
+    return op === 'newerThanMinutes' ? gte(c, at) : lt(c, at)
+  }
+
   if (family === 'date') {
     const zone = ctx.timeZone
     const range = dayRange(cond, todayIn(zone, ctx.now))
