@@ -113,6 +113,12 @@ export class FileStore extends Context.Service<
       /** Of the bytes, in hex. */
       sha256: string
       addedBy: string
+      /**
+       * The type the uploader declared (a portal route that takes only photos says
+       * "image/jpeg"). An adapter that can make the store hold the upload to it
+       * does (docs/files.md says which); one that can't ignores it.
+       */
+      contentType?: string | undefined
     }) => Call<{ uploadId: string; target: UploadTarget }>
     /** Pass a relayed upload's bytes on. Only for an upload whose target is `relay`. */
     readonly relay: (

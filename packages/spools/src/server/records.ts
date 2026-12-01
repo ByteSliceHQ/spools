@@ -22,8 +22,10 @@ import { countKey, idsKey, inverseOf, LINKS_READ } from '../crm/links'
 import { fieldLabel } from '../crm/naming'
 import { reconcileDependents, touchesDependents } from '../crm/options'
 import { compileFilters, containsText } from './filter-query'
+import { mustPortalWrite, portalActorId, projectRecord } from './portal-access'
+import { CurrentPortal } from './runtime/access'
 import { Invalid } from './runtime/errors'
-import { asSystem } from './scopes'
+import { asSystem, portalBookkeeping } from './scopes'
 import { crmConfig, getObject, objectTable } from './spool'
 import { holdAll, type Wanted } from './store/hold'
 import {
@@ -370,7 +372,12 @@ export const listRecords = Effect.fn('records.listRecords')(function* ({
     offset,
   })
 
-  return relations === 'none' ? rows : yield* withLinks(objectKey, rows, { only: wanted, links })
+  const found =
+    relations === 'none' ? rows : yield* withLinks(objectKey, rows, { only: wanted, links })
+
+  // The store has cut each row down to what a portal member reads; what is added to it here is too.
+  const member = yield* CurrentPortal
+  return member ? found.map((row) => projectRecord(member, objectKey, row)) : found
 })
 
 /** How many records match a query (ignores paging). */
@@ -480,7 +487,9 @@ export const getRecord = Effect.fn('records.getRecord')(function* (objectKey: st
     include: related(getObject(objectKey)),
   })
 
-  return record ? yield* withItsLinks(objectKey, record) : null
+  const found = record ? yield* withItsLinks(objectKey, record) : null
+  const member = yield* CurrentPortal
+  return found && member ? projectRecord(member, objectKey, found) : found
 })
 
 // ── Many-to-many relations ──────────────────────────────────────────────────
@@ -842,7 +851,29 @@ function withDependents(
     : Effect.succeed(values)
 }
 
+/**
+ * Create a record. For a portal member, only the fields their portal's
+ * `create` names, made by them, and handed back as they may read it.
+ */
 export const createRecord = Effect.fn('records.createRecord')(function* (
+  objectKey: string,
+  data: RecordInput,
+  actorId: string,
+) {
+  const member = yield* CurrentPortal
+
+  if (!member) {
+    return yield* createChecked(objectKey, data, actorId)
+  }
+
+  // What the member sent is checked here, before the config's defaults and dependent values are
+  // filled in: those are the record layer's own, written as its bookkeeping.
+  yield* mustPortalWrite(objectKey, data, 'create')
+  const made = yield* portalBookkeeping(createChecked(objectKey, data, portalActorId(member)))
+  return projectRecord(member, objectKey, made)
+})
+
+const createChecked = Effect.fn('records.createChecked')(function* (
   objectKey: string,
   data: RecordInput,
   actorId: string,
@@ -904,6 +935,23 @@ export const createRecord = Effect.fn('records.createRecord')(function* (
  * (for the timeline). Null when there is no such record.
  */
 export const changeRecord = Effect.fn('records.changeRecord')(function* (
+  objectKey: string,
+  id: string,
+  data: RecordInput,
+) {
+  const member = yield* CurrentPortal
+
+  if (!member) {
+    return yield* changeChecked(objectKey, id, data)
+  }
+
+  // As a new record's: what the member sent is checked, the rest is the record layer's own.
+  yield* mustPortalWrite(objectKey, data, 'update')
+  const changed = yield* portalBookkeeping(changeChecked(objectKey, id, data))
+  return changed && { ...changed, record: projectRecord(member, objectKey, changed.record) }
+})
+
+const changeChecked = Effect.fn('records.changeChecked')(function* (
   objectKey: string,
   id: string,
   data: RecordInput,

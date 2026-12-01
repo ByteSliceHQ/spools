@@ -9,6 +9,7 @@ import type { Env } from '../../../server/runtime/adapter'
 import { Auth, type AuthAdapter, type AuthUser } from '../../../server/runtime/auth'
 import { AuthError, messageOf } from '../../../server/runtime/errors'
 import { policies, withPolicy } from '../../../server/runtime/policies'
+import { Tokens } from '../../../server/runtime/tokens'
 import { Scopes } from '../../../server/scopes'
 import { spool } from '../../../server/spool'
 
@@ -442,6 +443,48 @@ const rolesAtClerk = (from: NonNullable<ClerkOptions['roles']>) =>
     ),
   )
 
+/**
+ * A token a portal's front end forwards, checked by Clerk (runtime/tokens.ts):
+ * a session token of this Clerk instance, issued to one of the portal's
+ * front-end origins (its `azp`). It is checked on a request that carries
+ * nothing but the bearer header, so a CRM session cookie sent alongside counts
+ * for nothing. `CLERK_JWT_KEY`, when set, lets Clerk's SDK check it without
+ * fetching Clerk's keys. A token Clerk refuses, or a Clerk that can't be
+ * asked, proves nothing: the caller is told no more than a bad token tells
+ * them, and the log says why.
+ */
+const tokens = Layer.succeed(
+  Tokens,
+  Tokens.of({
+    verify: (token, { authorizedParties }) =>
+      Effect.tryPromise({
+        try: async () => {
+          const alone = new Request('https://portal.invalid/', {
+            headers: { authorization: `Bearer ${token}` },
+          })
+
+          const state = await clerkClient().authenticateRequest(alone, {
+            acceptsToken: 'session_token',
+            // Empty only in development (the boundary refuses production without origins).
+            authorizedParties: authorizedParties.length > 0 ? [...authorizedParties] : undefined,
+          })
+
+          return state.isAuthenticated ? (state.toAuth().userId ?? null) : null
+        },
+        catch: asAuthError,
+      }).pipe(
+        withPolicy({ ...policies.authUsers, service: 'Clerk' }, () => false),
+        Effect.catch((error) =>
+          Effect.as(
+            Effect.logError(`[auth] Clerk could not check a portal token: ${error.message}`),
+            null,
+          ),
+        ),
+        Effect.withSpan('Clerk.verifyToken'),
+      ),
+  }),
+)
+
 /** Sign-in with Clerk. */
 export const clerk = (options: ClerkOptions = {}): AuthAdapter => {
   const asScopes = options.scopes === 'organizations'
@@ -465,6 +508,7 @@ export const clerk = (options: ClerkOptions = {}): AuthAdapter => {
     },
     scopes: asScopes ? organizations(everyScopeFrom, scopesFrom) : undefined,
     roles: options.roles ? rolesAtClerk(options.roles) : undefined,
+    tokens,
     layer,
     requires: [
       { name: 'CLERK_SECRET_KEY', check: key('sk_') },

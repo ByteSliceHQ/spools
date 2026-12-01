@@ -32,6 +32,7 @@ bun run db:push   # with DATABASE_URL set: apply the schema to that database
 | `guides`           | no       | Replace, turn off or add the short guides that show people around. See [Guides](guides.md#your-own-guides).                                                                                                         |
 | `assistant`        | no       | How the Ask page presents the assistant. See [The assistant's page](#the-assistants-page).                                                                                                                          |
 | `modules`          | no       | Settings of the Spool's [modules](modules.md), by module name. See [Module settings](#module-settings).                                                                                                             |
+| `portals`          | no       | People who are not teammates (crews, clients, vendors) reaching the fields named here through a front end of yours. See [Portals](portals.md).                                                                      |
 
 ## Access
 
@@ -651,3 +652,12 @@ the Spool doesn't list are refused. A module's objects, fields, roles and guides
 written here: they come with the module, and become part of the config this page describes.
 To change one, define it here too and name it in `overrides` in `src/spool.server.ts`
 ([How the parts are put together](modules.md#how-the-parts-are-put-together)).
+
+## Portals
+
+`portals.<key>` lets people who are not teammates reach the fields it names through endpoints
+you write with `portalRoute`. Deny by default: an object or a field it doesn't name is not
+there for them. The keys (`label`, `members`, `role`, `objects` with `read`, `create`,
+`update`, `allowEncrypted` and `files`, and `limits`), what `crm:gen` checks, and the
+`PORTAL_<KEY>_ORIGINS` variable are in [Portals](portals.md#set-one-up). A portal's config
+never reaches the browser.

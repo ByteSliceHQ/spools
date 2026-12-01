@@ -34,20 +34,22 @@ an adapter can't do without stops a production server from starting.
 
 ## What ships
 
-| Port     | Import                             | Needs                                                                      |
-| -------- | ---------------------------------- | -------------------------------------------------------------------------- |
-| Auth     | `@swirls/spools/auth/clerk`        | `CLERK_PUBLISHABLE_KEY`, `CLERK_SECRET_KEY`, `@clerk/tanstack-react-start` |
-|          | `@swirls/spools/auth/better-auth`  | `BETTER_AUTH_SECRET`, `APP_URL`, `better-auth`. See [Signing in](auth.md)  |
-|          | `@swirls/spools/auth/dev`          | Nothing. Refuses to run in production                                      |
-| Database | `@swirls/spools/database/postgres` | `DATABASE_URL`, `@effect/sql-pg`. See [Database](database.md)              |
-|          | `@swirls/spools/database/pglite`   | Nothing but `@effect/sql-pglite`                                           |
-|          | `@swirls/spools/database/prisma`   | `DATABASE_URL`, `@prisma/orm-postgres`                                     |
-| Files    | `@swirls/spools/files/drive`       | A `Blobs`: `localBlobs()` or `s3Blobs()`. See [Files](files.md)            |
-|          | `@swirls/spools/files/flashdrive`  | `FLASHDRIVE_API_KEY`, `FLASHDRIVE_DRIVE_ID`                                |
-| Email    | `@swirls/spools/email/resend`      | `RESEND_API_KEY`, `EMAIL_FROM`, `resend`                                   |
-| Vault    | `@swirls/spools/vault/cipherstash` | The `CS_*` variables, `@cipherstash/stack`                                 |
-|          | `@swirls/spools/vault/aes`         | `VAULT_KEY` (`openssl rand -base64 32`)                                    |
-| Agents   | `@swirls/spools/agents/swirls`     | `SWIRLS_PROJECT_ID`. See [Swirls](swirls.md)                               |
+| Port        | Import                              | Needs                                                                      |
+| ----------- | ----------------------------------- | -------------------------------------------------------------------------- |
+| Auth        | `@swirls/spools/auth/clerk`         | `CLERK_PUBLISHABLE_KEY`, `CLERK_SECRET_KEY`, `@clerk/tanstack-react-start` |
+|             | `@swirls/spools/auth/better-auth`   | `BETTER_AUTH_SECRET`, `APP_URL`, `better-auth`. See [Signing in](auth.md)  |
+|             | `@swirls/spools/auth/dev`           | Nothing. Refuses to run in production                                      |
+| Database    | `@swirls/spools/database/postgres`  | `DATABASE_URL`, `@effect/sql-pg`. See [Database](database.md)              |
+|             | `@swirls/spools/database/pglite`    | Nothing but `@effect/sql-pglite`                                           |
+|             | `@swirls/spools/database/prisma`    | `DATABASE_URL`, `@prisma/orm-postgres`                                     |
+| Files       | `@swirls/spools/files/drive`        | A `Blobs`: `localBlobs()` or `s3Blobs()`. See [Files](files.md)            |
+|             | `@swirls/spools/files/flashdrive`   | `FLASHDRIVE_API_KEY`, `FLASHDRIVE_DRIVE_ID`                                |
+| Email       | `@swirls/spools/email/resend`       | `RESEND_API_KEY`, `EMAIL_FROM`, `resend`                                   |
+| Vault       | `@swirls/spools/vault/cipherstash`  | The `CS_*` variables, `@cipherstash/stack`                                 |
+|             | `@swirls/spools/vault/aes`          | `VAULT_KEY` (`openssl rand -base64 32`)                                    |
+| Agents      | `@swirls/spools/agents/swirls`      | `SWIRLS_PROJECT_ID`. See [Swirls](swirls.md)                               |
+| Rate limits | `@swirls/spools/rate-limits/memory` | Nothing. The default: counts per server instance                           |
+|             | `@swirls/spools/rate-limits/store`  | The `rate_limit_slots` table. Counts the same on every instance            |
 
 The packages named here are optional peer dependencies: install the ones your
 adapters use.
@@ -70,6 +72,29 @@ Three things to know before changing one on a Spool with data in it:
 
 Changing the database adapter between `postgres` and `prisma` is safe: they read and
 write the same tables.
+
+### Rate limits
+
+[Portals](portals.md#rate-limits) count requests through the `RateLimiter` port
+(`packages/spools/src/server/runtime/rate-limit.ts`): `hit` counts one when a key is under its
+limit in a sliding window, `wait` says how long until it would be, and `record` counts one
+regardless (a failed sign-in check). `rateLimits` in `defineSpool` chooses where:
+
+- `memoryRateLimits()` (the default) keeps counts in this server's memory. Each instance has its
+  own, so N instances allow up to N times each limit, and a restart forgets.
+- `storeRateLimits()` keeps them in the Spool's database: each key has as many slots as its
+  limit, each taken by an update that checks and changes in one step, so no instance can let
+  more through than the limit. It is a write or two a request (the `rateLimits` policy: three
+  seconds, never retried), and relies on the instances' clocks agreeing.
+
+Tests use `RateLimiter.layerTest` (`@swirls/spools/testing`). A limiter of your own (Redis, a
+KV store) is an adapter like any other.
+
+### Token checks
+
+An auth adapter may check tokens a portal's front end forwards: give it `tokens`, a layer of
+the `Tokens` port (`verify(token, { authorizedParties })`, a user id or null, never a failure).
+See [Signing in](auth.md#portals).
 
 ## Write your own
 

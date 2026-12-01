@@ -448,3 +448,33 @@ model MarketingAd {
   @@map("marketing_ads")
   @@rls
 }
+
+/// A request sent with an `Idempotency-Key`: claimed by the first copy to arrive
+/// (the unique index is the claim), then the answer it got, kept to give again to a
+/// repeat. Not a CRM object: no page, search or assistant reads it.
+model IdempotentRequest {
+  id String @id @onCreate(uuid())
+  createdAt DateTime @default(now()) @onCreate(now()) @map("created_at")
+  updatedAt temporal.UpdatedAt @map("updated_at")
+  /// Whose key it is: "staff:<user id>" or "portal:<portal>:<member id>".
+  caller String
+  /// The method and path, e.g. "POST /api/field/jobs/1/log".
+  endpoint String
+  /// The `Idempotency-Key` the caller sent.
+  key String
+  /// SHA-256 of the request's body, in hex: the same key with another body is refused.
+  fingerprint String
+  /// The answer's HTTP status; 0 while the first copy is still running.
+  status Int @default(0)
+  /// The answer's body, sealed by the vault when the Spool has one.
+  answer String?
+  sealed Boolean @default(false)
+  contentType String? @map("content_type")
+  /// When the answer stops being given again, and the row may be swept.
+  expiresAt DateTime @map("expires_at")
+
+  @@unique([caller, endpoint, key])
+  @@index([caller, expiresAt])
+  @@map("idempotent_requests")
+  @@rls
+}

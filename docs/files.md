@@ -214,6 +214,27 @@ says so.
 The store's key never reaches the browser, only a link that is good for one upload and
 expires in minutes. An upload that is started and never finished is removed after a day.
 
+### Uploads by portal members
+
+A [portal](portals.md#files) member uploads through your route's code
+(`startPortalUpload`, `finishPortalUpload`), into a folder of a record's own folder that the
+portal names, with a declared content type the route accepts and a size it takes. It is the
+same reservation and confirmation as a teammate's (`file_uploads`), as the member: the upload
+is theirs alone to finish, and the file goes on the record's timeline in their name. The bytes
+must go straight to the store, so a drive on a disk can't take a member's upload.
+
+The declared type is passed to the file store (`contentType` on `FileStore.startUpload`). What
+each does with it:
+
+| Store                     | The declared type                                                                                                                                                           |
+| ------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `drive` with `s3Blobs`    | Sent as the upload's `content-type` header, and given to the presigned PUT. Bun signs only the host of a presigned URL, so the bucket does not refuse a PUT of another type |
+| `drive` with `localBlobs` | Not used: a disk takes uploads through this server, which a portal member can't                                                                                             |
+| `flashdrive`              | Not passed: FlashDrive tells a file's type from its name. Name the file with the extension the route accepts                                                                |
+
+Whatever the store does, the route's `accept` list is checked on the server before anything is
+reserved, and the CRM serves a file by its extension, never by what its uploader said it was.
+
 ## How a file is opened
 
 Through `/api/files/<id>`, which checks the CRM session. A bucket and FlashDrive get a
@@ -226,11 +247,11 @@ uploader's browser said a file was is never repeated.
 
 ## What the database holds
 
-| Table            | What it is                                                           |
-| ---------------- | -------------------------------------------------------------------- |
-| `record_folders` | Which folder is a record's own, so its Files tab opens there         |
-| `file_uploads`   | A file on its way in, until the store confirms it                    |
-| `file_nodes`     | With `drive`: the folders and files, and where each file's bytes are |
+| Table            | What it is                                                                             |
+| ---------------- | -------------------------------------------------------------------------------------- |
+| `record_folders` | Which folder is a record's own, so its Files tab opens there                           |
+| `file_uploads`   | A file on its way in, until the store confirms it (a teammate's, or a portal member's) |
+| `file_nodes`     | With `drive`: the folders and files, and where each file's bytes are                   |
 
 ## Limits
 

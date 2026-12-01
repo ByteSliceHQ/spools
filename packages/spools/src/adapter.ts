@@ -48,6 +48,13 @@ export {
   type UploadTarget,
 } from './server/runtime/files'
 export { type Policy, policies, withPolicy } from './server/runtime/policies'
+export {
+  type Hit,
+  type Limit,
+  RateLimiter,
+  type RateLimitAdapter,
+} from './server/runtime/rate-limit'
+export { Tokens, type VerifyOptions } from './server/runtime/tokens'
 export { currentSession } from './server/runtime/session'
 export { type Cipher, Vault, type VaultAdapter } from './server/runtime/vault'
 export * as query from './server/store/query'

@@ -1,0 +1,185 @@
+import { describe, expect, test } from 'bun:test'
+
+import { toPublicConfig } from '../../src/crm/config'
+import { crmConfigSchema } from '../../src/crm/config-schema'
+import { portalColumns, portalOriginsVariable } from '../../src/crm/portals'
+import { Auth, type AuthAdapter } from '../../src/server/runtime/auth'
+import { defineSpool, spool } from '../../src/server/spool'
+import { PORTAL_DECISIONS } from '../../src/server/store/portal'
+import { SCOPE_DECISIONS } from '../../src/server/store/scope'
+import fixture from '../fixtures/portal.config.json' with { type: 'json' }
+
+// What crm.config.json may say about portals, and what start-up refuses.
+
+type Json = Record<string, any>
+
+const changed = (change: (config: Json) => void) => {
+  const copy: Json = structuredClone(fixture)
+  change(copy)
+  const result = crmConfigSchema.safeParse(copy)
+  return result.success ? [] : result.error.issues.map((i) => `${i.path.join('.')}: ${i.message}`)
+}
+
+describe('the config', () => {
+  test('accepts the fixture', () => {
+    expect(changed(() => undefined)).toEqual([])
+  })
+
+  test('refuses an unknown object or field', () => {
+    expect(
+      changed((c) => {
+        c.portals.crew.objects.invoices = { read: ['total'] }
+        c.portals.crew.objects.jobs.read.push('budget')
+        c.portals.crew.objects.jobs.update.push('createdBy')
+      }),
+    ).toEqual([
+      'portals.crew.objects.jobs.read.5: unknown field "budget" on jobs',
+      'portals.crew.objects.jobs.update.1: unknown field "createdBy" on jobs',
+      'portals.crew.objects.invoices: unknown object "invoices"',
+    ])
+  })
+
+  test('refuses an encrypted field in `read` unless it is acknowledged', () => {
+    expect(
+      changed((c) => {
+        c.portals.crew.objects.clients.read.push('taxNumber')
+      }),
+    ).toEqual([
+      'portals.crew.objects.clients.read.2: "taxNumber" is encrypted: name it in "allowEncrypted" too if members are really to read it',
+    ])
+
+    expect(
+      changed((c) => {
+        c.portals.crew.objects.clients.read.push('taxNumber')
+        c.portals.crew.objects.clients.allowEncrypted = ['taxNumber']
+      }),
+    ).toEqual([])
+
+    expect(
+      changed((c) => {
+        c.portals.crew.objects.clients.allowEncrypted = ['name']
+      }),
+    ).toEqual([
+      'portals.crew.objects.clients.allowEncrypted.0: "name" must be an encrypted field named in "read"',
+    ])
+  })
+
+  test('refuses a login that is not plain text, and any portal writing who may sign in', () => {
+    expect(
+      changed((c) => {
+        c.portals.crew.members.login = 'active'
+      }),
+    ).toEqual([
+      'portals.crew.members.login: "active" must be a text field of crews, not encrypted: it holds the sign-in provider\'s user id, and members are found by it',
+    ])
+
+    expect(
+      changed((c) => {
+        c.portals.crew.objects.crews.update = ['login', 'active']
+      }),
+    ).toEqual([
+      'portals.crew.objects.crews.update: "login" says who may sign in to the portal "crew": no portal may write it',
+      'portals.crew.objects.crews.update: "active" says who may sign in to the portal "crew": no portal may write it',
+    ])
+  })
+
+  test('refuses a roster that is not an object, an `active` that is not a boolean, and a `relations` field', () => {
+    expect(
+      changed((c) => {
+        c.portals.crew.members.active = 'name'
+        c.portals.crew.objects.jobs.read.push('tags')
+      }),
+    ).toEqual([
+      'portals.crew.members.active: "name" must be a boolean field of crews',
+      'portals.crew.objects.jobs.read.5: "tags" holds many records, which a portal can\'t reach yet',
+    ])
+
+    expect(
+      changed((c) => {
+        c.portals.crew.members.object = 'teams'
+      }),
+    ).toEqual(['portals.crew.members.object: unknown object "teams"'])
+  })
+
+  test('refuses a folder that is not one of the record’s', () => {
+    expect(
+      changed((c) => {
+        c.portals.crew.objects.jobs.files.folders = ['Invoices']
+      }),
+    ).toEqual([
+      'portals.crew.objects.jobs.files.folders.0: "Invoices" is not one of jobs\'s record folders (its "files.folders")',
+    ])
+  })
+
+  test('never reaches the browser', () => {
+    expect(Object.keys(toPublicConfig(crmConfigSchema.parse(fixture)))).not.toContain('portals')
+  })
+})
+
+describe('columns', () => {
+  const config = crmConfigSchema.parse(fixture)
+
+  test('a relation is its id column, and every readable object gives id and its times', () => {
+    const jobs = portalColumns(config, 'crew', 'jobs')
+
+    expect([...(jobs?.read ?? [])].toSorted()).toEqual(
+      [
+        'clientId',
+        'createdAt',
+        'crewId',
+        'id',
+        'siteNotes',
+        'stage',
+        'title',
+        'updatedAt',
+      ].toSorted(),
+    )
+
+    expect([...(jobs?.update ?? [])]).toEqual(['stage'])
+    expect(jobs?.create).toBeNull()
+
+    expect([...(portalColumns(config, 'crew', 'logs')?.create ?? [])]).toEqual([
+      'note',
+      'jobId',
+      'crewId',
+    ])
+  })
+
+  test('an object the portal leaves out, or reads nothing of, reads nothing', () => {
+    expect(portalColumns(config, 'crew', 'payments')).toBeNull()
+    const copy: Json = structuredClone(fixture)
+    copy.portals.crew.objects.payments = { read: [], create: ['reference'] }
+    const parsed = crmConfigSchema.parse(copy)
+    expect(portalColumns(parsed, 'crew', 'payments')?.read.size).toBe(0)
+  })
+
+  test('the origins variable is named after the portal', () => {
+    expect(portalOriginsVariable('crew')).toBe('PORTAL_CREW_ORIGINS')
+    expect(portalOriginsVariable('fieldCrew')).toBe('PORTAL_FIELD_CREW_ORIGINS')
+  })
+})
+
+describe('start-up', () => {
+  test('refuses portals with an auth adapter that can’t check a token', () => {
+    const current = spool()
+
+    const noTokens: AuthAdapter = {
+      id: 'none',
+      label: 'A sign-in without tokens',
+      session: async () => null,
+      layer: Auth.layerTest([]),
+    }
+
+    try {
+      expect(() =>
+        defineSpool({ crm: fixture, auth: noTokens, database: current.database }),
+      ).toThrow("can't check one")
+    } finally {
+      defineSpool({ ...current, crm: current.config })
+    }
+  })
+})
+
+test('the portal guard says what it does with every store method, as the scope guard does', () => {
+  expect(Object.keys(PORTAL_DECISIONS).toSorted()).toEqual(Object.keys(SCOPE_DECISIONS).toSorted())
+})

@@ -1,0 +1,489 @@
+import { Effect, Predicate } from 'effect'
+
+import { MAX_UPLOAD_BYTES } from '../crm/files'
+import { type PortalConfig, portalColumns, portalOriginsVariable } from '../crm/portals'
+import { NO_ACCESS, type ScopeAccess } from '../crm/scopes'
+import { clientIp } from './client-ip'
+import * as recordFiles from './files'
+import { portalActorId, portalUploader } from './portal-access'
+import { getRecord } from './records'
+import { Roles } from './roles'
+import {
+  CurrentAccess,
+  CurrentPerson,
+  CurrentPortal,
+  CurrentRecord,
+  type PortalMember,
+} from './runtime/access'
+import { Auth } from './runtime/auth'
+import * as config from './runtime/config'
+import { FilesError, Invalid, NotFound, portalRefused } from './runtime/errors'
+import { FileStore } from './runtime/files'
+import { type Identity, PortalMemory } from './runtime/portal-memory'
+import { RateLimiter } from './runtime/rate-limit'
+import { Tokens } from './runtime/tokens'
+import { asSystem, portalBookkeeping, scopeOnly, scopesOn } from './scopes'
+import { crmConfig, objectTable } from './spool'
+import { Store } from './store/store'
+
+/**
+ * Portals: who is calling, for `portalRoute` (runtime/boundary.ts), and what a
+ * member may do with files. A portal's front end forwards each member's own
+ * sign-in token; the checks below run in order, each before the next and all
+ * before any of the app's code:
+ *
+ *   1. the portal's front-end origins are set (production refuses every
+ *      request until they are, and says so once in the log);
+ *   2. the address has not failed too many checks this minute;
+ *   3. there is a bearer token, and the auth adapter says whose it is, for one
+ *      of those front ends (`Tokens`; a session cookie counts for nothing);
+ *   4. that person is under their limit this minute;
+ *   5. their account still exists and, when the portal names one, holds its
+ *      role (both kept about a minute; a failure a few seconds);
+ *   6. exactly one roster record names them as its login, and it is active.
+ *
+ * Who they are from then on is that roster record (`PortalMember`), never a
+ * teammate, and never a name the person can edit on their own account.
+ */
+
+/** Why a portal request was refused. The member is told the code and nothing else. */
+export type Refusal = {
+  readonly status: 401 | 403 | 429 | 503
+  readonly code: 'unauthorized' | 'forbidden' | 'rate_limited' | 'unavailable'
+  /** For 429: seconds until the member may try again. */
+  readonly retryAfter?: number
+}
+
+/** What a member's requests count against: most routes, or the ones an offline queue floods when it catches up. */
+export type Bucket = 'general' | 'sync'
+
+const MINUTE = 60_000
+
+/** Which front ends' tokens a portal takes, from `PORTAL_<KEY>_ORIGINS`. */
+export type Origins =
+  | { readonly kind: 'any' }
+  | { readonly kind: 'only'; readonly parties: readonly string[] }
+  | { readonly kind: 'refuse'; readonly reason: string }
+
+/**
+ * From the portal's variable (comma-separated origins of its front ends). In
+ * production (`NODE_ENV` or `VERCEL_ENV` is "production") it must be set, or
+ * every request is refused: a token from any of the sign-in provider's front
+ * ends, the CRM's own included, would otherwise do. Elsewhere, unset takes any.
+ */
+export const portalOrigins = Effect.fn('portals.origins')(function* (portalKey: string) {
+  const variable = portalOriginsVariable(portalKey)
+
+  const parties = ((yield* config.variable(variable)) ?? '')
+    .split(',')
+    .map((party) => party.trim().replace(/\/+$/, ''))
+    .filter((party) => party.length > 0)
+
+  if (parties.length > 0) {
+    return { kind: 'only', parties } satisfies Origins
+  }
+
+  const production =
+    (yield* config.variable('NODE_ENV')) === 'production' ||
+    (yield* config.variable('VERCEL_ENV')) === 'production'
+
+  return production
+    ? ({
+        kind: 'refuse',
+        reason: `[portals] ${variable} is not set in production: the portal "${portalKey}" refuses every request until it names its front end's origin`,
+      } satisfies Origins)
+    : ({ kind: 'any' } satisfies Origins)
+})
+
+/** The bearer token of a request, or null. */
+export function bearerToken(headers: Headers): string | null {
+  const header = headers.get('authorization')
+  const match = header ? /^Bearer +(\S+) *$/i.exec(header) : null
+  return match?.[1] ?? null
+}
+
+/**
+ * The address a request came from, for the failed-check limit: from
+ * `X-Forwarded-For`, trusting as many proxies as `TRUST_PROXY` says. Without
+ * it every request counts as one address, which for a portal called by its
+ * front end's server is that server: the limit then caps bad tokens coming
+ * through the front end as a whole.
+ */
+export const clientAddress = Effect.fn('portals.clientAddress')(function* (headers: Headers) {
+  const hops = Number.parseInt((yield* config.variable('TRUST_PROXY')) ?? '0', 10)
+  const trusted = Number.isSafeInteger(hops) && hops > 0 ? hops : 0
+  return clientIp(headers.get('x-forwarded-for'), undefined, trusted) ?? 'unknown'
+})
+
+/** The portal a route names. A key the config doesn't have is a bug in the route, not the caller's. */
+export const portalOf = (portalKey: string): Effect.Effect<PortalConfig> => {
+  const portal = crmConfig().portals?.[portalKey]
+
+  return portal
+    ? Effect.succeed(portal)
+    : Effect.die(
+        new Error(
+          `portalRoute names the portal "${portalKey}", which crm.config.json does not have`,
+        ),
+      )
+}
+
+const refused = (refusal: Refusal) => ({ refused: refusal }) as const
+
+/**
+ * The roster record a verified sign-in is: the one record whose login field
+ * holds that user id, active when the roster says. Read as the server itself:
+ * nobody is anybody yet. Two records holding one login is refused, and logged,
+ * until the office fixes it: nothing in the database stops it happening.
+ */
+const rosterRecord = Effect.fn('portals.rosterRecord')(function* (
+  portalKey: string,
+  portal: PortalConfig,
+  userId: string,
+) {
+  const { members } = portal
+  const table = objectTable(members.object)
+  const scopeColumn = scopesOn() && table.scope?.kind === 'own' ? table.scope.column : undefined
+  const store = yield* Store
+
+  const columns = [
+    'id',
+    members.login,
+    ...(members.active ? [members.active] : []),
+    ...(members.name ? [members.name] : []),
+    ...(scopeColumn ? [scopeColumn] : []),
+  ]
+
+  const rows = yield* asSystem(
+    store.find(table, { where: { [members.login]: userId }, select: columns, limit: 2 }),
+  )
+
+  const [row] = rows
+
+  if (!row || rows.length > 1) {
+    if (rows.length > 1) {
+      yield* Effect.logError(
+        `[portals] ${portalKey}: more than one ${members.object} record has ${members.login} = this sign-in; it is refused until one does`,
+      )
+    }
+
+    return null
+  }
+
+  if (row[members.login] !== userId || (members.active && row[members.active] !== true)) {
+    return null
+  }
+
+  const named = members.name ? row[members.name] : null
+  const name = Predicate.isString(named) && named.trim() !== '' ? named.trim() : portal.label
+  const scope = scopeColumn ? row[scopeColumn] : null
+
+  return { id: row.id, name, scope: Predicate.isString(scope) && scope !== '' ? scope : null }
+})
+
+/**
+ * Who a portal request is from, or why it is refused. Every check above, in
+ * order; nothing here throws at the caller, and nothing the caller is told
+ * says which check it failed beyond the code.
+ */
+export const portalCaller = Effect.fn('portals.caller')(function* (
+  portalKey: string,
+  headers: Headers,
+  bucket: Bucket,
+) {
+  const portal = yield* portalOf(portalKey)
+  const memory = yield* PortalMemory
+  const limits = yield* RateLimiter
+  const origins = yield* portalOrigins(portalKey)
+
+  if (origins.kind === 'refuse') {
+    yield* memory.sayOnce(origins.reason)
+    return refused({ status: 401, code: 'unauthorized' })
+  }
+
+  const address = yield* clientAddress(headers)
+  const failures = { max: portal.limits.failuresPerMinute, windowMs: MINUTE }
+  const failBucket = `portal:${portalKey}:failures`
+  const cooling = yield* limits.wait(failBucket, address, failures)
+
+  if (cooling > 0) {
+    return refused({ status: 429, code: 'rate_limited', retryAfter: cooling })
+  }
+
+  /** A token that proved nothing: counted against its address, and refused. */
+  const failed = Effect.as(
+    limits.record(failBucket, address, failures),
+    refused({ status: 401, code: 'unauthorized' }),
+  )
+
+  const token = bearerToken(headers)
+
+  if (!token) {
+    return yield* failed
+  }
+
+  const userId = yield* (yield* Tokens).verify(token, {
+    authorizedParties: origins.kind === 'only' ? origins.parties : [],
+  })
+
+  if (!userId) {
+    return yield* failed
+  }
+
+  const max = bucket === 'sync' ? portal.limits.syncPerMinute : portal.limits.perMinute
+  const hit = yield* limits.hit(`portal:${portalKey}:${bucket}`, userId, { max, windowMs: MINUTE })
+
+  if (!hit.allowed) {
+    return refused({ status: 429, code: 'rate_limited', retryAfter: hit.retryAfter })
+  }
+
+  const auth = yield* Auth
+  const roles = yield* Roles
+
+  // Kept per portal: what is looked up (the role or not) is the portal's.
+  const identity = yield* memory.identity(
+    `${portalKey}:${userId}`,
+    Effect.gen(function* () {
+      const user = yield* auth.getUser(userId)
+      const held = portal.role ? yield* roles.held({ id: user.id, email: user.email ?? '' }) : []
+      return { email: user.email, roles: held } satisfies Identity
+    }),
+  )
+
+  // The account is gone (or the provider couldn't say): no better than a bad token.
+  if (!identity) {
+    return refused({ status: 401, code: 'unauthorized' })
+  }
+
+  if (portal.role && !identity.roles.includes(portal.role)) {
+    return refused({ status: 403, code: 'forbidden' })
+  }
+
+  const record = yield* rosterRecord(portalKey, portal, userId)
+
+  if (!record) {
+    yield* Effect.logWarning(
+      `[portals] ${portalKey}: sign-in ${userId} is no active ${portal.members.object} record's login`,
+    )
+
+    return refused({ status: 403, code: 'forbidden' })
+  }
+
+  const member: PortalMember = {
+    portal: portalKey,
+    objectKey: portal.members.object,
+    id: record.id,
+    userId,
+    name: record.name,
+  }
+
+  return { member, scope: record.scope } as const
+})
+
+/**
+ * What a portal member reaches in a Spool with record scopes: the scope of
+ * their own roster record, to read and write (within their portal's fields),
+ * when the roster object is scoped; nothing scoped at all when it is shared,
+ * which leaves them reading shared objects and changing nothing. Null in a
+ * Spool without scopes.
+ */
+export const portalAccess = (scope: string | null): ScopeAccess | null =>
+  scopesOn() ? (scope === null ? NO_ACCESS : scopeOnly(scope)) : null
+
+/**
+ * Runs a program as a portal member: their portal's fields (store/portal.ts),
+ * their access (`portalAccess`), and nobody's person or grant: a grant the
+ * server mints while this runs is the server's, about one record.
+ */
+export const asPortalMember =
+  (member: PortalMember, scope: string | null) =>
+  <A, E, R>(program: Effect.Effect<A, E, R>): Effect.Effect<A, E, R> =>
+    program.pipe(
+      Effect.provideService(CurrentPortal, member),
+      Effect.provideService(CurrentAccess, portalAccess(scope)),
+      Effect.provideService(CurrentPerson, null),
+      Effect.provideService(CurrentRecord, null),
+    )
+
+// ── Files ──────────────────────────────────────────────────────────────────
+
+/** The member a program is running for, or a refusal: these are for portal routes only. */
+const mustBeMember = Effect.filterOrFail(
+  CurrentPortal,
+  Predicate.isNotNull,
+  () => new Invalid({ message: "This is for a portal route's own code" }),
+)
+
+/**
+ * Refuses a folder the member's portal doesn't name for the object (its
+ * `objects.<key>.files.folders`), before the file store is asked anything.
+ */
+const folderAllowed = Effect.fn('portals.folderAllowed')(function* (
+  member: PortalMember,
+  objectKey: string,
+  folder: string,
+) {
+  const rules = crmConfig().portals?.[member.portal]?.objects[objectKey]
+
+  return rules?.files?.folders.includes(folder)
+    ? undefined
+    : yield* portalRefused(
+        `The portal "${member.portal}" reaches no folder "${folder}" of ${objectKey}`,
+      )
+})
+
+/** The record the member asks about, if they read it (and, with record scopes, hold its scope). */
+const readableRecord = Effect.fn('portals.readableRecord')(function* (
+  member: PortalMember,
+  objectKey: string,
+  recordId: string,
+) {
+  if ((portalColumns(crmConfig(), member.portal, objectKey)?.read.size ?? 0) === 0) {
+    return yield* portalRefused(`The portal "${member.portal}" can't read ${objectKey}`)
+  }
+
+  const record = yield* getRecord(objectKey, recordId)
+  return record ?? (yield* new NotFound({ what: 'Record' }))
+})
+
+/** One folder inside a record's own folder: the record's folder made the first time, as for a teammate. */
+const recordSubfolder = Effect.fn('portals.recordSubfolder')(function* (
+  objectKey: string,
+  recordId: string,
+  folder: string,
+) {
+  const own = yield* recordFiles.recordFolder(objectKey, recordId)
+  const files = yield* FileStore
+  const made = yield* files.ensureFolders([`${own.path}/${folder}`])
+  const folderId = made.get(`${own.path}/${folder}`)
+
+  return folderId ?? (yield* new FilesError({ message: 'The file store did not make the folder.' }))
+})
+
+export type PortalUpload = {
+  readonly objectKey: string
+  readonly recordId: string
+  /** One of the record's folders the portal names (`objects.<key>.files.folders`). */
+  readonly folder: string
+  readonly name: string
+  readonly sizeBytes: number
+  /** Of the whole file, in hex. */
+  readonly sha256: string
+  /** What the member says the file is. It must be one of the route's `accept`. */
+  readonly contentType: string
+}
+
+/** What a route takes: the types it accepts and the largest file. */
+export type PortalUploadRules = { readonly accept: readonly string[]; readonly maxBytes: number }
+
+/** Where the member's device sends the bytes: a PUT straight to the file store. */
+export type PortalUploadTicket = {
+  readonly id: string
+  readonly url: string
+  readonly method: 'PUT'
+  readonly headers: Readonly<Record<string, string>>
+}
+
+/**
+ * Reserves an upload by a portal member into one folder of a record's own
+ * folder, through the `FileStore` port and the CRM's upload bookkeeping, as
+ * the member (never a teammate). Refused, before the file store is asked
+ * anything, for a folder their portal doesn't name, a record they don't read,
+ * a type the route doesn't accept, or a file over its size. A store that wants
+ * uploads relayed through this server (the local disk) can't take a member's:
+ * the relay route is for teammates.
+ */
+export const startPortalUpload = Effect.fn('portals.startUpload')(function* (
+  upload: PortalUpload,
+  rules: PortalUploadRules,
+) {
+  const member = yield* mustBeMember
+  yield* folderAllowed(member, upload.objectKey, upload.folder)
+  const type = upload.contentType.trim().toLowerCase()
+
+  if (!rules.accept.some((accepted) => accepted.toLowerCase() === type)) {
+    return yield* new Invalid({ message: 'That kind of file is not taken here.' })
+  }
+
+  if (upload.sizeBytes > Math.min(rules.maxBytes, MAX_UPLOAD_BYTES)) {
+    return yield* new Invalid({ message: 'That file is too large.' })
+  }
+
+  yield* readableRecord(member, upload.objectKey, upload.recordId)
+
+  const ticket = yield* portalBookkeeping(
+    Effect.gen(function* () {
+      const folderId = yield* recordSubfolder(upload.objectKey, upload.recordId, upload.folder)
+
+      return yield* recordFiles.startUpload(
+        {
+          folderId,
+          name: upload.name,
+          sizeBytes: upload.sizeBytes,
+          sha256: upload.sha256,
+          record: { objectKey: upload.objectKey, recordId: upload.recordId },
+          contentType: type,
+        },
+        portalUploader(member),
+      )
+    }),
+  )
+
+  if (ticket.transport !== 'direct') {
+    return yield* new FilesError({
+      message:
+        "The file store takes uploads only through this server, which portal members can't do.",
+      code: 'relay_only',
+    })
+  }
+
+  return {
+    id: ticket.id,
+    url: ticket.url,
+    method: 'PUT',
+    headers: ticket.headers,
+  } satisfies PortalUploadTicket
+})
+
+/**
+ * Confirms a portal member's upload: theirs only (`file_uploads` says who
+ * started it), and into a folder they may still reach. The file then goes on
+ * the record's timeline as theirs. Null while the store is still working on it.
+ */
+export const finishPortalUpload = Effect.fn('portals.finishUpload')(function* (
+  uploadId: string,
+  options: { waitMs?: number } = {},
+) {
+  const member = yield* mustBeMember
+  return yield* portalBookkeeping(
+    recordFiles.finishUpload(uploadId, portalUploader(member), { waitMs: options.waitMs ?? 5000 }),
+  )
+})
+
+/**
+ * A short-lived link to one file, for a portal member: only when the route's
+ * code asks for it, only for a file in a folder of a record's folder their
+ * portal names, and only for a record they read. A member is never handed a
+ * link any other way.
+ */
+export const portalFileLink = Effect.fn('portals.fileLink')(function* (file: {
+  readonly objectKey: string
+  readonly recordId: string
+  readonly folder: string
+  readonly fileId: string
+}) {
+  const member = yield* mustBeMember
+  yield* folderAllowed(member, file.objectKey, file.folder)
+  yield* readableRecord(member, file.objectKey, file.recordId)
+
+  return yield* portalBookkeeping(
+    Effect.gen(function* () {
+      const folderId = yield* recordSubfolder(file.objectKey, file.recordId, file.folder)
+      // Asked of the file itself: one in another folder is not there.
+      return yield* recordFiles.openFile(file.fileId, folderId)
+    }),
+  )
+})
+
+/** The id a portal member's writes and uploads are made under. */
+export { portalActorId }

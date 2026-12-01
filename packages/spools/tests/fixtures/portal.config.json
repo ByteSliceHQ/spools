@@ -1,0 +1,243 @@
+{
+  "version": 1,
+  "app": {
+    "name": "Fitout Co"
+  },
+  "access": {
+    "allowedDomains": ["office.example"],
+    "allowedEmails": []
+  },
+  "objects": {
+    "crews": {
+      "label": "Crew member",
+      "labelPlural": "Crew members",
+      "titleField": "name",
+      "fields": {
+        "name": {
+          "type": "text",
+          "required": true
+        },
+        "login": {
+          "type": "text"
+        },
+        "active": {
+          "type": "boolean",
+          "default": true
+        },
+        "phone": {
+          "type": "phone"
+        }
+      },
+      "views": [
+        {
+          "id": "all",
+          "label": "All",
+          "type": "table",
+          "columns": ["name"]
+        }
+      ]
+    },
+    "clients": {
+      "label": "Client",
+      "labelPlural": "Clients",
+      "titleField": "name",
+      "fields": {
+        "name": {
+          "type": "text",
+          "required": true,
+          "searchable": true
+        },
+        "phone": {
+          "type": "phone"
+        },
+        "email": {
+          "type": "email",
+          "searchable": true
+        },
+        "taxNumber": {
+          "type": "text",
+          "encrypted": "eq"
+        }
+      },
+      "views": [
+        {
+          "id": "all",
+          "label": "All",
+          "type": "table",
+          "columns": ["name"]
+        }
+      ]
+    },
+    "jobs": {
+      "label": "Job",
+      "labelPlural": "Jobs",
+      "titleField": "title",
+      "fields": {
+        "title": {
+          "type": "text",
+          "required": true,
+          "searchable": true
+        },
+        "stage": {
+          "type": "select",
+          "default": "booked",
+          "options": [
+            {
+              "value": "booked"
+            },
+            {
+              "value": "onSite"
+            },
+            {
+              "value": "done"
+            }
+          ]
+        },
+        "amount": {
+          "type": "currency"
+        },
+        "officeNotes": {
+          "type": "longtext",
+          "searchable": true
+        },
+        "siteNotes": {
+          "type": "longtext"
+        },
+        "client": {
+          "type": "relation",
+          "to": "clients"
+        },
+        "crew": {
+          "type": "relation",
+          "to": "crews"
+        },
+        "tags": {
+          "type": "relations",
+          "to": "labels"
+        }
+      },
+      "files": {
+        "folders": ["Photos", "Contract"]
+      },
+      "views": [
+        {
+          "id": "all",
+          "label": "All",
+          "type": "table",
+          "columns": ["title"]
+        }
+      ]
+    },
+    "labels": {
+      "label": "Label",
+      "labelPlural": "Labels",
+      "titleField": "name",
+      "fields": {
+        "name": {
+          "type": "text",
+          "required": true
+        }
+      },
+      "views": [
+        {
+          "id": "all",
+          "label": "All",
+          "type": "table",
+          "columns": ["name"]
+        }
+      ]
+    },
+    "logs": {
+      "label": "Log entry",
+      "labelPlural": "Log entries",
+      "titleField": "note",
+      "fields": {
+        "note": {
+          "type": "longtext",
+          "required": true
+        },
+        "job": {
+          "type": "relation",
+          "to": "jobs"
+        },
+        "crew": {
+          "type": "relation",
+          "to": "crews"
+        },
+        "billable": {
+          "type": "boolean"
+        }
+      },
+      "views": [
+        {
+          "id": "all",
+          "label": "All",
+          "type": "table",
+          "columns": ["note"]
+        }
+      ]
+    },
+    "payments": {
+      "label": "Payment",
+      "labelPlural": "Payments",
+      "titleField": "reference",
+      "fields": {
+        "reference": {
+          "type": "text",
+          "required": true
+        },
+        "amount": {
+          "type": "currency"
+        },
+        "job": {
+          "type": "relation",
+          "to": "jobs"
+        }
+      },
+      "views": [
+        {
+          "id": "all",
+          "label": "All",
+          "type": "table",
+          "columns": ["reference"]
+        }
+      ]
+    }
+  },
+  "portals": {
+    "crew": {
+      "label": "Field crew",
+      "members": {
+        "object": "crews",
+        "login": "login",
+        "active": "active",
+        "name": "name"
+      },
+      "role": "crew",
+      "objects": {
+        "jobs": {
+          "read": ["title", "stage", "siteNotes", "client", "crew"],
+          "update": ["stage"],
+          "files": {
+            "folders": ["Photos"]
+          }
+        },
+        "clients": {
+          "read": ["name", "phone"]
+        },
+        "crews": {
+          "read": ["name"]
+        },
+        "logs": {
+          "read": ["note", "job", "createdAt"],
+          "create": ["note", "job", "crew"]
+        }
+      },
+      "limits": {
+        "perMinute": 40,
+        "syncPerMinute": 60,
+        "failuresPerMinute": 5
+      }
+    }
+  }
+}

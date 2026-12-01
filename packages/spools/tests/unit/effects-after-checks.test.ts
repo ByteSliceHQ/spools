@@ -24,6 +24,8 @@ const EFFECTS: readonly RegExp[] = [
   /\bfromHook\(/g,
   /\bfiles\.(?:createFolder|changeFolder|deleteFolder|changeFile|deleteFile|startUpload|relay|finishUpload|ensureFolders)\(/g,
   /\bensureLibrary\(\)/g,
+  // The file store, reached for a portal member through the file module (server/portals.ts).
+  /\brecordFiles\.(?:recordFolder|startUpload|finishUpload|openFile)\(/g,
   /\bchat\.(?:forwardSend|createSession|deleteSession)\(/g,
   /\bapiPost\(/g,
   /\btokenRequest\(/g,
@@ -319,6 +321,50 @@ const SITES: readonly Site[] = [
     effect: /fromHook\(/,
     after: null,
     why: 'an app’s own public endpoint',
+  },
+  {
+    file: 'server/handlers.ts',
+    within: 'portalRoute',
+    effect: /fromHook\(/,
+    after: null,
+    why: 'an app’s own portal endpoint: the boundary has checked the origins, the token, the rate limits, the account, its role and the roster record first (portalCaller), and the store holds the program to the portal’s fields',
+  },
+
+  // ── Portals ───────────────────────────────────────────────────────────────
+  {
+    file: 'server/portals.ts',
+    within: 'startPortalUpload',
+    effect: /recordFiles\.startUpload\(/,
+    after: /readableRecord\(/,
+    why: 'the folder must be one the portal names (folderAllowed), the type and size the route takes, and the record one the member reads; the file module then checks the folder is within reach to write',
+  },
+  {
+    file: 'server/portals.ts',
+    within: 'finishPortalUpload',
+    effect: /recordFiles\.finishUpload\(/,
+    after: /mustBeMember/,
+    why: 'only a portal member’s request, and the file module confirms only an upload that member started (`pendingUpload`), into a folder still within reach',
+  },
+  {
+    file: 'server/portals.ts',
+    within: 'portalFileLink',
+    effect: /recordFiles\.openFile\(/,
+    after: /readableRecord\(/,
+    why: 'the folder must be one the portal names and the record one the member reads; the file module checks the file is in that folder',
+  },
+  {
+    file: 'server/portals.ts',
+    within: 'recordSubfolder',
+    effect: /recordFiles\.recordFolder\(/,
+    after: null,
+    why: 'reached only from startPortalUpload and portalFileLink, after folderAllowed and readableRecord; recordFolder itself refuses a record the member may not change',
+  },
+  {
+    file: 'server/portals.ts',
+    within: 'recordSubfolder',
+    effect: /files\.ensureFolders\(/,
+    after: /recordFolder\(/,
+    why: 'a folder inside the record’s own, made only once recordFolder has said the member may change that record',
   },
   {
     file: 'server/handlers.ts',

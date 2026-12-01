@@ -5,6 +5,7 @@ import type { Roles } from '../roles'
 import type { Scopes } from '../scopes'
 import type { Adapter } from './adapter'
 import { AuthError, type Timeout } from './errors'
+import type { Tokens } from './tokens'
 
 /**
  * Who signs people in. An auth provider (Clerk, the app's own sign-in, the
@@ -123,4 +124,11 @@ export type AuthAdapter = Adapter<Auth> & {
    * (`roles` in src/app/extensions.ts). Without either, the Team page keeps them.
    */
   readonly roles?: Layer.Layer<Roles>
+  /**
+   * Checks a token a portal's front end forwards (runtime/tokens.ts), for a
+   * provider that can say soundly which person a token was issued to, and to
+   * which front end. A Spool with `portals` in its config refuses to start
+   * without it. A session cookie never counts here: only the bearer token.
+   */
+  readonly tokens?: Layer.Layer<Tokens>
 }

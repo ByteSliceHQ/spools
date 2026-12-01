@@ -1,0 +1,288 @@
+# Portals
+
+A portal lets people who are not teammates (installation crews, clients, vendors) reach a
+narrow part of the CRM's records through a front end of your own. Each person signs in with
+the same sign-in provider as your team, and the front end forwards their own token to
+endpoints you write. The server checks who they are before your code runs, and while it runs
+your code can read and write only the fields the portal names. Everything else is refused,
+whichever way the code asks.
+
+A portal member is never a teammate. They are not on the access list, they open no CRM page,
+and they are not on the Team page. Who they are is one record of an object you choose (the
+portal's roster), and that is the name the timeline gives them.
+
+## Set one up
+
+### 1. Say what the portal reaches
+
+In `crm.config.json`:
+
+```json
+"portals": {
+  "crew": {
+    "label": "Field crew",
+    "members": { "object": "crews", "login": "login", "active": "active", "name": "name" },
+    "role": "crew",
+    "objects": {
+      "jobs": {
+        "read": ["title", "stage", "siteNotes", "client"],
+        "update": ["stage"],
+        "files": { "folders": ["Photos"] }
+      },
+      "clients": { "read": ["name", "phone", "address"] },
+      "logs": { "read": ["note", "job", "createdAt"], "create": ["note", "job", "crew"] }
+    },
+    "limits": { "perMinute": 120, "syncPerMinute": 300, "failuresPerMinute": 30 }
+  }
+}
+```
+
+| Key                            | Required | What it is                                                                                                                                                                 |
+| ------------------------------ | -------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `label`                        | yes      | What the portal is called in the server's log                                                                                                                              |
+| `members.object`               | yes      | The roster: the object whose records are the portal's members                                                                                                              |
+| `members.login`                | yes      | A `text` field of the roster, not encrypted, holding the sign-in provider's user id of the person a record is                                                              |
+| `members.active`               | no       | A `boolean` field of the roster. A member whose record has it false is refused                                                                                             |
+| `members.name`                 | no       | A text field of the roster: what the timeline calls the member. Without it, the portal's `label`                                                                           |
+| `role`                         | no       | A role the person must hold, as your [roles](roles.md) source says (`clerk({ roles: 'metadata' })` reads it from Clerk's public metadata). Need not be one of `roles`' own |
+| `objects.<key>.read`           | no       | Fields a member reads. `id`, `createdAt` and `updatedAt` always come with a record. An object whose `read` is empty is not read at all                                     |
+| `objects.<key>.create`         | no       | Fields a new record may set. Without it, members add no record of the object                                                                                               |
+| `objects.<key>.update`         | no       | Fields a change may set. Without it, members change no record of the object                                                                                                |
+| `objects.<key>.allowEncrypted` | no       | Encrypted fields named in `read` on purpose. An encrypted field in `read` is refused without it                                                                            |
+| `objects.<key>.files`          | no       | `{ "folders": ["Photos"] }`: folders of a record's own folder (the object's `files.folders`) that members may upload into and be handed a link to a file in                |
+| `limits`                       | no       | Requests a minute for one member (120), on routes marked `sync` (300), and failed sign-in checks a minute from one address (30)                                            |
+
+`bun run crm:gen` and start-up refuse a portal that names an object or a field the config
+doesn't have, an encrypted field in `read` that `allowEncrypted` doesn't name, a `relations`
+field (a portal can't reach many-to-many links yet), a folder that is not one of the record's,
+a `login` that is not a plain text field, and any portal that lets members write a roster's
+`login` or `active`.
+
+### 2. Link each person to a roster record
+
+Put the person's user id at the provider (Clerk's `user_...`) in the roster record's `login`
+field. A sign-in is let in only when exactly one roster record holds it, and that record is
+active. Fields have no uniqueness rule, so two records with the same login can be saved: the
+server then refuses that person, and says so in the log, until one of them is changed.
+
+### 3. Name the front end's origin
+
+Set `PORTAL_<KEY>_ORIGINS` to the origins of the portal's front end, comma-separated:
+`PORTAL_CREW_ORIGINS=https://crew.example.com`. A token is taken only when it was issued to one
+of them (its `azp`), so a teammate's token from the CRM itself, or one from any other front end
+of your sign-in provider, proves nothing. In production it must be set: without it every
+request is refused, and the log says so once. In development, unset takes any.
+
+### 4. Write the endpoints
+
+```ts
+// src/routes/api/crew/jobs.ts
+import { createFileRoute } from '@tanstack/react-router'
+
+import { listRecords } from '@swirls/spools/extensions'
+import { portalRoute } from '@swirls/spools/handlers'
+
+export const Route = createFileRoute('/api/crew/jobs')({
+  server: {
+    handlers: {
+      GET: portalRoute('crew', 'crew.jobs', async ({ member }) =>
+        Response.json(await listRecords({ objectKey: 'jobs', where: { crew: member.id } })),
+      ),
+    },
+  },
+})
+```
+
+`portalRoute(portal, name, answer, options)` hands your code `{ request, params, member, body }`:
+`member` is `{ portal, objectKey, id, userId, name }`, the roster record and the sign-in, and
+`body` is the request's body as text (already read: the request your code is handed carries it
+again). The options are `bucket: 'sync'` for routes an offline queue floods when it catches up
+(counted apart), `bodyLimit` (1 MB unless it says; larger is 413 `too_large`) and `keepFor` (how
+long an idempotent answer is given again; a week). Its Effect form is `portalRoute` in
+`@swirls/spools/server/runtime/boundary`.
+
+### 5. Your sign-in adapter must check tokens
+
+`clerk()` and `devAuth()` do. A Spool with `portals` whose auth adapter can't refuses to start.
+In development, `devAuth({ portalPeople: [{ id, name, email, token }] })` gives people the
+directory knows (who are never on the team list) a token their front end sends. See
+[Signing in](auth.md#portals).
+
+## What happens to a request
+
+In order, each before the next, and all before your code:
+
+1. **Origins.** Production without `PORTAL_<KEY>_ORIGINS` refuses (401).
+2. **The address.** One that has failed `failuresPerMinute` checks in the last minute is refused
+   without looking at its token (429). Which address a request is from comes from
+   `X-Forwarded-For`, trusting as many proxies as `TRUST_PROXY` says; without it every request
+   counts as one address, which for a front end calling from its server is that server.
+3. **The token.** `Authorization: Bearer <token>`, checked by the auth adapter for the portal's
+   origins (401, counted against the address). A session cookie sent alongside counts for
+   nothing: the adapter is never asked for one.
+4. **The member's limit.** `perMinute` requests (or `syncPerMinute` on `sync` routes) in any
+   minute (429).
+5. **The account and role.** The provider still knows them (401), and they hold `role` (403).
+   Kept about a minute per person, a failure five seconds, at most 500 people; two requests
+   for the same person at once share one lookup.
+6. **The roster record.** Exactly one, active, with this login (403).
+
+A refusal is JSON `{ "error": "<code>" }` (`unauthorized`, `forbidden`, `rate_limited`) with 401,
+403 or 429 (and `Retry-After`), `Cache-Control: no-store`, and nothing else. What your code
+fails with is a code too: `invalid` (400, with its `message`: the words of an `Invalid`, such as a
+field that failed validation), `not_found` (404), `forbidden` (403: past the portal's fields),
+`unavailable` (503) and `server_error` (500). The database's words, and a refusal's, go to the
+log, never to the member. Every answer is `Cache-Control: no-store` unless your code says
+otherwise.
+
+## What your code reaches
+
+While a member's request runs, in your route, in the hooks a change sets off, and in anything
+those call through `@swirls/spools/extensions` or the store itself:
+
+- **Reads** bring back the portal's `read` fields of the objects it names, and `id`,
+  `createdAt`, `updatedAt`. A relation is its id, and the related record comes with it only when
+  its object is readable too, cut the same way. Asking for more fields, by `fields` or anything
+  else, brings back no more.
+- **Conditions, sorts, searches and counts** may only be about readable fields: otherwise
+  "every job whose amount is over 10,000" would say something about amounts. Asking is refused
+  (`forbidden`).
+- **Writes** may set only `create`'s fields on a new record and `update`'s on a change, checked
+  before any of your hooks runs. Nothing is deleted.
+- **Everything else** is refused: other objects, the timeline, tasks, notes, the team, connected
+  accounts, folders, actions. Of `@swirls/spools/extensions`, `getRecord`, `listRecords`,
+  `countMatching`, `createRecord`, `updateRecord` and the three file functions below work for a
+  member; the rest are refused.
+- **The timeline** names the member. A change they make is theirs, whatever actor your code
+  passes: `createdBy` and the timeline's `actorId` are `portal:<portal>:<member id>`, and its
+  name the roster record's.
+- **Your hooks** keep the member's reach: a hook that lists records lists what the member could.
+  They are handed the whole record (they are your code), and the record your route gets back
+  from a write is cut to what the member reads.
+- **Automations** run as the server's own work after a member's change, as they do after a
+  teammate's.
+
+To reach further, say so: `asSystem(() => ...)` from `@swirls/spools/extensions` lifts the
+portal's fields (and, in a Spool with record scopes, reaches every scope). It is the one escape,
+so searching your routes for `asSystem` finds every place a portal reaches past what its members
+may. Never hand what it reads to the member as it is. The framework's own bookkeeping (the
+timeline line, reading the record back for your hooks, a record's folder for an upload) uses
+`portalBookkeeping`, which lifts the fields and keeps the member's scope.
+
+### With record scopes
+
+A member holds the scope of their own roster record, to read and write within the portal's
+fields, when the roster object is scoped (`scopes.objects`): a crew of the North branch sees
+North's jobs, and a job of another branch is not there (404). A new record is made in their
+scope. When the roster object is shared, a member holds no scope: they read shared objects'
+records, see no scoped record, and change nothing (a change is `invalid`). A grant the server
+makes while a member's request runs (a workflow an automation starts) is the server's, for one
+record, and names no person.
+
+## Idempotent requests
+
+A write (anything but `GET` and `HEAD`) sent with an `Idempotency-Key` header (8 to 128 letters,
+digits, `-` or `_`) runs once per member, endpoint and key:
+
+- The first answer below 500 is kept and given again to every repeat, with
+  `Idempotent-Replayed: true`: same status, body and type.
+- The same key with another body is 409 `key_reused`.
+- A copy that arrives while the first is still running is 409 `in_progress` with
+  `Retry-After: 2`, on this server or any other.
+- A request that fails (500 or worse, an error, the caller going away) lets its key go, so a
+  retry runs. A claim left by a server that stopped counts as gone after a minute.
+- Answers are kept a week (`keepFor`), sealed by the [vault](adapters.md) when the Spool has
+  one, each for its own row and caller, so one moved to another row opens for nobody. A vault
+  that fails to seal keeps the status and not the body. Expired answers are swept as the caller
+  sends more.
+
+The claim is an insert into `idempotent_requests`, whose unique index lets one copy in, and
+taking over a stale claim is one conditional update. So it holds across servers on Postgres and
+on PGlite, and nothing is read and then written. `apiRoute` takes the same for teammates:
+`apiRoute(name, answer, { idempotency: {} })`.
+
+## Files
+
+A member uploads into a folder of a record's own folder that their portal names, through the
+file store and the CRM's upload bookkeeping, as themself:
+
+```ts
+import { finishPortalUpload, startPortalUpload } from '@swirls/spools/extensions'
+
+// POST /api/crew/jobs/$id/photos
+const ticket = await startPortalUpload(
+  {
+    objectKey: 'jobs',
+    recordId: params.id,
+    folder: 'Photos',
+    name,
+    sizeBytes,
+    sha256,
+    contentType,
+  },
+  { accept: ['image/jpeg'], maxBytes: 5_000_000 },
+)
+// The device PUTs the bytes to ticket.url with ticket.headers, then:
+const file = await finishPortalUpload(ticket.id) // null while the store is still working
+```
+
+It is refused before the file store is asked anything for a folder the portal doesn't name, a
+record the member doesn't read, a type the route doesn't `accept`, or a file over `maxBytes`.
+Only the member who started an upload can finish it, and the file goes on the record's timeline
+as theirs. A file store that wants uploads passed through this server (the drive on a local
+disk) can't take a member's (`unavailable`). What each store does with the declared type is in
+[Files](files.md#uploads-by-portal-members).
+
+A member is never handed a link to the store unless your route asks for one, for a file in a
+folder the portal names, on a record they read: `portalFileLink({ objectKey, recordId, folder,
+fileId })`.
+
+## Rate limits
+
+Counted by the `RateLimiter` port. Without an adapter a Spool counts in memory, per server
+instance: on a host that runs several (a serverless one, several containers) N warm instances
+allow up to N times each limit, and a restart forgets. `storeRateLimits()` counts in the
+Spool's database, the same on every instance:
+
+```ts
+import { storeRateLimits } from '@swirls/spools/rate-limits/store'
+
+export default defineSpool({ ..., rateLimits: storeRateLimits() })
+```
+
+It adds the `rate_limit_slots` table (run `bun run crm:gen` and `bun run db:push`). A key has as
+many slots as its limit, each taken by a change that checks and changes in one step, so no more
+than the limit go through in any window however many instances race; it relies on the
+instances' clocks agreeing to within a second or so. See [Adapters](adapters.md#rate-limits).
+
+## Tests
+
+`@swirls/spools/testing` has stand-ins, so your tests need no sign-in provider:
+
+```ts
+import { installStandIns, RateLimiter, Tokens } from '@swirls/spools/testing'
+
+await installStandIns({
+  tokens: Tokens.layerTest({ 'tok-cara': 'user_cara' }),
+  rateLimits: RateLimiter.layerTest,
+})
+
+const response = await myRoute({
+  request: new Request('https://crm.test/api/crew/jobs', {
+    headers: { authorization: 'Bearer tok-cara' },
+  }),
+  params: {},
+})
+```
+
+`Tokens.layerTest` also takes `{ userId, parties }`, a token good only for those front ends.
+The auth adapter's directory must know the user (`Auth.layerTest`), and roles come from your
+roles source (`installStandIns({ roles })`). The framework's own tests are
+`packages/spools/tests/integration/portal-*.test.ts`.
+
+## Adding portals to a Spool made before them
+
+1. Upgrade, then run `bun run crm:gen` and `bun run db:push` (or plan a migration): every Spool
+   now has the `idempotent_requests` table, portals or not.
+2. Add a roster object with a `login` field, the `portals` key, and `PORTAL_<KEY>_ORIGINS`.
+3. Write your routes with `portalRoute`.

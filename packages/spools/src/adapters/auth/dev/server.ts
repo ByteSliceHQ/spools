@@ -3,6 +3,7 @@ import { Effect, Layer } from 'effect'
 import type { ScopeGrant, ScopeInfo } from '../../../crm/scopes'
 import { Auth, type AuthAdapter, type AuthUser } from '../../../server/runtime/auth'
 import { AuthError } from '../../../server/runtime/errors'
+import { Tokens } from '../../../server/runtime/tokens'
 import { Scopes } from '../../../server/scopes'
 import { spool } from '../../../server/spool'
 
@@ -56,6 +57,14 @@ function allowed(): string {
 const me = (): AuthUser =>
   toAuthUser({ id: ME, name: 'Dev User', email: env('DEV_AUTH_EMAIL') || allowed() })
 
+/**
+ * Someone who is not a teammate, for trying a portal in development
+ * (docs/portals.md): the directory knows them (they are never on the team
+ * list), and `token` is what their portal's front end sends as
+ * `Authorization: Bearer <token>`. Origins are not checked here.
+ */
+export type DevPortalPerson = DevPerson & { token: string }
+
 /** Who holds which record scope in development, by email address, and the scopes there are. */
 export type DevScopes = {
   list?: ScopeInfo[]
@@ -64,7 +73,7 @@ export type DevScopes = {
 
 /** Everyone is signed in as one person. Development only. */
 export function devAuth(
-  options: { teammates?: DevPerson[]; scopes?: DevScopes } = {},
+  options: { teammates?: DevPerson[]; scopes?: DevScopes; portalPeople?: DevPortalPerson[] } = {},
 ): AuthAdapter {
   if (env('NODE_ENV') === 'production') {
     throw new Error(
@@ -78,6 +87,7 @@ export function devAuth(
   )
 
   const everyone = () => [me(), ...(options.teammates ?? []).map(toAuthUser)]
+  const outsiders = (options.portalPeople ?? []).map(toAuthUser)
   const { scopes } = options
 
   /** What each person holds, by their id: the directory is read each time, as `DEV_AUTH_EMAIL` may change. */
@@ -103,7 +113,7 @@ export function devAuth(
       Auth,
       Auth.of({
         getUser: (id) => {
-          const found = everyone().find((u) => u.id === id)
+          const found = [...everyone(), ...outsiders].find((u) => u.id === id)
           return found
             ? Effect.succeed(found)
             : Effect.fail(new AuthError({ message: "That person doesn't exist", kind: 'answer' }))
@@ -113,5 +123,9 @@ export function devAuth(
       }),
     ),
     scopes: scopes && Scopes.layerTest(held, scopes.list ?? []),
+    // The tokens of `portalPeople`, and nothing else.
+    tokens: Tokens.layerTest(
+      Object.fromEntries((options.portalPeople ?? []).map((person) => [person.token, person.id])),
+    ),
   }
 }
