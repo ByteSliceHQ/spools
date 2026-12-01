@@ -95,8 +95,19 @@ id alone, a condition through a relation is about the records in reach at its ot
 change signal of it says nothing. A record a member makes is in their reach: the member field is
 set to them when they leave it out, and naming anyone else is refused (`forbidden`); a record
 made `through` a relation must point at a record of theirs (`not_found` otherwise), and the
-conditions must hold of it. A portal can't let members change the field a record's reach hangs
-on (`member`, or `through`), so nobody moves a record to someone else.
+conditions must hold of it. No portal's members write what any portal's `rows` hangs on, and
+`spools gen` and start-up refuse a config that lets them:
+
+- the field a rule ties records to the member by (`member`, or `through`): no portal changes it,
+  and only a portal whose own rule on the object is the same tie sets it on a new record (to its
+  member);
+- the `member` field of the object a `through` leads to: no portal changes it, and only a portal
+  whose own rule there is that same field sets it on a new record. Otherwise re-pointing a job's
+  crew would hand its notices to another crew;
+- a field a rule's `where` or `unless` reads: no other portal sets or changes it, since that
+  would put records into this portal's reach. The rule's own portal may: a new record is
+  checked against the conditions, and a change only reaches records already in reach, so at
+  most it takes one out.
 
 Every relation a member sets, on a new record or a change, must lead to a record in their reach:
 of an object their portal names (`forbidden` otherwise), in its `rows`, or their own roster

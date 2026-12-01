@@ -368,6 +368,7 @@ export function portalIssues(config: ConfigLike): Issue[] {
     }
   }
 
+  issues.push(...pinnedIssues(config))
   return issues
 }
 
@@ -452,15 +453,114 @@ function rowsIssues(
     }
   }
 
-  // The fields a record's reach hangs on are not the member's to change.
-  const pinned = [rows.through ?? rows.member].filter((key) => key !== undefined)
+  return issues
+}
 
-  for (const [i, key] of (rules.update ?? []).entries()) {
-    if (pinned.includes(key)) {
-      issues.push({
-        path: at('update', i),
-        message: `"${key}" says whose a record is (the portal's "rows"): members can't change it`,
-      })
+/**
+ * What no portal may write, because a row rule (any portal's) hangs on it:
+ * whoever could write it would move records into someone's reach.
+ *
+ * - The field a rule ties a record to the member by (`member`, or `through`)
+ *   is changed by no portal. It is set on a new record only by a portal whose
+ *   own rule on the object is the same tie, which sets it to its member
+ *   (`ownRow` checks it): the same roster record, so the same person.
+ * - The `member` field of the object a `through` leads to is changed by no
+ *   portal, and set on a new record only by a portal whose own rule on that
+ *   object is that field (which sets it to the member). Otherwise someone who
+ *   re-points a job's crew gains every notice of that job.
+ * - A field a rule's `where` or `unless` reads is set and changed by no other
+ *   portal: a write there would put records into another portal's reach. The
+ *   rule's own portal may: a new record is checked against its conditions, and
+ *   a change only reaches records already in reach, so it can only take one
+ *   out of it.
+ */
+function pinnedIssues(config: ConfigLike): Issue[] {
+  const issues: Issue[] = []
+  const portals = Object.entries(config.portals ?? {})
+
+  /** Refuses `field` of `objectKey` in the `mode` of every portal `refuses` says. */
+  const pin = (
+    objectKey: string,
+    field: string,
+    why: string,
+    refuses: (portalKey: string, mode: 'create' | 'update') => boolean,
+  ) => {
+    for (const [otherKey, other] of portals) {
+      const rules = Object.hasOwn(other.objects, objectKey) ? other.objects[objectKey] : undefined
+
+      for (const mode of ['create', 'update'] as const) {
+        for (const [i, key] of (rules?.[mode] ?? []).entries()) {
+          if (key === field && refuses(otherKey, mode)) {
+            issues.push({
+              path: ['portals', otherKey, 'objects', objectKey, mode, i],
+              message: `"${key}" ${why}: members can't ${mode === 'create' ? 'set' : 'change'} it`,
+            })
+          }
+        }
+      }
+    }
+  }
+
+  for (const [portalKey, portal] of portals) {
+    for (const [objectKey, rules] of Object.entries(portal.objects)) {
+      const rows = rules.rows
+
+      if (rows === undefined || rows === 'all') {
+        continue
+      }
+
+      const tie = rows.through ?? rows.member
+      const whose = `says whose a ${objectKey} record is (the portal "${portalKey}"'s "rows")`
+
+      if (tie !== undefined) {
+        // A portal whose own rule on the object ties by the same field sets it to its own member on
+        // a new record (`ownRow`): the same roster record, so the same person's reach.
+        pin(objectKey, tie, whose, (other, mode) => {
+          const own = config.portals?.[other]?.objects[objectKey]?.rows
+
+          const sameTie =
+            own !== undefined &&
+            own !== 'all' &&
+            own.member === rows.member &&
+            own.through === rows.through
+
+          return mode === 'update' || !sameTie
+        })
+      }
+
+      const via =
+        rows.through === undefined ? undefined : config.objects[objectKey]?.fields[rows.through]
+
+      if (rows.member !== undefined && via?.type === 'relation') {
+        const target = via.to
+        const field = rows.member
+
+        pin(
+          target,
+          field,
+          `says whose the ${objectKey} records of a ${target} record are (the portal "${portalKey}"'s "rows")`,
+          (other, mode) => {
+            const own = config.portals?.[other]?.objects[target]?.rows
+
+            const setsSelf =
+              own !== undefined &&
+              own !== 'all' &&
+              own.through === undefined &&
+              own.member === field
+
+            return mode === 'update' || !setsSelf
+          },
+        )
+      }
+
+      for (const condition of [...conditionList(rows.where), ...conditionList(rows.unless)]) {
+        pin(
+          objectKey,
+          condition.field,
+          `decides which ${objectKey} records the portal "${portalKey}" reaches`,
+          (other) => other !== portalKey,
+        )
+      }
     }
   }
 

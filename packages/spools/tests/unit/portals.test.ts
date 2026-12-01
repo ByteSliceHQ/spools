@@ -135,8 +135,8 @@ describe('the config', () => {
     ).toEqual([
       'portals.crew.objects.jobs.rows.member: "client" must be a relation field to crews (the portal\'s roster) on jobs',
       'portals.crew.objects.logs.rows.unless.0: "nothing" is not a field of logs a condition can be about',
-      'portals.crew.objects.checkins.update.5: "crew" says whose a record is (the portal\'s "rows"): members can\'t change it',
       'portals.crew.objects.notices.rows.through: "missing" must be a relation field of notices',
+      'portals.crew.objects.checkins.update.5: "crew" says whose a checkins record is (the portal "crew"\'s "rows"): members can\'t change it',
     ])
 
     expect(
@@ -149,6 +149,48 @@ describe('the config', () => {
       'portals.crew.objects.jobs.rows: say which records: "member", "where" or "unless", or "all" for every record',
       'portals.crew.objects.clients.rows: say which records: "member", "where" or "unless", or "all" for every record',
     ])
+  })
+
+  test('lets no portal write a field any portal’s row rule hangs on', () => {
+    // Re-pointing a job's crew would hand its notices (reached through the job) to another crew.
+    expect(
+      changed((c) => {
+        c.portals.crew.objects.jobs = { rows: 'all', read: ['title', 'crew'], update: ['crew'] }
+      }),
+    ).toEqual([
+      'portals.crew.objects.jobs.update.0: "crew" says whose the notices records of a jobs record are (the portal "crew"\'s "rows"): members can\'t change it',
+    ])
+
+    // Another portal can neither set nor change what ties a record to a member, or what a rule reads.
+    expect(
+      changed((c) => {
+        c.portals.crew.objects.jobs.rows = {
+          member: 'crew',
+          unless: { field: 'stage', equals: 'done' },
+        }
+
+        c.portals.office = {
+          label: 'Office',
+          members: { object: 'crews', login: 'login' },
+          objects: {
+            jobs: {
+              rows: 'all',
+              read: ['title'],
+              create: ['title', 'crew', 'stage'],
+              update: ['stage'],
+            },
+          },
+        }
+      }),
+    ).toEqual([
+      'portals.office.objects.jobs.create.1: "crew" says whose a jobs record is (the portal "crew"\'s "rows"): members can\'t set it',
+      'portals.office.objects.jobs.create.2: "stage" decides which jobs records the portal "crew" reaches: members can\'t set it',
+      'portals.office.objects.jobs.update.0: "stage" decides which jobs records the portal "crew" reaches: members can\'t change it',
+      'portals.office.objects.jobs.create.1: "crew" says whose the notices records of a jobs record are (the portal "crew"\'s "rows"): members can\'t set it',
+    ])
+
+    // A portal sets its own rule's field on a new record (to the member): that stays allowed.
+    expect(changed(() => undefined)).toEqual([])
   })
 
   test('never reaches the browser', () => {
