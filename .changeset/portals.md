@@ -29,16 +29,20 @@ part of the CRM's records through a front end of your own, with their own sign-i
 - **Token checks are an optional auth adapter capability** (`tokens`, the `Tokens` port):
   `clerk()` and `devAuth({ portalPeople })` have it. A Spool with portals on an adapter
   without it (`betterAuth()`, for now) refuses to start.
-- **Idempotent requests.** A write with an `Idempotency-Key` runs once: automatic in
-  `portalRoute`, and `apiRoute(name, answer, { idempotency: {} })` for teammates. Answers are
-  kept a week, sealed by the vault when there is one.
+- **Idempotent requests.** A write with an `Idempotency-Key` runs once per caller (the member
+  and their sign-in), method, path and query: automatic in `portalRoute`, and
+  `apiRoute(name, answer, { idempotency: {} })` for teammates. A key changes nothing about what
+  the route's code reaches. Answers are kept a week, sealed by the vault; without a vault only
+  the status and the body's SHA-256 are kept, and a repeat says `Idempotent-Body: withheld`. A
+  running request renews its claim, and only the request holding a claim answers or releases it.
 - **Rate limits are a port** (`RateLimiter`), chosen with `rateLimits` in `defineSpool`:
   `memoryRateLimits()` (the default, per server instance) or `storeRateLimits()` (in the
   database, the same on every instance; adds the `rate_limit_slots` table). Stand-ins in
   `@swirls/spools/testing`: `Tokens.layerTest`, `RateLimiter.layerTest`.
 - **Uploads by portal members** (`startPortalUpload`, `finishPortalUpload`, `portalFileLink`
   in `@swirls/spools/extensions`), into a record's folder the portal names, with a declared
-  content type and size cap. `FileStore.startUpload` takes an optional `contentType`; the S3
+  content type and size cap, and a per-member day's quota (`limits.uploadsPerDay`,
+  `limits.uploadMegabytesPerDay`). `FileStore.startUpload` takes an optional `contentType`; the S3
   blobs pass it to the upload.
 - **Modules can ship portals.** A module's config may have `portals` (checked with the
   composed config; a key defined twice is refused by name, and the app replaces a module's
