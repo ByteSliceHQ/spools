@@ -78,6 +78,9 @@ export const StoreFolder = Schema.Struct({
 export type StoreFolder = typeof StoreFolder.Type
 
 /** A file as the documents listing describes it: with who added it and when. */
+/** How large a document the store kept is: all the CRM reads of one after an upload. */
+export const StoreDocumentSize = Schema.Struct({ source_bytes: Nullable(Schema.Finite) })
+
 export const StoreDocument = Schema.Struct({
   id: Schema.String,
   filename: Schema.NullOr(Schema.String),

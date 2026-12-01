@@ -10,8 +10,10 @@ import {
   RateLimiter,
   type RateLimitAdapter,
   secondsUntil,
+  untilNextWindow,
+  windowOf,
 } from '../../../server/runtime/rate-limit'
-import { lte } from '../../../server/store/query'
+import { and, gt, gte, lte } from '../../../server/store/query'
 import { Store } from '../../../server/store/store'
 import {
   createdAt,
@@ -21,6 +23,7 @@ import {
   text,
   timestamp,
   updatedAt,
+  withDefault,
 } from '../../../server/store/table'
 
 /**
@@ -59,7 +62,11 @@ export const RateLimitSlot = defineTable({
     bucket: text(),
     key: text({ doc: 'A SHA-256 of what is counted (a user id, an address), in hex.' }),
     slot: integer(),
-    at: timestamp({ doc: 'When the slot was last used.' }),
+    at: timestamp({ doc: 'When the slot was last used; for a quota, when its window began.' }),
+    used: withDefault(
+      integer({ doc: "A quota's count in its window (a negative slot); 0 for a slot." }),
+      0,
+    ),
   },
   unique: [['bucket', 'key', 'slot']],
   indexes: [['at']],
@@ -77,6 +84,9 @@ const limited = <A, E>(name: string, work: Effect.Effect<A, E>) =>
 
 /** One sweep of slots nobody has used for a day, about every this many hits. */
 const SWEEP_EVERY = 500
+
+/** A bucket's rows past the window are swept at most this often by one instance. */
+const SWEEP_GAP_MS = 1000
 const DAY_MS = 86_400_000
 
 type Slot = { readonly slot: number; readonly at: Date }
@@ -106,22 +116,62 @@ const layerOf = (rowsPerBucket: number) =>
       const slotsOf = (bucket: string, key: string) =>
         store.find(RateLimitSlot, {
           where: { bucket, key },
+          filter: gte('slot', 0),
           select: ['slot', 'at'],
           order: [{ by: 'slot', dir: 'asc' }],
         })
 
-      /** Sweeps a bucket's rows that left the window, and says whether it has room for one more. */
-      const room = Effect.fn('RateLimiter.room')(function* (bucket: string, freeBefore: Date) {
-        yield* store.remove(RateLimitSlot, { where: { bucket }, filter: lte('at', freeBefore) })
-        return (yield* store.count(RateLimitSlot, { where: { bucket } })) < rowsPerBucket
+      /** When this instance last swept each bucket. */
+      const swept = new Map<string, number>()
+
+      /**
+       * Removes a bucket's rows that left the window, at most once a second per
+       * bucket on this instance: not on every new row, so a burst of new keys
+       * doesn't line up behind deletes of the same rows. Rows past the window
+       * are free anyway; sweeping only keeps the table small.
+       */
+      const sweepBucket = (bucket: string, freeBefore: Date, now: number) => {
+        if (now - (swept.get(bucket) ?? 0) < SWEEP_GAP_MS) {
+          return Effect.void
+        }
+
+        swept.set(bucket, now)
+
+        while (swept.size > 10_000) {
+          const first = swept.keys().next()
+
+          if (first.done) {
+            break
+          }
+
+          swept.delete(first.value)
+        }
+
+        return Effect.ignore(
+          store.remove(RateLimitSlot, { where: { bucket }, filter: lte('at', freeBefore) }),
+        )
+      }
+
+      /** How many of `hit`'s rows a bucket holds that are inside the window (a quota's counters aside). */
+      const inWindow = (bucket: string, freeBefore: Date) =>
+        store.count(RateLimitSlot, {
+          where: { bucket },
+          filter: and(gte('slot', 0), gt('at', freeBefore)),
+        })
+
+      /** Sweeps a bucket now and then, and says whether it has room for one more row. */
+      const room = Effect.fn('RateLimiter.room')(function* (
+        bucket: string,
+        freeBefore: Date,
+        now: number,
+      ) {
+        yield* sweepBucket(bucket, freeBefore, now)
+        return (yield* inWindow(bucket, freeBefore)) < rowsPerBucket
       })
 
-      /** Whether a bucket holds more rows than its cap. */
-      const overfull = (bucket: string) =>
-        Effect.map(
-          store.count(RateLimitSlot, { where: { bucket } }),
-          (rows) => rows > rowsPerBucket,
-        )
+      /** Whether a bucket holds more rows inside the window than its cap. */
+      const overfull = (bucket: string, freeBefore: Date) =>
+        Effect.map(inWindow(bucket, freeBefore), (rows) => rows > rowsPerBucket)
 
       /** Takes a free slot for a hit at `now`, or says none was free and when one will be. */
       const take = Effect.fn('RateLimiter.take')(function* (
@@ -142,7 +192,7 @@ const layerOf = (rowsPerBucket: number) =>
           }
 
           // A new row: the bucket's rows past the window go first, and a full bucket makes none.
-          if (!held && !(yield* room(bucket, freeBefore))) {
+          if (!held && !(yield* room(bucket, freeBefore, now))) {
             return {
               allowed: false,
               retryAfter: secondsUntil(now, limit.windowMs, now),
@@ -166,7 +216,7 @@ const layerOf = (rowsPerBucket: number) =>
           // theirs, and those that find the bucket over its cap take theirs back. So the bucket
           // holds no more than the cap once they are done, however many raced (a flood may then
           // be refused more than it had to be, never let past).
-          if (taken > 0 && !held && (yield* overfull(bucket))) {
+          if (taken > 0 && !held && (yield* overfull(bucket, freeBefore))) {
             yield* store.remove(RateLimitSlot, { where: { bucket, key, slot, at } })
             return {
               allowed: false,
@@ -182,6 +232,82 @@ const layerOf = (rowsPerBucket: number) =>
         const later = yield* Clock.currentTimeMillis
         const wait = waitOf(yield* slotsOf(bucket, key), limit, later)
         return { allowed: false, retryAfter: Math.max(1, wait) } satisfies Hit
+      })
+
+      /**
+       * A quota's counter (`consume`): one row per key and window, its slot the
+       * window's number made negative (so it is never one of `hit`'s slots), its
+       * `at` the window's start (so it is swept once the window has passed), and
+       * `used` what was counted. Changed by an update that names the count it
+       * read, so of two racing calls one changes it and the other reads again:
+       * nothing is counted twice, and a refusal counts nothing. Counters are not
+       * held to the bucket's cap: a key has one a window.
+       */
+      const counted = Effect.fn('RateLimiter.counted')(function* (
+        bucket: string,
+        key: string,
+        amount: number,
+        limit: Limit,
+        now: number,
+      ) {
+        const window = windowOf(now, limit.windowMs)
+        const slot = -(window + 1)
+
+        const refused = {
+          allowed: false,
+          retryAfter: untilNextWindow(now, limit.windowMs),
+        } satisfies Hit
+
+        if (amount > limit.max) {
+          return refused
+        }
+
+        for (let tries = 0; tries < 100; tries++) {
+          const row = yield* store.first(RateLimitSlot, {
+            where: { bucket, key, slot },
+            select: ['used'],
+          })
+
+          if (!row) {
+            // The window's first: its counter is made with the amount, by whoever makes it first.
+            const made = yield* store
+              .insert(RateLimitSlot, {
+                bucket,
+                key,
+                slot,
+                at: new Date(window * limit.windowMs),
+                used: amount,
+              })
+              .pipe(
+                Effect.as(true),
+                Effect.catchTag('DatabaseError', () => Effect.succeed(false)),
+              )
+
+            if (made) {
+              yield* sweepBucket(bucket, new Date(now - limit.windowMs), now)
+              return { allowed: true } satisfies Hit
+            }
+
+            continue
+          }
+
+          if (row.used + amount > limit.max) {
+            return refused
+          }
+
+          const changed = yield* store.update(
+            RateLimitSlot,
+            { where: { bucket, key, slot, used: row.used } },
+            { used: row.used + amount },
+          )
+
+          if (changed > 0) {
+            return { allowed: true } satisfies Hit
+          }
+        }
+
+        // Others changed it first every time: they were counted, this is not.
+        return refused
       })
 
       const sweep = (now: number) =>
@@ -217,6 +343,14 @@ const layerOf = (rowsPerBucket: number) =>
               const answer = yield* take(bucket, hashed(raw), limit, now)
               yield* sweep(now)
               return answer
+            }),
+          ),
+        consume: (bucket, raw, amount, limit) =>
+          limited(
+            'consume',
+            Effect.gen(function* () {
+              const now = yield* Clock.currentTimeMillis
+              return yield* counted(bucket, hashed(raw), amount, limit, now)
             }),
           ),
       })

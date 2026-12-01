@@ -77,8 +77,11 @@ write the same tables.
 
 [Portals](portals.md#rate-limits) count requests through the `RateLimiter` port
 (`packages/spools/src/server/runtime/rate-limit.ts`): `hit` counts one when a key is under its
-limit in a sliding window, `wait` says how long until it would be, and `record` counts one
-regardless (a failed sign-in check). `rateLimits` in `defineSpool` chooses where:
+limit in a sliding window, `wait` says how long until it would be, `record` counts one
+regardless (a failed sign-in check), and `consume` counts an amount against a quota in a fixed
+window (a UTC day, a minute on the minute): all of it when it fits, nothing when it doesn't, in
+one step. Portals count uploads and their kilobytes with `consume`. `rateLimits` in
+`defineSpool` chooses where:
 
 - `memoryRateLimits()` (the default) keeps counts in this server's memory. Each instance has its
   own, so N instances allow up to N times each limit, and a restart forgets. A bucket keeps at
@@ -89,11 +92,13 @@ regardless (a failed sign-in check). `rateLimits` in `defineSpool` chooses where
 - `storeRateLimits()` keeps them in the Spool's database: each key has as many slots as its
   limit, each taken by an update that checks and changes in one step, so no instance can let
   more through than the limit. It is a write or two a request (the `rateLimits` policy: three
-  seconds, never retried), and relies on the instances' clocks agreeing. Before a new slot is
-  made, the bucket's slots that have left the window are removed, and a bucket holds at most
-  `rowsPerBucket` slots in a window (200,000 unless `storeRateLimits({ rowsPerBucket })` says):
-  past that a hit that needs a new slot is refused and a failure is not counted, so a flood of
-  new keys can't grow the table without bound.
+  seconds, never retried), and relies on the instances' clocks agreeing. A bucket holds at most
+  `rowsPerBucket` slots inside its window (200,000 unless `storeRateLimits({ rowsPerBucket })`
+  says): past that a hit that needs a new slot is refused and a failure is not counted, so a
+  flood of new keys can't grow the table without bound. Slots that have left the window are
+  removed by a new slot's hit, at most once a second per bucket on each instance, so a burst of
+  new keys doesn't queue behind the same delete. A quota (`consume`) is one row per key and
+  window, changed by an update that names the count it read, and is not held to the cap.
 
 Tests use `RateLimiter.layerTest` (`@swirls/spools/testing`). A limiter of your own (Redis, a
 KV store) is an adapter like any other.

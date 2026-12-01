@@ -56,7 +56,16 @@ export type OpenedFile =
  * `refused` when it won't keep them, and asking again won't change that.
  */
 export type UploadOutcome =
-  | { state: 'kept'; fileId: string }
+  | {
+      state: 'kept'
+      fileId: string
+      /**
+       * How large the file the store kept is, when it says: the CRM removes a
+       * file larger than its upload declared (a quota is counted from what was
+       * declared). Left out by a store that can't say.
+       */
+      sizeBytes?: number | null
+    }
   | { state: 'working' }
   | { state: 'refused'; error: FilesError }
 

@@ -360,8 +360,12 @@ const file = await finishPortalUpload(ticket.id) // null while the store is stil
 
 It is refused before the file store is asked anything for a folder the portal doesn't name, a
 record the member doesn't read, a type the route doesn't `accept`, a file over `maxBytes`, or an
-upload past the member's day (`limits.uploadsPerDay`, and `limits.uploadMegabytesPerDay` in whole
-megabytes, a part of one counted as one). An upload counts when it is started, finished or not.
+upload past the member's day (`limits.uploadsPerDay`, and `limits.uploadMegabytesPerDay` counted in
+kilobytes; a day is a UTC day). An upload counts when it is started, finished or not, and one
+refused for its size has spent one of the day's uploads and none of its kilobytes. A file the
+store kept that is larger than its upload declared is removed when it is finished, and the
+member is told it was not kept: the drive adapters compare what they stored with what was
+declared, and FlashDrive is asked the size of what it kept.
 Only the member who started an upload can finish it, and the file goes on the record's timeline
 as theirs. A file store that wants uploads passed through this server (the drive on a local
 disk) can't take a member's (`unavailable`). What each store does with the declared type is in

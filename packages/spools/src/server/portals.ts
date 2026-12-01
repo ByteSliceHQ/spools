@@ -413,13 +413,16 @@ const readableRecord = Effect.fn('portals.readableRecord')(function* (
 
 const DAY = 86_400_000
 const MEGABYTE = 1_000_000
+const KILOBYTE = 1000
 
 /**
  * Counts an upload against its member's day (`limits.uploadsPerDay`, and
- * `limits.uploadMegabytesPerDay` in whole megabytes, a part of one counted as
- * one), or refuses it. Counted as an upload is started: one that is never
- * finished still counts, so starting uploads is no way around it. Counted by
- * the `RateLimiter`, so per instance unless the Spool counts in its database.
+ * `limits.uploadMegabytesPerDay` counted in kilobytes), or refuses it. A day
+ * is a UTC day. Counted as an upload is started: one that is never finished
+ * still counts, so starting uploads is no way around it, and a file larger
+ * than it said it was is removed when it is finished (`finishPortalUpload`).
+ * Counted by the `RateLimiter`, so per instance unless the Spool counts in its
+ * database.
  */
 const withinUploadQuota = Effect.fn('portals.withinUploadQuota')(function* (
   member: PortalMember,
@@ -432,7 +435,10 @@ const withinUploadQuota = Effect.fn('portals.withinUploadQuota')(function* (
     message: "That is more than today's uploads allow. Try again tomorrow.",
   })
 
-  const count = yield* limits.hit(`portal:${member.portal}:uploads`, member.id, {
+  // Each is one counter for the member and the day, taken whole or not at all (`consume`). The
+  // upload is counted first: one refused for its size has spent one of the day's uploads, and none
+  // of its kilobytes.
+  const count = yield* limits.consume(`portal:${member.portal}:uploads`, member.id, 1, {
     max: portal.limits.uploadsPerDay,
     windowMs: DAY,
   })
@@ -441,21 +447,14 @@ const withinUploadQuota = Effect.fn('portals.withinUploadQuota')(function* (
     return yield* full
   }
 
-  const megabytes = { max: portal.limits.uploadMegabytesPerDay, windowMs: DAY }
-  const bucket = `portal:${member.portal}:upload-megabytes`
+  const size = yield* limits.consume(
+    `portal:${member.portal}:upload-kilobytes`,
+    member.id,
+    Math.ceil(Math.max(sizeBytes, 1) / KILOBYTE),
+    { max: portal.limits.uploadMegabytesPerDay * (MEGABYTE / KILOBYTE), windowMs: DAY },
+  )
 
-  // Refused whole, before any of it is counted, when it can't fit.
-  if (Math.ceil(Math.max(sizeBytes, 1) / MEGABYTE) > megabytes.max) {
-    return yield* full
-  }
-
-  for (let used = 0; used < Math.ceil(Math.max(sizeBytes, 1) / MEGABYTE); used++) {
-    if (!(yield* limits.hit(bucket, member.id, megabytes)).allowed) {
-      return yield* full
-    }
-  }
-
-  return undefined
+  return size.allowed ? undefined : yield* full
 })
 
 /** One folder inside a record's own folder: the record's folder made the first time, as for a teammate. */

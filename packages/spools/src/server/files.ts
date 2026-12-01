@@ -1194,6 +1194,17 @@ export const finishUpload = Effect.fn('files.finishUpload')(function* (
     return yield* outcome.error
   }
 
+  // A file larger than its upload declared is not kept: what is counted against a quota, and
+  // checked against a route's `maxBytes`, is what was declared.
+  if (Predicate.isNumber(outcome.sizeBytes) && outcome.sizeBytes > row.sizeBytes) {
+    yield* Effect.ignore(files.deleteFile(outcome.fileId))
+
+    return yield* new FilesError({
+      message: 'That file is larger than its upload said, so it was not kept. Add it again.',
+      code: 'upload_size_mismatch',
+    })
+  }
+
   if (row.objectKey && row.recordId) {
     const ref = { objectKey: row.objectKey, recordId: row.recordId }
 

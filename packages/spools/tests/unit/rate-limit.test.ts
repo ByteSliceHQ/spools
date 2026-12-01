@@ -86,6 +86,28 @@ describe('in memory', () => {
     expect(result).toEqual({ allowed: true })
   })
 
+  test('a quota takes what fits whole, refuses the rest spending nothing, and starts again each window', async () => {
+    const answers = await rt().runPromise(
+      Effect.gen(function* () {
+        const limiter = yield* RateLimiter
+        const day = { max: 10, windowMs: 86_400_000 }
+
+        const seen = [
+          yield* limiter.consume('q', 'k', 6, day),
+          yield* limiter.consume('q', 'k', 5, day),
+          yield* limiter.consume('q', 'k', 4, day),
+          yield* limiter.consume('q', 'other', 10, day),
+        ]
+
+        yield* TestClock.adjust('1 day')
+        seen.push(yield* limiter.consume('q', 'k', 10, day))
+        return seen.map((hit) => hit.allowed)
+      }),
+    )
+
+    expect(answers).toEqual([true, false, true, true, true])
+  })
+
   test('is what a Spool gets unless it chooses another', () => {
     expect(memoryRateLimits().layer).toBe(RateLimiter.memory)
   })

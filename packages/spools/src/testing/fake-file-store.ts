@@ -428,7 +428,13 @@ export function createFakeStore(
       }
 
       if (method === 'GET') {
-        return json({ id: d.id, latest_revision: String(d.revision), folder_id: d.folder })
+        return json({
+          id: d.id,
+          latest_revision: String(d.revision),
+          folder_id: d.folder,
+          // What the store kept, whatever the upload declared.
+          source_bytes: d.bytes?.length ?? 0,
+        })
       }
 
       if (headers['if-match'] !== `"${d.revision}"`) {

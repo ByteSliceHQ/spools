@@ -95,6 +95,49 @@ describe('the database limiter, from many servers at once', () => {
     expect(await db.find(RateLimitSlot, { where: { bucket: 'test', key: hashed } })).toHaveLength(4)
   })
 
+  test('a quota counted in amounts takes exactly what fits, in one row, and a refusal spends nothing', async () => {
+    const key = freshKey()
+    const bucket = `quota-${key}`
+    const limit = { max: 10, windowMs: 86_400_000 }
+    const running = servers(SERVERS, storeRateLimits({ rowsPerBucket: 1 }).layer)
+
+    try {
+      // Eighteen calls of 2 from six servers at once: exactly five fit in 10.
+      const exits = await onAll(
+        running,
+        RateLimiter.use((limiter) => limiter.consume(bucket, key, 2, limit)),
+        3,
+      )
+
+      const went = exits.filter((exit) => Exit.isSuccess(exit) && exit.value.allowed).length
+      expect(went).toBe(5)
+
+      const rows = await db.find(RateLimitSlot, { where: { bucket } })
+      expect(rows).toHaveLength(1)
+      expect(rows[0]?.used).toBe(10)
+
+      // Over the cap of one row a bucket's slots may hold: a quota's counter is not held to it.
+      const [one] = running
+
+      const other = await one?.runPromise(
+        RateLimiter.use((limiter) => limiter.consume(bucket, `${key}-b`, 7, limit)),
+      )
+
+      expect(other?.allowed).toBe(true)
+
+      // More than is left is refused whole, and the counter stays as it was.
+      const over = await one?.runPromise(
+        RateLimiter.use((limiter) => limiter.consume(bucket, `${key}-b`, 4, limit)),
+      )
+
+      expect(over?.allowed).toBe(false)
+      const left = await db.find(RateLimitSlot, { where: { bucket } })
+      expect(left.map((row) => row.used).toSorted((a, b) => a - b)).toEqual([7, 10])
+    } finally {
+      await shutDown(running)
+    }
+  })
+
   test('a flood of new keys stops at the bucket’s cap, and rows past the window are swept', async () => {
     const bucket = `flood-${freshKey()}`
     const cap = 5
@@ -130,15 +173,14 @@ describe('the database limiter, from many servers at once', () => {
       expect((await hit('addr-late'))?.allowed).toBe(false)
       expect(await db.find(RateLimitSlot, { where: { bucket } })).toHaveLength(cap)
 
-      // The window moves on: the next new key's hit sweeps the bucket first, and is counted.
+      // The window moves on: rows past it count for nothing, so a new key goes through.
       await db.update(RateLimitSlot, { where: { bucket } }, { at: new Date(Date.now() - 61_000) })
+      expect((await hit('addr-fresh'))?.allowed).toBe(true)
 
-      const fresh = await one?.runPromise(
-        RateLimiter.use((limiter) => limiter.hit(bucket, 'addr-fresh', limit)),
-      )
-
-      expect(fresh?.allowed).toBe(true)
-      expect(await db.find(RateLimitSlot, { where: { bucket } })).toHaveLength(1)
+      // And they are swept by a new key's hit, once a second at most per bucket on an instance.
+      await Bun.sleep(1100)
+      expect((await hit('addr-fresh-2'))?.allowed).toBe(true)
+      expect(await db.find(RateLimitSlot, { where: { bucket } })).toHaveLength(2)
     } finally {
       await shutDown(running)
     }

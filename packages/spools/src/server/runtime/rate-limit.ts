@@ -33,6 +33,16 @@ export class RateLimiter extends Context.Service<
     readonly wait: (bucket: string, key: string, limit: Limit) => Call<number>
     /** Counts a hit for `key` whether or not it is under the limit (a failed sign-in check). */
     readonly record: (bucket: string, key: string, limit: Limit) => Call<void>
+    /**
+     * A quota: counts `amount` against `key` in the fixed window of `windowMs`
+     * that now is in (counted from the epoch: a day from midnight UTC, a minute
+     * on the minute), when the whole of it fits under `max`, and nothing when it
+     * doesn't. One counter per key and window, changed in one step, so racing
+     * calls never take more than `max` together and a refusal spends nothing.
+     * For what is counted in amounts (megabytes) or in large numbers, where
+     * `hit`'s one slot per hit would not do.
+     */
+    readonly consume: (bucket: string, key: string, amount: number, limit: Limit) => Call<Hit>
   }
 >()('spools/RateLimiter') {
   /**
@@ -62,6 +72,8 @@ const waitFor = (hits: readonly number[], limit: Limit, now: number): number => 
 
 export function memoryLimiter(maxKeys = 10_000): RateLimiter['Service'] {
   const buckets = new Map<string, Map<string, number[]>>()
+  /** Quotas (`consume`): by bucket and window, what each key has used. */
+  const quotas = new Map<string, Map<string, number>>()
 
   const recent = (bucket: string, key: string, windowMs: number, now: number): number[] => {
     const hits = buckets.get(bucket)?.get(key) ?? []
@@ -116,5 +128,50 @@ export function memoryLimiter(maxKeys = 10_000): RateLimiter['Service'] {
         keep(bucket, key, [...hits, now])
         return { allowed: true }
       }),
+    consume: (bucket, key, amount, limit) =>
+      Effect.map(Clock.currentTimeMillis, (now): Hit => {
+        const counter = `${bucket}\n${windowOf(now, limit.windowMs)}`
+        const used = quotas.get(counter)?.get(key) ?? 0
+
+        if (used + amount > limit.max) {
+          return { allowed: false, retryAfter: untilNextWindow(now, limit.windowMs) }
+        }
+
+        let keys = quotas.get(counter)
+
+        if (!keys) {
+          // A window that has passed is let go whole: what is counted is only ever this one's.
+          for (const [old] of quotas) {
+            if (old.startsWith(`${bucket}\n`)) {
+              quotas.delete(old)
+            }
+          }
+
+          keys = new Map()
+          quotas.set(counter, keys)
+        }
+
+        keys.delete(key)
+        keys.set(key, used + amount)
+
+        while (keys.size > maxKeys) {
+          const first = keys.keys().next()
+
+          if (first.done) {
+            break
+          }
+
+          keys.delete(first.value)
+        }
+
+        return { allowed: true }
+      }),
   })
 }
+
+/** Which fixed window of `windowMs` a moment is in, counted from the epoch. */
+export const windowOf = (now: number, windowMs: number): number => Math.floor(now / windowMs)
+
+/** Seconds until the next fixed window of `windowMs` begins: at least 1. */
+export const untilNextWindow = (now: number, windowMs: number): number =>
+  Math.max(1, Math.ceil(((windowOf(now, windowMs) + 1) * windowMs - now) / 1000))

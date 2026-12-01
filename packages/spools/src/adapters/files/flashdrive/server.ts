@@ -16,6 +16,7 @@ import {
   once,
   StoreDeletion,
   StoreDocument,
+  StoreDocumentSize,
   StoreEnsured,
   StoreFile,
   StoreFolder,
@@ -446,7 +447,12 @@ const layer = Layer.effect(
           return { state: 'refused' as const, error }
         }
 
-        return { state: 'kept' as const, fileId }
+        // How large what it kept is: the CRM refuses a file larger than the upload said.
+        const kept = yield* api
+          .request(`${yield* api.base}/documents/${fileId}`, StoreDocumentSize)
+          .pipe(Effect.orElseSucceed(() => ({ source_bytes: null })))
+
+        return { state: 'kept' as const, fileId, sizeBytes: kept.source_bytes ?? null }
       }),
     })
   }),

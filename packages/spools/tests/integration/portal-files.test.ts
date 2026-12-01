@@ -89,6 +89,25 @@ describe('an upload', () => {
     expect(link.body.answer.kind).toBe('link')
   })
 
+  test('a file larger than its upload declared is removed when it is finished, and not put on the timeline', async () => {
+    const started = await as(tokens.cara, () =>
+      api.startPortalUpload(photo({ name: 'small-said.jpg' }), rules),
+    )
+
+    expect(started.status).toBe(200)
+
+    // The device sends far more than it declared (and was counted for).
+    const big = new Uint8Array(BYTES.byteLength * 1000)
+    await drive.handle(started.body.answer.url, { method: 'PUT', body: big.buffer })
+
+    const finished = await as(tokens.cara, () => api.finishPortalUpload(started.body.answer.id))
+    expect(finished.status).not.toBe(200)
+    expect([...drive.docs.values()].some((doc) => doc.name === 'small-said.jpg')).toBe(false)
+
+    const timeline = await run(asSystem(records.listActivities('jobs', ids.job)))
+    expect(timeline.some((a) => a.summary === 'added a file: small-said.jpg')).toBe(false)
+  })
+
   test('only its own member can finish it', async () => {
     const started = await as(tokens.cara, () =>
       api.startPortalUpload(photo({ name: 'b.jpg' }), rules),
@@ -135,12 +154,13 @@ describe('an upload', () => {
         as(tokens.cara, () => api.startPortalUpload(photo(overrides), rules))
 
       expect((await start({ name: 'q1.jpg' })).status).toBe(200)
-      // 2.5 MB counts as three megabytes, and the first upload has used one of the three.
+      // 3 MB is all the day's megabytes, and the first upload has used a kilobyte of them.
       const before = drive.calls.length
-      const big = await start({ name: 'q2.jpg', sizeBytes: 2_500_000 })
+      const big = await start({ name: 'q2.jpg', sizeBytes: 3_000_000 })
       expect(big.status).toBe(400)
       expect(drive.calls.length).toBe(before)
 
+      // It spent one of the day's two uploads, and none of the megabytes: 2.9 MB more is too many uploads.
       expect((await start({ name: 'q3.jpg' })).status).toBe(400)
 
       // Another member's day is their own.
