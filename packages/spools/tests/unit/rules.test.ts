@@ -229,6 +229,15 @@ describe('uniqueness rules', () => {
     expect(schema).toContain('@@index([jobNumber], unique: true, name: "jobs_oneJobPerNumber")')
   })
 
+  test('`spools gen` warns of an object with untrusted fields and a title that isn’t marked', () => {
+    const { warnings } = generatePrisma(cfg)
+    const untitled = warnings.filter((warning) => warning.includes('untrusted fields'))
+
+    // Jobs are titled by `name`, not marked; messages are titled by their untrusted `body`.
+    expect(untitled).toHaveLength(1)
+    expect(untitled[0]).toStartWith('jobs has untrusted fields (notes) but its title "name"')
+  })
+
   test('a config that uses no rule makes the schema it always did', () => {
     const plain = crmConfigSchema.parse({
       ...rulesConfig,

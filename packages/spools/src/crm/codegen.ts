@@ -120,6 +120,21 @@ export function generatePrisma(
       ),
   )
 
+  // A title is what every list, picker and timeline line shows of a record, to the assistant too:
+  // one an app makes from words someone outside the team wrote must come wrapped as theirs.
+  for (const [objectKey, obj] of Object.entries(cfg.objects)) {
+    const untrusted = Object.entries(obj.fields).flatMap(([key, field]) =>
+      field.untrusted ? [key] : [],
+    )
+
+    if (untrusted.length > 0 && obj.fields[obj.titleField]?.untrusted !== true) {
+      warnings.push(
+        `${objectKey} has untrusted fields (${untrusted.join(', ')}) but its title "${obj.titleField}" isn't marked untrusted: ` +
+          `if the title is ever made from them (a hook copying one in), mark it "untrusted" too, so the assistant is handed it wrapped`,
+      )
+    }
+  }
+
   const models = allTables(cfg, adapters).map(model)
 
   const schema = `// use prisma-8

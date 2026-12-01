@@ -42,3 +42,5 @@ What an app ported onto modules and portals had to work around, closed in the fr
 - **`hitLimit` and `consumeLimit`** in `@swirls/spools/extensions` count an app's own limits on
   the Spool's `RateLimiter`, apart from the framework's buckets, in a portal member's request or
   anywhere else.
+- **`spools gen` warns of untrusted fields beside an unmarked title.** A title made from them
+  should be marked `untrusted` too, and then comes wrapped wherever the tool API shows it.
