@@ -10,10 +10,12 @@ import { type Store, storeLayer } from '../store/store'
 import { Users } from '../users'
 import {
   carriedAccess,
+  carriedObjectAccess,
   carriedPerson,
   carriedPortal,
   carriedRecord,
   CurrentAccess,
+  CurrentObjectAccess,
   CurrentPerson,
   CurrentPortal,
   CurrentRecord,
@@ -168,14 +170,17 @@ export function runServer<A, E>(program: Effect.Effect<A, E, AppServices>): Prom
   const access = carriedAccess()
   // Called for a portal member, it keeps to what their portal lets them reach (store/portal.ts).
   const portal = carriedPortal()
+  // Called for a teammate, it keeps to what their roles let them reach (object-access.ts).
+  const objects = carriedObjectAccess()
   return runtime().runPromise(
-    access || portal
+    access || portal || objects
       ? program.pipe(
           Effect.provideService(CurrentAccess, access),
           Effect.provideService(CurrentPerson, carriedPerson()),
           // A grant made for one record binds what its work does to that record, here too.
           Effect.provideService(CurrentRecord, carriedRecord()),
           Effect.provideService(CurrentPortal, portal),
+          Effect.provideService(CurrentObjectAccess, objects),
         )
       : program,
   )

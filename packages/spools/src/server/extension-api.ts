@@ -36,8 +36,9 @@ export { runServer } from './runtime/app'
 export type { CrmUser } from './users'
 
 /**
- * Runs your code as the server itself, in a Spool with record scopes: every
- * scope, read and write. For a script (a seed, an import, a migration) and for
+ * Runs your code as the server itself: every scope, read and write, in a
+ * Spool with record scopes, and every object, whatever the roles of the
+ * teammate it was called for. For a script (a seed, an import, a migration) and for
  * the rare hook that must reach beyond whoever caused it. Inside a hook your
  * code already works with the access of the person who caused it; anywhere
  * else nothing is assumed, and a scoped record is refused until the code says
@@ -48,7 +49,7 @@ export type { CrmUser } from './users'
 export const asSystem = <A>(work: () => Promise<A>): Promise<A> =>
   // The system is bound to no record: saying so lifts a grant's one record with its scope, and a
   // portal member's fields. Inside a portal route it is the one way to reach past them.
-  carrying(SYSTEM_ACCESS, work, carriedPerson(), null, null)
+  carrying(SYSTEM_ACCESS, work, carriedPerson(), null, null, null)
 
 /**
  * What a function here is about, for work that is bound to one record. A

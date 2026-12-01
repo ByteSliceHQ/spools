@@ -9,7 +9,7 @@
  * set on the Team page by the people `access.admins` names. Pure and shared
  * by server and client.
  */
-import type { ObjectAccess } from '../server/object-access'
+import type { ObjectAccess } from '../server/runtime/access'
 import { ownerFields } from './home'
 
 type RoleHome = {
@@ -104,7 +104,7 @@ export const isAdmin = (admins: readonly string[], email: string): boolean =>
 
 // Declared beside the server's use of it, whose module the package exports, so an app's route
 // types can name it (the session carries one).
-export type { ObjectAccess } from '../server/object-access'
+export type { ObjectAccess } from '../server/runtime/access'
 
 /** Whether a config says anything about what roles reach: without it nobody's access is narrowed. */
 export const usesObjectAccess = (config: RoleConfig): boolean =>

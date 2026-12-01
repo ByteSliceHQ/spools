@@ -3,10 +3,11 @@ import { beforeAll, describe, expect, test } from 'bun:test'
 import type { Effect } from 'effect'
 
 import { objectAccess } from '../../src/crm/roles'
+import * as api from '../../src/server/extension-api'
 import { accessOfPerson, asPerson, withObjectAccess } from '../../src/server/object-access'
 import * as records from '../../src/server/records'
 import type { AppServices } from '../../src/server/runtime/app'
-import { Invalid, NotFound } from '../../src/server/runtime/errors'
+import { fromHook, Invalid, NotFound } from '../../src/server/runtime/errors'
 import { deepSearch, quickIndex, suggestValues } from '../../src/server/search'
 import * as service from '../../src/server/service'
 import { crmConfig } from '../../src/server/spool'
@@ -394,5 +395,41 @@ describe('what used to reach a denied object some other way', () => {
     const forOffice = calls(await as(office)(workspace.activityReport(range, people)))
     const forDesigner = calls(await as(designer)(workspace.activityReport(range, people)))
     expect(forOffice).toBe(forDesigner + 1)
+  })
+})
+
+describe("the app's own code, called for a teammate", () => {
+  /** What an app's route, handler or hook does through `@swirls/spools/extensions`, called for `user`. */
+  const appCode =
+    (user: typeof office) =>
+    <A>(work: () => Promise<A>) =>
+      run(asPerson(user)(fromHook('test.app', work)))
+
+  const appRefused =
+    (user: typeof office) =>
+    <A>(work: () => Promise<A>) =>
+      failure(asPerson(user)(fromHook('test.app', work)))
+
+  test('keeps to what their roles let them reach, as the framework’s own routes do', async () => {
+    expect(await appRefused(designer)(() => api.listRecords({ objectKey: 'ledger' }))).toBeDefined()
+    expect(await appRefused(designer)(() => api.getRecord('ledger', entry))).toBeDefined()
+
+    expect(
+      await appRefused(designer)(() =>
+        api.updateRecord('jobs', job, { name: 'Renamed by a designer' }, designer),
+      ),
+    ).toBeDefined()
+
+    const signal = await appCode(designer)(() => api.changedSince([`ledger:${entry}`]))
+    expect(signal.token).toBe('-')
+
+    // The office, whose role keeps nothing, reads it; and `asSystem` is the server's own work.
+    expect((await appCode(office)(() => api.listRecords({ objectKey: 'ledger' }))).length).toBe(1)
+
+    const system = await appCode(designer)(() =>
+      api.asSystem(() => api.listRecords({ objectKey: 'ledger' })),
+    )
+
+    expect(system.length).toBe(1)
   })
 })

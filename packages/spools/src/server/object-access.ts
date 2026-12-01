@@ -1,7 +1,8 @@
-import { Context, Effect } from 'effect'
+import { Effect } from 'effect'
 
 import { objectAccess, usesObjectAccess } from '../crm/roles'
 import { rolesOf } from './roles'
+import { CurrentObjectAccess, type ObjectAccess } from './runtime/access'
 import { Invalid, NotFound } from './runtime/errors'
 import { crmConfig, getObject } from './spool'
 import { isNull, not, oneOf, or, type Predicate } from './store/query'
@@ -20,25 +21,18 @@ import type { CrmUser } from './users'
  *
  * It is set at the boundary for a signed-in person (`asPerson`), from the
  * roles they hold, and for the tool API from `assistant.deny`, since a tool
- * call can't say which person it is for. Null (the default) keeps nothing:
- * the server's own work, a cron route, a script, an app's hook. It is
+ * call can't say which person it is for. It is carried into the app's own
+ * code (a route, a handler, a hook) as scopes are (runtime/access.ts), so what
+ * that code reads through `@swirls/spools/extensions` keeps to it. Null (the
+ * default) keeps nothing: the server's own work, a cron route, a script, and
+ * code inside `asSystem`. It is
  * independent of record scopes (scopes.ts): both apply, so the stricter wins.
  */
 
-/**
- * What a person may not do, object by object: the objects they never reach
- * (`hidden`: their records are "not found") and the ones they only read
- * (src/crm/roles.ts `objectAccess`). Null when nothing is kept from them.
- */
-export type ObjectAccess = {
-  readonly hidden: readonly string[]
-  readonly readOnly: readonly string[]
-}
-
-/** What the program running may not reach, object by object. Null: nothing is kept from it. */
-export const CurrentObjectAccess = Context.Reference<ObjectAccess | null>('spools/object-access', {
-  defaultValue: () => null,
-})
+// What a person may not do, and the reference that carries it, live with the rest of what a
+// program runs for (runtime/access.ts), so the app's own code is handed it too.
+export { CurrentObjectAccess }
+export type { ObjectAccess }
 
 /** Runs a program with this access. */
 export const withObjectAccess =

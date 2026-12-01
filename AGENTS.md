@@ -124,7 +124,7 @@ In the rest of this file `P` is `packages/spools/src`, and a path that starts wi
   server). A uniqueness rule is a (partial) unique index on every store and refuses with
   `Conflict`, never a `DatabaseError`. Role `access` is `CurrentObjectAccess`
   (`P/server/object-access.ts`), set by the boundary for a person and from `assistant.deny` for
-  the tool API: anything new that reads records, or rows hung off them, checks it (`mustSee`,
+  the tool API, and carried into the app's promise code as scopes are (`fromHook`, `runServer`): anything new that reads records, or rows hung off them, checks it (`mustSee`,
   `mustEdit`, `seen`, `hiddenObjects`); a denied object is "not found". Pages hide what either
   refuses (`fieldEditable`, `pageReach`), for their own sake only.
 

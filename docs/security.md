@@ -58,11 +58,16 @@ the data layer checks it on every read and write:
   workflows carry no grant, and a grant is only made in a Spool with record scopes. So the
   assistant reaches what everyone does, less the objects `assistant.deny` names, which are not
   found to it. Keep internal objects there.
-- **The app's own code is not narrowed.** A hook, a handler or a script runs with nothing kept
-  from it, and so do the config's automations (they run after a change was let through).
-- **The app's own staff routes are the app's.** Promise code an `apiRoute` or handler runs
-  (`@swirls/spools/extensions`) is app code, not narrowed by the caller's roles. The
-  framework's own server functions and routes are.
+- **Code with nobody behind it is not narrowed.** A script, a cron route and the config's
+  automations (they run after a change was let through) run with nothing kept from them, and so
+  does code inside `asSystem`.
+- **What the app's code reads through the framework is.** An `apiRoute`, a server function
+  (`crmHandler`), a handler or a hook called for a teammate keeps their role access in what it
+  does through `@swirls/spools/extensions`, as scopes are kept: a denied object is not found
+  to it, a read-only one refuses its changes, and `changedSince` says nothing of a denied
+  object's records. Code that must reach further says so with `asSystem`. Your code is still
+  handed what the framework hands it (a hook's record): don't send that on to someone it is
+  kept from.
 - **A portal member holds no role.** Their reach is their portal's allowlist
   ([Portals](portals.md)), and role access, `access.default` included, is never applied to
   them. `assistant.deny` and a portal's allowlist are independent of each other.
