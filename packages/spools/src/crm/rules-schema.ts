@@ -103,6 +103,7 @@ type FieldDef = {
   encrypted?: string | undefined
   options?: { value: string }[] | undefined
   audit?: { note: string } | undefined
+  readonly?: boolean | undefined
 }
 
 type ObjectDef = {
@@ -259,6 +260,11 @@ export function checkRules(cfg: ConfigDef): RuleIssue[] {
         issues.push({
           path: aPath,
           message: `"${note}" must be a plain text field: not encrypted, and not audited itself`,
+        })
+      } else if (target.readonly !== true) {
+        issues.push({
+          path: aPath,
+          message: `"${note}" must be a readonly field: a trail anyone could write is no trail`,
         })
       }
     }

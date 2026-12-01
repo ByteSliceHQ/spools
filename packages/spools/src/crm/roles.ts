@@ -9,7 +9,7 @@
  * set on the Team page by the people `access.admins` names. Pure and shared
  * by server and client.
  */
-import type { ObjectAccess } from '../server/object-access'
+import type { ObjectAccess } from '../server/runtime/access'
 import { ownerFields } from './home'
 
 type RoleHome = {
@@ -104,7 +104,7 @@ export const isAdmin = (admins: readonly string[], email: string): boolean =>
 
 // Declared beside the server's use of it, whose module the package exports, so an app's route
 // types can name it (the session carries one).
-export type { ObjectAccess } from '../server/object-access'
+export type { ObjectAccess } from '../server/runtime/access'
 
 /** Whether a config says anything about what roles reach: without it nobody's access is narrowed. */
 export const usesObjectAccess = (config: RoleConfig): boolean =>
@@ -116,6 +116,27 @@ const keptBy = (access: Access | undefined, objects: readonly string[]) => ({
   hidden: new Set(access?.deny ?? []),
   readOnly: new Set(access?.readOnly === true ? objects : (access?.readOnly ?? [])),
 })
+
+/**
+ * Whether someone who reads `objectKey` may be kept from `to`: a role, the
+ * no-role default (`access.default`) or the assistant (`assistant.deny`) that
+ * denies `to` and not `objectKey`. A line on `objectKey`'s timeline must then
+ * not name a record of `to` (src/server/service.ts): what is written there is
+ * read by everyone who reads the record, and kept for good.
+ */
+export function deniedBeside(
+  config: RoleConfig & { assistant?: { deny?: readonly string[] | undefined } | undefined },
+  objectKey: string,
+  to: string,
+): boolean {
+  const denies = [
+    ...Object.values(config.roles ?? {}).map((role) => role.access?.deny ?? []),
+    config.access?.default?.deny ?? [],
+    config.assistant?.deny ?? [],
+  ]
+
+  return denies.some((deny) => deny.includes(to) && !deny.includes(objectKey))
+}
 
 /**
  * What someone holding these roles may not do. A person gets what any of their

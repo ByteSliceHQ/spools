@@ -180,7 +180,13 @@ export const crewDesk = defineModule({
       crewDesk: {
         label: 'Crew desk',
         members: { object: 'deskCrews', login: 'login', active: 'active', name: 'name' },
-        objects: { jobs: { read: ['title', 'stage', 'deskCrew'], update: ['stage'] } },
+        objects: {
+          jobs: {
+            rows: { member: 'deskCrew' },
+            read: ['title', 'stage', 'deskCrew'],
+            update: ['stage'],
+          },
+        },
       },
     },
   },

@@ -29,38 +29,74 @@ In `crm.config.json`:
     "role": "crew",
     "objects": {
       "jobs": {
+        "rows": { "member": "crew" },
         "read": ["title", "stage", "siteNotes", "client"],
         "update": ["stage"],
         "files": { "folders": ["Photos"] }
       },
-      "clients": { "read": ["name", "phone", "address"] },
-      "logs": { "read": ["note", "job", "createdAt"], "create": ["note", "job", "crew"] }
+      "clients": { "rows": "all", "read": ["name", "phone", "address"] },
+      "logs": {
+        "rows": { "member": "crew" },
+        "read": ["note", "job", "createdAt"],
+        "create": ["note", "job"]
+      },
+      "timeEntries": {
+        "rows": { "through": "visit", "member": "crew" },
+        "read": ["hours", "visit"],
+        "create": ["hours", "visit"]
+      }
     },
-    "limits": { "perMinute": 120, "syncPerMinute": 300, "failuresPerMinute": 30 }
+    "limits": { "perMinute": 120, "syncPerMinute": 300, "failuresPerMinute": 30, "uploadsPerDay": 200 }
   }
 }
 ```
 
-| Key                            | Required | What it is                                                                                                                                                                 |
-| ------------------------------ | -------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `label`                        | yes      | What the portal is called in the server's log                                                                                                                              |
-| `members.object`               | yes      | The roster: the object whose records are the portal's members                                                                                                              |
-| `members.login`                | yes      | A `text` field of the roster, not encrypted, holding the sign-in provider's user id of the person a record is                                                              |
-| `members.active`               | no       | A `boolean` field of the roster. A member whose record has it false is refused                                                                                             |
-| `members.name`                 | no       | A text field of the roster: what the timeline calls the member. Without it, the portal's `label`                                                                           |
-| `role`                         | no       | A role the person must hold, as your [roles](roles.md) source says (`clerk({ roles: 'metadata' })` reads it from Clerk's public metadata). Need not be one of `roles`' own |
-| `objects.<key>.read`           | no       | Fields a member reads. `id`, `createdAt` and `updatedAt` always come with a record. An object whose `read` is empty is not read at all                                     |
-| `objects.<key>.create`         | no       | Fields a new record may set. Without it, members add no record of the object                                                                                               |
-| `objects.<key>.update`         | no       | Fields a change may set. Without it, members change no record of the object                                                                                                |
-| `objects.<key>.allowEncrypted` | no       | Encrypted fields named in `read` on purpose. An encrypted field in `read` is refused without it                                                                            |
-| `objects.<key>.files`          | no       | `{ "folders": ["Photos"] }`: folders of a record's own folder (the object's `files.folders`) that members may upload into and be handed a link to a file in                |
-| `limits`                       | no       | Requests a minute for one member (120), on routes marked `sync` (300), and failed sign-in checks a minute from one address (30)                                            |
+| Key                            | Required | What it is                                                                                                                                                                                                                                                |
+| ------------------------------ | -------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `label`                        | yes      | What the portal is called in the server's log                                                                                                                                                                                                             |
+| `members.object`               | yes      | The roster: the object whose records are the portal's members                                                                                                                                                                                             |
+| `members.login`                | yes      | A `text` field of the roster, not encrypted, holding the sign-in provider's user id of the person a record is                                                                                                                                             |
+| `members.active`               | no       | A `boolean` field of the roster. A member whose record has it false is refused                                                                                                                                                                            |
+| `members.name`                 | no       | A text field of the roster: what the timeline calls the member. Without it, the portal's `label`                                                                                                                                                          |
+| `role`                         | no       | A role the person must hold, as your [roles](roles.md) source says (`clerk({ roles: 'metadata' })` reads it from Clerk's public metadata). Need not be one of `roles`' own                                                                                |
+| `objects.<key>.rows`           | yes      | Which records of the object members reach: `"all"`, or tied to the member (below)                                                                                                                                                                         |
+| `objects.<key>.read`           | no       | Fields a member reads. `id`, `createdAt` and `updatedAt` always come with a record. An object whose `read` is empty is not read at all                                                                                                                    |
+| `objects.<key>.create`         | no       | Fields a new record may set. Without it, members add no record of the object                                                                                                                                                                              |
+| `objects.<key>.update`         | no       | Fields a change may set. Without it, members change no record of the object                                                                                                                                                                               |
+| `objects.<key>.allowEncrypted` | no       | Encrypted fields named in `read` on purpose. An encrypted field in `read` is refused without it                                                                                                                                                           |
+| `objects.<key>.files`          | no       | `{ "folders": ["Photos"] }`: folders of a record's own folder (the object's `files.folders`) that members may upload into and be handed a link to a file in                                                                                               |
+| `limits`                       | no       | Requests a minute for one member (120), on routes marked `sync` (300), failed sign-in checks a minute from one address (30), uploads one member starts in a day (`uploadsPerDay`, 200) and megabytes they upload in a day (`uploadMegabytesPerDay`, 2000) |
 
-`bun run crm:gen` and start-up refuse a portal that names an object or a field the config
-doesn't have, an encrypted field in `read` that `allowEncrypted` doesn't name, a `relations`
+`bun run crm:gen` and start-up refuse a portal object without `rows`, a portal that names an
+object or a field the config doesn't have, an encrypted field in `read` that `allowEncrypted` doesn't name, a `relations`
 field (a portal can't reach many-to-many links yet), a folder that is not one of the record's,
 a `login` that is not a plain text field, and any portal that lets members write a roster's
 `login` or `active`.
+
+### Which records: `rows`
+
+The fields say what a member reads of a record; `rows` says which records. Every portal object
+must say, even when the answer is all of them:
+
+| `rows`                                                                     | A member reaches                                                                             |
+| -------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------- |
+| `"all"`                                                                    | Every record of the object                                                                   |
+| `{ "member": "crew" }`                                                     | Records whose `crew` (a relation to the roster) is their own roster record                   |
+| `{ "through": "visit", "member": "crew" }`                                 | Records whose `visit` leads to a record whose `crew` is theirs (a time entry of their visit) |
+| `{ "member": "crew", "unless": { "field": "stage", "equals": "closed" } }` | As `member`, and only while the record is not closed                                         |
+| `{ "where": { "field": "published", "equals": true } }`                    | Records that meet every condition, for every member alike                                    |
+
+`where` (every condition holds) and `unless` (not every condition holds) take the conditions of
+[record rules](configuration.md#record-rules): a field equals a value, or is (or isn't) empty.
+
+A record out of reach is not there: a list leaves it out, a count doesn't count it, `getRecord`
+gives `null`, a change, an upload or a link is `not_found`, a related record comes back as its
+id alone, a condition through a relation is about the records in reach at its other end, and a
+change signal of it says nothing. A record a member makes is in their reach: the member field is
+set to them when they leave it out, and naming anyone else is refused (`forbidden`); a record
+made `through` a relation must point at a record of theirs (`not_found` otherwise), and the
+conditions must hold of it. A portal can't let members change the field a record's reach hangs
+on (`member`, or `through`), so nobody moves a record to someone else.
 
 ### 2. Link each person to a roster record
 
@@ -74,8 +110,11 @@ server then refuses that person, and says so in the log, until one of them is ch
 Set `PORTAL_<KEY>_ORIGINS` to the origins of the portal's front end, comma-separated:
 `PORTAL_CREW_ORIGINS=https://crew.example.com`. A token is taken only when it was issued to one
 of them (its `azp`), so a teammate's token from the CRM itself, or one from any other front end
-of your sign-in provider, proves nothing. In production it must be set: without it every
-request is refused, and the log says so once. In development, unset takes any.
+of your sign-in provider, proves nothing. It must be set: without it every request is refused,
+and the log says so once. Only a server that says it is a developer's or a test's
+(`NODE_ENV=development` or `test`, and no `VERCEL_ENV` but `development`) takes any front end
+while it is unset, so forgetting `NODE_ENV=production` doesn't open it. Set `TRUST_PROXY` too
+([Deployment](deployment.md#portals)).
 
 ### 4. Write the endpoints
 
@@ -116,11 +155,14 @@ directory knows (who are never on the team list) a token their front end sends. 
 
 In order, each before the next, and all before your code:
 
-1. **Origins.** Production without `PORTAL_<KEY>_ORIGINS` refuses (401).
+1. **Origins.** Unset `PORTAL_<KEY>_ORIGINS` refuses (401), but in development and tests.
 2. **The address.** One that has failed `failuresPerMinute` checks in the last minute is refused
    without looking at its token (429). Which address a request is from comes from
-   `X-Forwarded-For`, trusting as many proxies as `TRUST_PROXY` says; without it every request
-   counts as one address, which for a front end calling from its server is that server.
+   `X-Forwarded-For`, trusting as many proxies as `TRUST_PROXY` says. Without it there is no
+   address to go by: the token is looked at first, a good one goes on, and bad ones from every
+   caller are counted together and refused with 429 once there are too many. So nobody sending
+   bad tokens locks members out, and a server in production says once at start-up that
+   `TRUST_PROXY` is unset.
 3. **The token.** `Authorization: Bearer <token>`, checked by the auth adapter for the portal's
    origins (401, counted against the address). A session cookie sent alongside counts for
    nothing: the adapter is never asked for one.
@@ -144,8 +186,8 @@ otherwise.
 While a member's request runs, in your route, in the hooks a change sets off, and in anything
 those call through `@swirls/spools/extensions` or the store itself:
 
-- **Reads** bring back the portal's `read` fields of the objects it names, and `id`,
-  `createdAt`, `updatedAt`. A relation is its id, and the related record comes with it only when
+- **Reads** bring back the portal's `read` fields of the objects it names, of the records its
+  `rows` reaches, and `id`, `createdAt`, `updatedAt`. A relation is its id, and the related record comes with it only when
   its object is readable too, cut the same way. Asking for more fields, by `fields` or anything
   else, brings back no more.
 - **Conditions, sorts, searches and counts** may only be about readable fields: otherwise
@@ -170,6 +212,17 @@ those call through `@swirls/spools/extensions` or the store itself:
 - **Your hooks** keep the member's reach: a hook that lists records lists what the member could.
   They are handed the whole record (they are your code), and the record your route gets back
   from a write is cut to what the member reads.
+
+> **A `before` hook's values are written as the server's.** What a member sends is checked
+> against the portal's `create` or `update` before your `beforeCreate` or `beforeUpdate` runs.
+> What the hook returns is written as it is: a field the member may not set, set by your hook,
+> is set, and so is a `readonly` one. The framework can't tell a value your hook chose from one
+> it copied out of what the member sent, so it doesn't try. A hook that runs for portal objects
+> must never move a member's value into a field they may not write (`values.note` into
+> `officeNotes`, a member's `stage` into a `status` they can't set), nor return a field because
+> the member asked for it. Check `actor.id` (it starts with `portal:`) where a hook should treat
+> a member's change differently.
+
 - **Automations** run as the server's own work after a member's change, as they do after a
   teammate's.
 
@@ -186,12 +239,20 @@ timeline line, reading the record back for your hooks, a record's folder for an 
   their writes as for a teammate's: an `immutable` field keeps what it was made with, a
   `readonly` field is refused from them even when the portal names it in `create` or `update`
   (your hook's values and `asSystem` may still set it), a `lock` and `appendOnly` refuse their
-  changes, and an `audit` trail names them. A refusal is `invalid` with its words.
+  changes, and an `audit` trail names them. A refusal is `invalid` with its words, which never
+  name a field or a value the member can't read: a lock whose condition is about such a field
+  says only that the record is locked, and a choice a field they can't read rules out says only
+  that it can't be set. A value they send for an `immutable` or `readonly` field they can't read
+  is refused even when it is what the record holds, so nobody learns a value by guessing it.
 - **A uniqueness rule's refusal is 409.** `{ "error": "conflict", "rule": "oneOpenVisit",
   "message": "You are already checked in on this job." }`: the rule's name and the config's
   message (or one made from field labels), never a table's, a column's or the database's words,
   also when your promise code let the refusal through. It is the answer kept for an
-  `Idempotency-Key`, so a repeat is given the same 409.
+  `Idempotency-Key`, so a repeat is given the same 409. A uniqueness rule is about every record
+  of the object, whoever's: a 409 tells the member that a record with those values exists,
+  also one out of their reach (another member's, another scope's) or with fields they can't
+  read. Make a rule portals meet one whose fields the member owns (their own crew and job), or
+  leave it out of what they create.
 - **Role access is for teammates.** A member holds no [role](roles.md#access): their reach is
   the portal's allowlist, and `access.default` ("no role") is never taken to be theirs. A
   portal reading an object `assistant.deny` keeps from the assistant still reads it, and the
@@ -200,7 +261,10 @@ timeline line, reading the record back for your hooks, a record's folder for an 
   portal route: up to ten keys, `"jobs"` or `"jobs:<id>"`, and the token the last answer gave.
   A key of an object the portal reads nothing of, or of a record the member can't read, says
   nothing (its stamp is `-`, and it never changes), so a front end can poll its member's jobs
-  and refresh when one moves.
+  and refresh when one moves. A stamp says when, not what: a record's key moves for a change to
+  a field the member can't read too, and an object's key (`"jobs"`) for a change to any of its
+  records, the ones out of their reach included. Give a front end record keys where the timing
+  of others' changes matters.
 
 ```ts
 export const crewPulse = portalRoute('crew', 'crew.pulse', async ({ request }) => {
@@ -222,19 +286,31 @@ record, and names no person.
 ## Idempotent requests
 
 A write (anything but `GET` and `HEAD`) sent with an `Idempotency-Key` header (8 to 128 letters,
-digits, `-` or `_`) runs once per member, endpoint and key:
+digits, `-` or `_`) runs once per member, endpoint and key. The member is the roster record and
+the sign-in together, and the endpoint is the method, path and query (`?draft=1` and `?draft=0`
+are two requests):
 
+- A key changes nothing about what your code reaches: it runs as the member, held to the
+  portal's fields and rows, exactly as it would without one. Only the server's own bookkeeping
+  of the key is outside the portal's guard.
 - The first answer below 500 is kept and given again to every repeat, with
-  `Idempotent-Replayed: true`: same status, body and type.
+  `Idempotent-Replayed: true`: same status, and, when the Spool has a [vault](adapters.md), the
+  same body and type.
+- Without a vault no answer's body is kept: a repeat is the first answer's status with an empty
+  body, `Idempotent-Body: withheld` and `Idempotent-Body-SHA256` (the hex SHA-256 of the body it
+  had). An answer is never kept in the clear. A front end that needs the body again reads the
+  record back, or the Spool adds a vault.
 - The same key with another body is 409 `key_reused`.
 - A copy that arrives while the first is still running is 409 `in_progress` with
   `Retry-After: 2`, on this server or any other.
 - A request that fails (500 or worse, an error, the caller going away) lets its key go, so a
-  retry runs. A claim left by a server that stopped counts as gone after a minute.
-- Answers are kept a week (`keepFor`), sealed by the [vault](adapters.md) when the Spool has
-  one, each for its own row and caller, so one moved to another row opens for nobody. A vault
-  that fails to seal keeps the status and not the body. Expired answers are swept as the caller
-  sends more.
+  retry runs. A running request renews its claim every ten seconds, however long it takes; a
+  claim left by a server that stopped counts as gone a minute after it was last renewed. Only the
+  request holding a claim renews it, answers it or lets it go: one whose claim was taken over
+  touches nothing.
+- Answers are kept a week (`keepFor`), sealed by the vault for their own row and caller, so one
+  moved to another row opens for nobody. A vault that fails to seal keeps the status and not the
+  body. Expired answers are swept as the caller sends more.
 
 The claim is an insert into `idempotent_requests`, whose unique index lets one copy in, and
 taking over a stale claim is one conditional update. So it holds across servers on Postgres and
@@ -267,7 +343,9 @@ const file = await finishPortalUpload(ticket.id) // null while the store is stil
 ```
 
 It is refused before the file store is asked anything for a folder the portal doesn't name, a
-record the member doesn't read, a type the route doesn't `accept`, or a file over `maxBytes`.
+record the member doesn't read, a type the route doesn't `accept`, a file over `maxBytes`, or an
+upload past the member's day (`limits.uploadsPerDay`, and `limits.uploadMegabytesPerDay` in whole
+megabytes, a part of one counted as one). An upload counts when it is started, finished or not.
 Only the member who started an upload can finish it, and the file goes on the record's timeline
 as theirs. A file store that wants uploads passed through this server (the drive on a local
 disk) can't take a member's (`unavailable`). What each store does with the declared type is in

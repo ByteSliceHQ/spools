@@ -1,12 +1,14 @@
 import { Effect, Predicate as Is } from 'effect'
 
 import { type PortalColumns, portalColumns } from '../../crm/portals'
+import { conditionsHold, type RuleRow } from '../../crm/rules'
+import { rowReach } from '../portal-rows'
 import { CurrentPortal, type PortalMember } from '../runtime/access'
 import { portalRefused } from '../runtime/errors'
 import { linkTables, objectTables } from './objects'
-import type { OrderBy, Predicate } from './query'
+import { and, oneOf, type OrderBy, type Predicate } from './query'
 import type { AnyQuery, AnyWhich, Guarded } from './scope'
-import type { RawChanges } from './store'
+import type { RawChanges, RawRow } from './store'
 import type { AnyTable } from './table'
 
 /**
@@ -20,12 +22,17 @@ import type { AnyTable } from './table'
  * in runtime/boundary.ts):
  *
  * - a read of an object's table brings back only the columns the portal's
- *   `read` names, with `id`, `createdAt` and `updatedAt`. A related record
- *   comes back only when its object is readable too, narrowed the same way;
- *   otherwise the row says the relation's id and nothing more;
+ *   `read` names, with `id`, `createdAt` and `updatedAt`, and only the rows
+ *   its `rows` lets the member reach (`rowReach`, portal-rows.ts): a record
+ *   out of reach is not there, for a read, a count, a change or a hold alike.
+ *   A related record comes back only when its object is readable too and the
+ *   record is in reach, narrowed the same way; otherwise the row says the
+ *   relation's id and nothing more. A condition through a relation is about
+ *   the records in reach at its other end;
  * - a condition, an order or a count may only be about readable columns, so
  *   nothing unread can be learned by asking around it;
- * - a new row may set only `create`'s fields, a change only `update`'s;
+ * - a new row may set only `create`'s fields, a change only `update`'s, and
+ *   a new row must be in the member's reach (`mustOwn`);
  * - nothing is deleted, and every other table (the timeline, tasks, notes,
  *   connected accounts, ...) is refused. A links table reads as empty: a portal
  *   reaches no `relations` field.
@@ -41,17 +48,20 @@ import type { AnyTable } from './table'
 
 /** What the portal guard does with each store method. Every method has to say. */
 export const PORTAL_DECISIONS = {
-  find: 'an object the portal reads: only its readable columns, conditions and order on readable columns only, related records only of readable objects (narrowed too); a links table reads as empty; anything else is refused',
+  find: "an object the portal reads: only its readable columns of the rows in the member's reach, conditions and order on readable columns only, related records only of readable objects and in reach (narrowed too); a links table reads as empty; anything else is refused",
   first: 'as find',
-  count: 'an object the portal reads, with conditions on readable columns only',
-  countValues: 'a readable column of an object the portal reads; a links table counts nothing',
-  insert: "an object the portal creates, setting only `create`'s columns",
+  count:
+    "an object the portal reads, rows in the member's reach, with conditions on readable columns only",
+  countValues:
+    "a readable column of an object the portal reads, rows in the member's reach; a links table counts nothing",
+  insert:
+    "an object the portal creates, setting only `create`'s columns, a row in the member's reach",
   update:
-    "an object the portal updates, changing only `update`'s columns, picked by readable columns",
+    "an object the portal updates, changing only `update`'s columns, of rows in the member's reach picked by readable columns",
   remove: "refused: a member deletes nothing (but a module's own table's rows)",
   refreshDates: 'refused: bookkeeping only',
   transaction: 'passes: the member set outside it is still set inside it',
-  lock: 'an object the portal reads or writes, picked by readable columns',
+  lock: "an object the portal reads or writes, rows in the member's reach picked by readable columns",
   ping: 'passes: it reads no table',
 } as const satisfies { readonly [Method in keyof Guarded]: string }
 
@@ -193,6 +203,11 @@ function unreadOrder(
     return `${there.objectKey}.${column}`
   }
 
+  // A related record out of reach would still sort by what it holds.
+  if (rowRule(member, there.objectKey) !== null) {
+    return `${reach.objectKey}.${name}`
+  }
+
   return 'related' in by && target ? unreadIn(member, target, there, by.where) : null
 }
 
@@ -302,27 +317,199 @@ const reading = (member: PortalMember, table: AnyTable, query: AnyQuery = {}) =>
 
   return unread
     ? refuse(`${label(member)} can't read ${unread}`)
-    : Effect.succeed(narrowed(member, table, reach, query))
+    : Effect.succeed(inReach(member, table, reach, narrowed(member, table, reach, query)))
 }
 
-/** A store that keeps a portal member to their portal's fields. */
+/** The condition on an object's rows the member reaches, or null for all of them (portal-rows.ts). */
+function rowRule(member: PortalMember, objectKey: string): Predicate | null {
+  const cfg = config()
+  return cfg ? rowReach(cfg, member, objectKey) : null
+}
+
+const both = (a: Predicate | undefined, b: Predicate | null): Predicate | undefined =>
+  b === null ? a : a === undefined ? b : and(a, b)
+
+/**
+ * A condition as the member may ask it: one through a relation is about the
+ * records in reach at its other end, so nothing out of reach is learned by
+ * asking whether some related record holds a value.
+ */
+function reachedThrough(member: PortalMember, table: AnyTable, p: Predicate): Predicate {
+  switch (p.op) {
+    case 'and':
+    case 'or':
+      return { ...p, of: p.of.map((part) => reachedThrough(member, table, part)) }
+    case 'not':
+      return { ...p, of: reachedThrough(member, table, p.of) }
+
+    case 'related': {
+      const target = table.relations[p.relation]?.table()
+      const objectKey = target ? objectOf(target) : undefined
+      const where = target && p.where ? reachedThrough(member, target, p.where) : p.where
+      return { ...p, where: objectKey ? both(where, rowRule(member, objectKey)) : where }
+    }
+
+    default:
+      return p
+  }
+}
+
+/** A query or a pick narrowed to the rows in the member's reach. */
+function inReach<Q extends AnyWhich>(
+  member: PortalMember,
+  table: AnyTable,
+  reach: Reach,
+  which: Q,
+): Q {
+  const filter = which.filter && reachedThrough(member, table, which.filter)
+  return { ...which, filter: both(filter, rowRule(member, reach.objectKey)) }
+}
+
+/**
+ * Rows read with their related records, each related record left out (null)
+ * when it is out of the member's reach: one read for each relation brought
+ * back, of the ids the rows point at.
+ */
+const withoutUnreached = (
+  store: Guarded,
+  member: PortalMember,
+  table: AnyTable,
+  include: AnyQuery['include'],
+  rows: RawRow[],
+) =>
+  Effect.gen(function* () {
+    let kept = rows
+
+    for (const name of Object.keys(include ?? {})) {
+      const relation = table.relations[name]
+      const target = relation?.table()
+      const objectKey = target ? objectOf(target) : undefined
+      const rule = objectKey ? rowRule(member, objectKey) : null
+
+      if (!relation || relation.kind !== 'one' || !target || rule === null) {
+        continue
+      }
+
+      const ids = [
+        ...new Set(
+          kept.flatMap((row) => {
+            const id = row[relation.column]
+            return Is.isString(id) ? [id] : []
+          }),
+        ),
+      ]
+
+      const reached =
+        ids.length === 0
+          ? new Set<string>()
+          : new Set(
+              (yield* store.find(target, {
+                filter: and(oneOf('id', ids), rule),
+                select: ['id'],
+              })).flatMap((row) => (Is.isString(row['id']) ? [row['id']] : [])),
+            )
+
+      kept = kept.map((row) => {
+        const id = row[relation.column]
+        return Is.isString(id) && !reached.has(id) && row[name] ? { ...row, [name]: null } : row
+      })
+    }
+
+    return kept
+  })
+
+/**
+ * Refuses a new row out of the member's reach. The record layer sets and
+ * checks it first (portal-access.ts `ownRow`); this is the same rule for code
+ * that reaches the store itself. A relation the reach goes through must lead to
+ * a record whose member field is theirs.
+ */
+const mustOwn = (store: Guarded, member: PortalMember, reach: Reach, values: RawChanges) =>
+  Effect.gen(function* () {
+    const cfg = config()
+    const rule = cfg ? rowReach(cfg, member, reach.objectKey) : null
+
+    if (rule === null) {
+      return undefined
+    }
+
+    const rows = cfg?.portals?.[member.portal]?.objects[reach.objectKey]?.rows
+    const obj = cfg?.objects[reach.objectKey]
+
+    const refused = refuse(
+      `${label(member)} can't make a ${reach.objectKey} record out of their reach`,
+    )
+
+    if (!rows || rows === 'all' || !obj) {
+      return yield* refused
+    }
+
+    if (rows.member !== undefined && rows.through === undefined) {
+      return values[`${rows.member}Id`] === member.id ? undefined : yield* refused
+    }
+
+    if (rows.member !== undefined && rows.through !== undefined) {
+      const via = obj.fields[rows.through]
+
+      const target =
+        via?.type === 'relation' ? cfg.objects[via.to] && objectTables(cfg)[via.to] : undefined
+
+      const id = values[`${rows.through}Id`]
+
+      const found =
+        target && Is.isString(id)
+          ? yield* store
+              .count(target, { where: { id, [`${rows.member}Id`]: member.id } })
+              .pipe(Effect.catchTag('Timeout', () => Effect.succeed(0)))
+          : 0
+
+      if (found === 0) {
+        return yield* refused
+      }
+    }
+
+    const row: RuleRow = values
+
+    const met =
+      conditionsHold(obj, rows.where, row) &&
+      (rows.unless === undefined || !conditionsHold(obj, rows.unless, row))
+
+    return met ? undefined : yield* refused
+  })
+
+/** A portal member's store: their portal's fields, of the rows in their reach. */
 export function portalGuard(store: Guarded): Guarded {
   return {
     ...store,
     find: forMember(store.find, (member, table, query) =>
       isLinks(table)
         ? Effect.succeed([])
-        : Effect.flatMap(reading(member, table, query), (asked) => store.find(table, asked)),
+        : Effect.flatMap(reading(member, table, query), (asked) =>
+            Effect.flatMap(store.find(table, asked), (rows) =>
+              withoutUnreached(store, member, table, asked.include, rows),
+            ),
+          ),
     ),
     first: forMember(store.first, (member, table, query) =>
       isLinks(table)
         ? Effect.succeed(null)
-        : Effect.flatMap(reading(member, table, query), (asked) => store.first(table, asked)),
+        : Effect.flatMap(reading(member, table, query), (asked) =>
+            Effect.flatMap(store.first(table, asked), (row) =>
+              row
+                ? Effect.map(
+                    withoutUnreached(store, member, table, asked.include, [row]),
+                    ([kept]) => kept ?? null,
+                  )
+                : Effect.succeed(null),
+            ),
+          ),
     ),
     count: forMember(store.count, (member, table, which) =>
       isLinks(table)
         ? Effect.succeed(0)
-        : Effect.flatMap(reading(member, table, which), () => store.count(table, which)),
+        : Effect.flatMap(reading(member, table, which), (asked) =>
+            store.count(table, { ...which, filter: asked.filter }),
+          ),
     ),
     countValues: forMember(store.countValues, (member, table, column, which) => {
       if (isLinks(table)) {
@@ -332,8 +519,8 @@ export function portalGuard(store: Guarded): Guarded {
       const reach = reachOf(member, table)
 
       return reach?.columns.read.has(column)
-        ? Effect.flatMap(reading(member, table, which), () =>
-            store.countValues(table, column, which),
+        ? Effect.flatMap(reading(member, table, which), (asked) =>
+            store.countValues(table, column, { ...which, filter: asked.filter }),
           )
         : refuse(`${label(member)} can't read ${reach?.objectKey ?? table.name}.${column}`)
     }),
@@ -348,7 +535,7 @@ export function portalGuard(store: Guarded): Guarded {
 
       return column
         ? refuse(`${label(member)} can't set ${reach.objectKey}.${column}`)
-        : store.insert(table, values)
+        : Effect.andThen(mustOwn(store, member, reach, values), store.insert(table, values))
     }),
     update: forMember(store.update, (member, table, which, changes) => {
       const reach = reachOf(member, table)
@@ -366,7 +553,7 @@ export function portalGuard(store: Guarded): Guarded {
               ? `${label(member)} can't set ${reach.objectKey}.${column}`
               : `${label(member)} can't pick records by ${unread}`,
           )
-        : store.update(table, which, changes)
+        : store.update(table, inReach(member, table, reach, which), changes)
     }),
     remove: forMember(store.remove, (member, table) =>
       refuse(`${label(member)} can't delete from ${table.name}`),
@@ -380,7 +567,7 @@ export function portalGuard(store: Guarded): Guarded {
 
       return !reach || unread
         ? refuse(`${label(member)} can't hold ${unread ?? table.name}`)
-        : store.lock(table, which)
+        : store.lock(table, inReach(member, table, reach, which))
     }),
   }
 }

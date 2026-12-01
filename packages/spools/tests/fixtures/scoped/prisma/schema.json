@@ -1595,8 +1595,22 @@
                   "kind": "scalar"
                 }
               },
+              "answerDigest": {
+                "nullable": true,
+                "type": {
+                  "codecId": "pg/text@1",
+                  "kind": "scalar"
+                }
+              },
               "caller": {
                 "nullable": false,
+                "type": {
+                  "codecId": "pg/text@1",
+                  "kind": "scalar"
+                }
+              },
+              "claim": {
+                "nullable": true,
                 "type": {
                   "codecId": "pg/text@1",
                   "kind": "scalar"
@@ -1688,8 +1702,14 @@
                 "answer": {
                   "column": "answer"
                 },
+                "answerDigest": {
+                  "column": "answer_digest"
+                },
                 "caller": {
                   "column": "caller"
+                },
+                "claim": {
+                  "column": "claim"
                 },
                 "contentType": {
                   "column": "content_type"
@@ -5441,10 +5461,20 @@
                   "dataType": "pg/text",
                   "nullable": true
                 },
+                "answer_digest": {
+                  "codecId": "pg/text@1",
+                  "dataType": "pg/text",
+                  "nullable": true
+                },
                 "caller": {
                   "codecId": "pg/text@1",
                   "dataType": "pg/text",
                   "nullable": false
+                },
+                "claim": {
+                  "codecId": "pg/text@1",
+                  "dataType": "pg/text",
+                  "nullable": true
                 },
                 "content_type": {
                   "codecId": "pg/text@1",
@@ -7293,7 +7323,7 @@
         "kind": "postgres-schema"
       }
     },
-    "storageHash": "6ea6cf69dccbc462184ce50cb9e618019c92daee625a7adb81a36334755597a9"
+    "storageHash": "66a15c0b559bcb4cd283375842455d8bf119e482d2c1584c37a58053b9584960"
   },
   "execution": {
     "executionHash": "571130d7991375dbce3e8b6266c99aa28248fe510f2a545830414a81425ad407",

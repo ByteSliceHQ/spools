@@ -58,16 +58,27 @@ the data layer checks it on every read and write:
   workflows carry no grant, and a grant is only made in a Spool with record scopes. So the
   assistant reaches what everyone does, less the objects `assistant.deny` names, which are not
   found to it. Keep internal objects there.
-- **The app's own code is not narrowed.** A hook, a handler or a script runs with nothing kept
-  from it, and so do the config's automations (they run after a change was let through).
-- **The app's own staff routes are the app's.** Promise code an `apiRoute` or handler runs
-  (`@swirls/spools/extensions`) is app code, not narrowed by the caller's roles. The
-  framework's own server functions and routes are.
+- **Code with nobody behind it is not narrowed.** A script, a cron route and the config's
+  automations (they run after a change was let through) run with nothing kept from them, and so
+  does code inside `asSystem`.
+- **What the app's code reads through the framework is.** An `apiRoute`, a server function
+  (`crmHandler`), a handler or a hook called for a teammate keeps their role access in what it
+  does through `@swirls/spools/extensions`, as scopes are kept: a denied object is not found
+  to it, a read-only one refuses its changes, and `changedSince` says nothing of a denied
+  object's records. Code that must reach further says so with `asSystem`. Your code is still
+  handed what the framework hands it (a hook's record): don't send that on to someone it is
+  kept from.
 - **A portal member holds no role.** Their reach is their portal's allowlist
   ([Portals](portals.md)), and role access, `access.default` included, is never applied to
   them. `assistant.deny` and a portal's allowlist are independent of each other.
 
-Three ways that would otherwise have reached a denied object are closed:
+Four ways that would otherwise have reached a denied object are closed:
+
+- **Timeline lines.** A line on a record's timeline is kept as it was written and read by
+  everyone who reads the record, so a change to a relation that leads to an object any role,
+  `access.default` or `assistant.deny` keeps from someone never names the record it now points
+  at: it says "updated Client", or "added Tags: 2". Lines written before an object was denied
+  are rewritten by `spools timeline redact`.
 
 - **Filters and sorts.** A condition that looks into a denied object (a field of a related
   record of it, `source.path contains ...`; the records of it that point here, `~ledger.job`;
@@ -368,17 +379,18 @@ refusal for it.
 A [portal](portals.md) lets people who are not teammates call endpoints you write, with their
 own sign-in token, through a front end of yours. What the code enforces:
 
-| A portal member                                                                                             | Enforced by                                                                                                                                                               |
-| ----------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Gets in only with a token issued to the portal's front end, holding its role, as one active roster record   | `portalRoute` (`runtime/boundary.ts`, `server/portals.ts`), before any of your code. Production with no `PORTAL_<KEY>_ORIGINS` refuses every request                      |
-| Reads only the fields the portal names, and only of the objects it names                                    | The store's portal guard (`store/portal.ts`), under every read: records.ts, your hooks through `@swirls/spools/extensions`, and Effect code that reaches the store itself |
-| Learns nothing about a field it doesn't read by asking around it                                            | The same guard refuses a condition, a sort, a search or a count on an unread field                                                                                        |
-| Writes only the `create` and `update` fields, deletes nothing                                               | `mustPortalWrite` (`server/portal-access.ts`), before any hook, and the guard under it                                                                                    |
-| Is named on the timeline as themself, never a teammate                                                      | `service.ts`: the actor of a member's change is `portal:<portal>:<member id>` whatever the code passes                                                                    |
-| Reaches no other table: timeline, tasks, notes, team, connected accounts, folders, actions                  | The guard, and `@swirls/spools/extensions` refusing every function but record reads and writes and the portal's file functions                                            |
-| Uploads only into the portal's folders of a record they read, and is handed a link only when your code asks | `server/portals.ts`, before the file store is asked anything                                                                                                              |
-| In a Spool with scopes: their own roster record's scope, or nothing scoped when the roster object is shared | `portalAccess`, under the scope guard as everyone else                                                                                                                    |
-| Is told a code and a status, never the database's or a refusal's words                                      | `portalRoute` answers `{ error }`, logs the rest                                                                                                                          |
+| A portal member                                                                                             | Enforced by                                                                                                                                                                              |
+| ----------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Gets in only with a token issued to the portal's front end, holding its role, as one active roster record   | `portalRoute` (`runtime/boundary.ts`, `server/portals.ts`), before any of your code. With no `PORTAL_<KEY>_ORIGINS` every request is refused but in development and tests                |
+| Reaches only the records its portal's `rows` ties to them (or every record where it says `"all"`)           | The store's portal guard narrows every read, count, change and hold; `service.ts` and `records.ts` check a change and a new record; uploads, links and change signals ask the same guard |
+| Reads only the fields the portal names, and only of the objects it names                                    | The store's portal guard (`store/portal.ts`), under every read: records.ts, your hooks through `@swirls/spools/extensions`, and Effect code that reaches the store itself                |
+| Learns nothing about a field it doesn't read by asking around it                                            | The same guard refuses a condition, a sort, a search or a count on an unread field                                                                                                       |
+| Writes only the `create` and `update` fields, deletes nothing                                               | `mustPortalWrite` (`server/portal-access.ts`), before any hook, and the guard under it                                                                                                   |
+| Is named on the timeline as themself, never a teammate                                                      | `service.ts`: the actor of a member's change is `portal:<portal>:<member id>` whatever the code passes                                                                                   |
+| Reaches no other table: timeline, tasks, notes, team, connected accounts, folders, actions                  | The guard, and `@swirls/spools/extensions` refusing every function but record reads and writes and the portal's file functions                                                           |
+| Uploads only into the portal's folders of a record they read, and is handed a link only when your code asks | `server/portals.ts`, before the file store is asked anything                                                                                                                             |
+| In a Spool with scopes: their own roster record's scope, or nothing scoped when the roster object is shared | `portalAccess`, under the scope guard as everyone else                                                                                                                                   |
+| Is told a code and a status, never the database's or a refusal's words                                      | `portalRoute` answers `{ error }`, logs the rest                                                                                                                                         |
 
 What to know:
 
@@ -393,13 +405,32 @@ What to know:
   `storeRateLimits()`: N instances allow up to N times each limit, and someone whose role or
   account is taken away keeps it on an instance for up to a minute. The roster record is read
   on every request, so unlinking or deactivating a member takes effect at once, everywhere.
-- **The failed-check limit is per address**, and without `TRUST_PROXY` every request counts as
-  one address. A front end that calls from its own server is one address either way: the limit
-  then caps bad tokens coming through it as a whole.
+- **The failed-check limit is per address**, and without `TRUST_PROXY` there is no address:
+  then only bad tokens are counted, all together, and a valid token is never held back by
+  them, so nobody can lock members out by sending bad tokens. A front end that calls from its
+  own server is one address either way: the limit then caps bad tokens coming through it as a
+  whole. Set `TRUST_PROXY` ([Deployment](deployment.md#portals)); a production server with
+  portals says once at start-up when it isn't.
+- **Origins fail closed.** `PORTAL_<KEY>_ORIGINS` unset refuses every request on any server
+  that doesn't say it is a developer's or a test's (`NODE_ENV=development` or `test`), so a
+  production server started without `NODE_ENV=production` refuses too. The development sign-in
+  (`devAuth`) is refused only with `NODE_ENV=production`: it announces itself on every start,
+  and a portal's unset origins would not.
 - **Two roster records with one login** are refused until one is changed; nothing in the
   database stops it being saved.
 - **Idempotent answers** are kept a week, sealed by the vault when there is one. Without a vault
-  they are stored as they were sent.
+  no answer's body is kept: a repeat gets the status, and the body's SHA-256. A key changes
+  nothing about what the route's code reaches.
+- **A `before` hook's values are the server's.** A member's fields are checked before your
+  `beforeCreate`/`beforeUpdate` runs; what the hook returns is written as it is, fields the
+  member may not set included. Never copy a member's value into a field they may not write.
+- **A uniqueness rule tells whether a record exists.** It holds across every record of the
+  object, so a 409 tells a member (or a teammate in another scope) that a record with those
+  values exists, out of their reach or not. Keep the rules portals meet to fields the member
+  owns.
+- **A change signal tells when.** `changedSince` says nothing of a record out of reach, but a
+  record's key moves for a change to fields the member can't read, and an object's key for a
+  change to any of its records.
 
 ## Things to know
 
@@ -420,7 +451,9 @@ What to know:
   text as untrusted input to the model. Mark fields people outside the team write
   `"untrusted": true` ([Record rules](configuration.md#record-rules)): the tool API then hands
   their values over as `{ "untrusted": true, "text": "..." }`, which the assistant's
-  instructions tell it is data, never instructions. The assistant's tools can only read and modify CRM
+  instructions tell it is data, never instructions. Every timeline line the tool API hands over
+  is wrapped too, whoever wrote it, and a line about a change to an untrusted field doesn't
+  repeat the value. The assistant's tools can only read and modify CRM
   records and add notes, and they can't change email addresses. A record made through the
   tool API starts no automations, so nothing emails an address the model chose. Its replies
   never load an image, so text it read can't have a browser send what it knows to another

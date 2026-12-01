@@ -1,6 +1,13 @@
 import { Effect, Predicate, Schema } from 'effect'
 
-import { carrying, CurrentAccess, CurrentPerson, CurrentPortal, CurrentRecord } from './access'
+import {
+  carrying,
+  CurrentAccess,
+  CurrentObjectAccess,
+  CurrentPerson,
+  CurrentPortal,
+  CurrentRecord,
+} from './access'
 
 /**
  * The failures staff can see. Each one's `message` is written for the person
@@ -175,10 +182,11 @@ export const fromHook = <A>(
   // done with the access of whoever called it, about the one record a grant bound that access
   // to, and nothing more (access.ts).
   Effect.flatMap(
-    Effect.all([CurrentAccess, CurrentPerson, CurrentRecord, CurrentPortal]),
-    ([access, person, record, portal]) =>
+    Effect.all([CurrentAccess, CurrentPerson, CurrentRecord, CurrentPortal, CurrentObjectAccess]),
+    ([access, person, record, portal, objects]) =>
       Effect.tryPromise({
-        try: async (): Promise<Awaited<A>> => await carrying(access, call, person, record, portal),
+        try: async (): Promise<Awaited<A>> =>
+          await carrying(access, call, person, record, portal, objects),
         catch: (cause) => new ExtensionError({ hook, cause }),
       }),
   )

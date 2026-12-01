@@ -8,6 +8,7 @@ import { withSecurityHeaders } from './headers'
 import { validateIntegrations } from './integrations'
 import { startMarketing } from './marketing'
 import { validateMarketing } from './marketing-networks'
+import { reportPortalAddresses } from './portals'
 import { runtime } from './runtime/app'
 import { reportScopesWaiting } from './scope-backfill'
 import { reportUnlisted } from './scopes'
@@ -60,6 +61,13 @@ export function serveSpool(start: Handler): Handler {
   schedule('mailbox sync', runtime().runPromise(startSync()))
   // Publish scheduled posts as they fall due (a no-op without `marketing.channels` in the config).
   schedule('marketing', runtime().runPromise(startMarketing()))
+
+  // A Spool with portals whose callers' addresses can't be told apart says so once.
+  void runtime()
+    .runPromise(reportPortalAddresses())
+    .catch((cause: unknown) => {
+      console.error('[server] The portals check did not run', cause)
+    })
 
   // Say when rows are waiting for `spools scopes backfill` (nothing to ask without `scopes`).
   void runtime()

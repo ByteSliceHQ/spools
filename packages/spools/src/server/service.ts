@@ -2,8 +2,18 @@ import { Clock, Effect } from 'effect'
 
 import type { Actor, Hooks } from '../crm/extensions'
 import { fieldLabel } from '../crm/naming'
+import { portalColumns } from '../crm/portals'
+import { deniedBeside } from '../crm/roles'
+import { isUntrustedField } from '../crm/rules'
 import { fireAutomations } from './actions'
-import { mustNotBePortal, mustPortalWrite, portalActor, projectRecord } from './portal-access'
+import {
+  memberReaches,
+  mustNotBePortal,
+  mustPortalWrite,
+  ownRow,
+  portalActor,
+  projectRecord,
+} from './portal-access'
 import { auditTrail, clashOr, readonlyRefusal } from './record-rules'
 import type { CrmRecord, CrmValue, RecordInput } from './records'
 import * as records from './records'
@@ -11,7 +21,9 @@ import { CurrentPortal } from './runtime/access'
 import { fromHook } from './runtime/errors'
 import { mustBeScope, mustWrite, portalBookkeeping } from './scopes'
 import { crmConfig, getObject, objectTable, spool } from './spool'
+import { startsWith } from './store/query'
 import { Store } from './store/store'
+import { Activity } from './store/tables'
 
 /**
  * Record changes with everything that goes with them: extension hooks, the
@@ -55,6 +67,21 @@ const namesOutOfScope = (objectKey: string, to: string): boolean =>
   crmConfig().scopes !== undefined &&
   objectTable(objectKey).scope === undefined &&
   objectTable(to).scope !== undefined
+
+/**
+ * Whether a line on this object's timeline must not name a record of `to`:
+ * someone who reads the record may hold no scope of `to`'s record
+ * (`namesOutOfScope`), or a role, the no-role default or the assistant may
+ * be kept from `to` while reading this object (`deniedBeside`, docs/roles.md#access).
+ * The line then says the field changed, or how many records it gained and
+ * lost, and never which.
+ */
+const namesHidden = (objectKey: string, to: string): boolean =>
+  namesOutOfScope(objectKey, to) || deniedBeside(crmConfig(), objectKey, to)
+
+/** Whether an object's records are titled by words someone outside the team wrote. */
+const titleUntrusted = (objectKey: string): boolean =>
+  isUntrustedField(getObject(objectKey), getObject(objectKey).titleField)
 
 /**
  * What an update changed, one sentence fragment per field ("changed Stage to Won").
@@ -108,11 +135,15 @@ function describeChanges(
       return records.valueText(value)
     }
 
+    // Words someone outside the team wrote (`untrusted`) are not repeated where they would reach
+    // the assistant unmarked: the line says the field changed. So is a related record's title
+    // when that is such words.
     const hideValue =
       field.encrypted ||
       field.type === 'longtext' ||
       field.type === 'user' ||
-      (field.type === 'relation' && namesOutOfScope(objectKey, field.to))
+      isUntrustedField(obj, key) ||
+      (field.type === 'relation' && (namesHidden(objectKey, field.to) || titleUntrusted(field.to)))
 
     const cleared = after === null || after === ''
 
@@ -130,8 +161,10 @@ function describeChanges(
   for (const { field, added, removed } of links) {
     const def = obj.fields[field]
     const label = fieldLabel(field, def)
+
     // On a timeline everyone reads, records only some may see are counted, not named.
-    const counted = def?.type === 'relations' && namesOutOfScope(objectKey, def.to)
+    const counted =
+      def?.type === 'relations' && (namesHidden(objectKey, def.to) || titleUntrusted(def.to))
 
     const said = (options: readonly records.TitleOption[]) =>
       counted ? String(options.length) : titleList(options)
@@ -148,6 +181,54 @@ function describeChanges(
   return changes
 }
 
+/**
+ * Lines written before a relation's target was kept from someone who reads
+ * the timeline (a role's `deny`, `access.default`, `assistant.deny`, or record
+ * scopes) may name its records: "changed Client to Ada Ltd", "added Tags: VIP".
+ * This rewrites each such line as it would be written now ("updated Client",
+ * "added Tags"), across every record, and says how many lines it changed. Run
+ * as the system (`spools timeline redact`), after changing who is denied what.
+ */
+export const redactHiddenTitles = Effect.fn('service.redactHiddenTitles')(function* () {
+  const store = yield* Store
+  let changed = 0
+
+  for (const [objectKey, obj] of Object.entries(crmConfig().objects)) {
+    for (const [key, field] of Object.entries(obj.fields)) {
+      if (
+        (field.type !== 'relation' && field.type !== 'relations') ||
+        !namesHidden(objectKey, field.to)
+      ) {
+        continue
+      }
+
+      const label = fieldLabel(key, field)
+
+      const rewrites =
+        field.type === 'relation'
+          ? [[`changed ${label} to `, `updated ${label}`]]
+          : [
+              [`added ${label}: `, `added ${label}`],
+              [`removed ${label}: `, `removed ${label}`],
+            ]
+
+      for (const [said, now] of rewrites) {
+        if (said === undefined || now === undefined) {
+          continue
+        }
+
+        changed += yield* store.update(
+          Activity,
+          { where: { objectKey, kind: 'change' }, filter: startsWith('summary', said) },
+          { summary: now },
+        )
+      }
+    }
+  }
+
+  return changed
+})
+
 /** How many titles a line on the timeline names before it counts the rest. */
 const TITLES_NAMED = 5
 
@@ -159,7 +240,7 @@ const titleList = (options: readonly records.TitleOption[]): string => {
 
 export const createRecord = Effect.fn('service.createRecord')(function* (
   objectKey: string,
-  values: RecordInput,
+  sent: RecordInput,
   named: Actor,
   options: { summary?: string; automations?: boolean } = {},
 ) {
@@ -167,8 +248,10 @@ export const createRecord = Effect.fn('service.createRecord')(function* (
   // A portal member's change is theirs, whoever the caller named.
   const actor = member ? portalActor(member) : named
 
-  // Before the app's hook: it runs only for a change that can go ahead.
-  yield* mustPortalWrite(objectKey, values, 'create')
+  // Before the app's hook: it runs only for a change that can go ahead. A member's record is made
+  // in their reach (`rows`): the field that says it is theirs is set here, for the hook to see.
+  yield* mustPortalWrite(objectKey, sent, 'create')
+  const values = yield* ownRow(objectKey, sent)
   yield* mustWrite(objectKey, undefined, values)
 
   // A `readonly` field is the server's own (src/crm/rules.ts): whoever a change is put down to
@@ -269,8 +352,14 @@ export const updateRecord = Effect.fn('service.updateRecord')(function* (
   const member = yield* CurrentPortal
   const actor = member ? portalActor(member) : named
 
-  // A portal member's fields are checked before the record is read for them.
+  // A portal member's fields are checked before the record is read for them, and a record out of
+  // their reach (`rows`) is not there.
   yield* mustPortalWrite(objectKey, values, 'update')
+
+  if (member && !(yield* memberReaches(member, objectKey, id))) {
+    return null
+  }
+
   const before = yield* portalBookkeeping(records.getRecord(objectKey, id))
 
   if (!before) {
@@ -279,8 +368,13 @@ export const updateRecord = Effect.fn('service.updateRecord')(function* (
 
   yield* mustWrite(objectKey, before, values)
 
-  // As on create: a `readonly` field is the server's own. A value the record already holds is no change.
-  const refused = actor === null ? null : readonlyRefusal(objectKey, values, before)
+  // As on create: a `readonly` field is the server's own. A value the record already holds is no
+  // change, for someone who reads what it holds: a portal member is not let compare one they can't.
+  const readable = member
+    ? (portalColumns(crmConfig(), member.portal, objectKey)?.read ?? new Set<string>())
+    : null
+
+  const refused = actor === null ? null : readonlyRefusal(objectKey, values, before, readable)
 
   if (refused) {
     return yield* refused
@@ -302,6 +396,11 @@ export const updateRecord = Effect.fn('service.updateRecord')(function* (
           // pipeline) is then checked against what the record really holds, not what it held a moment ago.
           // The records its relations fields are about to link are held with it, all in one order.
           if (!(yield* records.holdRecord(objectKey, id, next))) {
+            return null
+          }
+
+          // Held, and still the member's: it may have left their reach since it was read.
+          if (member && !(yield* memberReaches(member, objectKey, id))) {
             return null
           }
 

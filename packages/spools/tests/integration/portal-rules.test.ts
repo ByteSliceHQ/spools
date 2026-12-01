@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, test } from 'bun:test'
+import { beforeEach, expect, test } from 'bun:test'
 
 import { Effect } from 'effect'
 
@@ -6,11 +6,14 @@ import * as api from '../../src/server/extension-api'
 import { portalRoute } from '../../src/server/handlers'
 import * as records from '../../src/server/records'
 import { apiRoute as effectApiRoute } from '../../src/server/runtime/boundary'
+import { Vault } from '../../src/server/runtime/vault'
 import { asSystem } from '../../src/server/scopes'
 import * as service from '../../src/server/service'
 import { recordKey } from '../../src/server/signals'
+import { spool } from '../../src/server/spool'
 import { runTool } from '../../src/server/tools'
 import { run } from '../../src/testing/run'
+import { describe } from './portal-keys'
 import {
   crewRequest,
   ids,
@@ -96,6 +99,14 @@ describe('a uniqueness rule', () => {
   })
 
   test('an idempotent replay of the refused request is given the same 409', async () => {
+    // Answers are kept with their bodies only when a vault seals them (src/server/idempotency.ts).
+    await installWorld({
+      vault: Vault.layerTest({
+        encrypt: async (text) => `sealed:${Buffer.from(text).toString('base64')}`,
+        decrypt: async (text) => Buffer.from(text.slice(7), 'base64').toString(),
+      }),
+    })
+
     await asCara(() => checkIn())
     const key = `rules-${Date.now()}`
     const body = { attempt: 1 }
@@ -175,6 +186,93 @@ describe('field and record rules hold for a member, who is a person', () => {
     expect((await run(asSystem(records.getRecord('checkins', id))))?.['trail']).toBe(
       'by the office',
     )
+  })
+})
+
+/** Runs `work` with the crew portal reading fewer of an object's fields, as a config could say. */
+async function unread<A>(objectKey: string, fields: readonly string[], work: () => Promise<A>) {
+  const rules = spool().config.portals?.['crew']?.objects[objectKey]
+
+  if (!rules) {
+    throw new Error(`the fixture's crew portal names ${objectKey}`)
+  }
+
+  const was = rules.read
+  rules.read = was.filter((field) => !fields.includes(field))
+
+  try {
+    return await work()
+  } finally {
+    rules.read = was
+  }
+}
+
+describe('what a member is told names nothing they can’t read', () => {
+  test('a lock whose condition they can’t read is described in no detail', async () => {
+    const made = await asCara(() => checkIn())
+    const id = made.body.answer.id
+
+    await run(
+      asSystem(
+        records.updateRecord('checkins', id, { closed: true, out: new Date().toISOString() }),
+      ),
+    )
+
+    const locked = await unread('checkins', ['closed'], () =>
+      asCara(() => api.updateRecord('checkins', id, { hours: 9 }, null)),
+    )
+
+    expect(locked.status).toBe(400)
+    expect(locked.body.message).toBe('This check-in is locked: it can no longer be changed here.')
+  })
+
+  test('an immutable or readonly field they can’t read is never compared with what it holds', async () => {
+    const made = await asCara(() => checkIn())
+    const id = made.body.answer.id
+    const stored = await run(asSystem(records.getRecord('checkins', id)))
+    await run(asSystem(records.updateRecord('checkins', id, { trail: 'T-1' })))
+
+    // Sending what it holds would pass, and so tell them they guessed it: it is refused like any value.
+    const code = await unread('checkins', ['code'], () =>
+      asCara(() => api.updateRecord('checkins', id, { code: stored?.['code'] }, null)),
+    )
+
+    expect(code).toMatchObject({ status: 400, body: { error: 'invalid' } })
+
+    const trail = await unread('checkins', ['trail'], () =>
+      asCara(() => api.updateRecord('checkins', id, { trail: 'T-1' }, null)),
+    )
+
+    expect(trail).toMatchObject({ status: 400, body: { error: 'invalid' } })
+
+    // Readable, the same value is no change, as for a teammate.
+    const same = await asCara(() =>
+      api.updateRecord('checkins', id, { code: stored?.['code'] }, null),
+    )
+
+    expect(same.status).toBe(201)
+  })
+
+  test('a dependent choice refused because of a field they can’t read doesn’t say what it holds', async () => {
+    const stage = spool().config.objects['jobs']?.fields['stage']
+
+    if (stage?.type !== 'select') {
+      throw new Error('the fixture’s jobs have a stage select')
+    }
+
+    const was = { dependsOn: stage.dependsOn, options: stage.options }
+    // Done only for a job whose amount is 999 (Cara's is 12345.67, which she can't read).
+    stage.dependsOn = 'amount'
+    stage.options = stage.options.map((o) => (o.value === 'done' ? { ...o, when: ['999'] } : o))
+
+    try {
+      const refused = await asCara(() => api.updateRecord('jobs', ids.job, { stage: 'done' }, null))
+      expect(refused).toMatchObject({ status: 400, body: { error: 'invalid' } })
+      expect(JSON.stringify(refused.body)).not.toMatch(/12345|Amount/)
+    } finally {
+      stage.dependsOn = was.dependsOn
+      stage.options = was.options
+    }
   })
 })
 

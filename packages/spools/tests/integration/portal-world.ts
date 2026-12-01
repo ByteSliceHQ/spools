@@ -18,6 +18,7 @@ import { createFakeStore } from '../../src/testing/fake-file-store'
 import { installStandIns, run } from '../../src/testing/run'
 import fixture from '../fixtures/portal.config.json' with { type: 'json' }
 import { type FixtureStore, OPENING, openFixtureStore, type RawSql } from '../support/fixture-store'
+import { keyed } from './portal-keys'
 
 /**
  * A Spool with a portal, for the tests in portal-*.test.ts: a fit-out business
@@ -321,11 +322,14 @@ export function crewRequest(
     headers.set('idempotency-key', options.key)
   }
 
-  const method = options.method ?? (options.body === undefined ? 'GET' : 'POST')
-
-  return new Request(`https://crm.fitout.example${path}`, {
-    method,
+  // In a suite's run with keys (portal-keys.ts), sent as a write with a fresh key.
+  const { method, write } = keyed(
+    options.method ?? (options.body === undefined ? 'GET' : 'POST'),
     headers,
-    body: options.body === undefined ? undefined : JSON.stringify(options.body),
-  })
+  )
+
+  const body =
+    options.body === undefined ? (write ? '{}' : undefined) : JSON.stringify(options.body)
+
+  return new Request(`https://crm.fitout.example${path}`, { method, headers, body })
 }

@@ -45,10 +45,16 @@ const send = (
 let keys = 0
 const freshKey = () => `key-${Date.now()}-${++keys}`
 
+/** A vault for the tests: answers are kept with their bodies only when one seals them. */
+const cipher = {
+  encrypt: async (text: string) => `sealed:${Buffer.from(text).toString('base64')}`,
+  decrypt: async (text: string) => Buffer.from(text.slice(7), 'base64').toString(),
+}
+
 beforeEach(async () => {
   runs = 0
   answer = () => Response.json({ ok: true, at: runs }, { status: 201 })
-  await installWorld()
+  await installWorld({ vault: Vault.layerTest(cipher) })
 })
 
 describe('a key', () => {
@@ -195,10 +201,9 @@ describe('a key', () => {
 
   test('a claim left behind by a server that stopped is taken over after a minute', async () => {
     const key = freshKey()
-    const caller = 'portal:crew:'
 
     await db.insert(IdempotentRequest, {
-      caller: `${caller}${(await import('./portal-world')).ids.cara}`,
+      caller: `portal:crew:${(await import('./portal-world')).ids.cara}:${users.cara.id}`,
       endpoint: 'POST /api/crew/log',
       key,
       fingerprint: 'left-behind',
@@ -216,7 +221,7 @@ describe('a key', () => {
   test('an answer past keeping is not given again: the key runs anew, and old answers are swept', async () => {
     const key = freshKey()
     const { ids } = await import('./portal-world')
-    const caller = `portal:crew:${ids.cara}`
+    const caller = `portal:crew:${ids.cara}:${users.cara.id}`
 
     await db.insert(IdempotentRequest, {
       caller,
@@ -354,12 +359,6 @@ describe('copies racing from several servers', () => {
 
 describe('kept answers', () => {
   test('are sealed by the vault, for their own row and caller', async () => {
-    const cipher = {
-      encrypt: async (text: string) => `sealed:${Buffer.from(text).toString('base64')}`,
-      decrypt: async (text: string) => Buffer.from(text.slice(7), 'base64').toString(),
-    }
-
-    await installWorld({ vault: Vault.layerTest(cipher) })
     answer = () => Response.json({ secret: 'kept' }, { status: 201 })
     const key = freshKey()
     await send(key)
@@ -373,7 +372,13 @@ describe('kept answers', () => {
 
     // Moved to another caller (by someone who can write to the database), it opens for nobody.
     const { ids } = await import('./portal-world')
-    await db.update(IdempotentRequest, { where: { key } }, { caller: `portal:crew:${ids.eve}` })
+
+    await db.update(
+      IdempotentRequest,
+      { where: { key } },
+      { caller: `portal:crew:${ids.eve}:${users.eve.id}` },
+    )
+
     const original = console.error
     console.error = () => undefined
 
@@ -383,6 +388,146 @@ describe('kept answers', () => {
     } finally {
       console.error = original
     }
+  })
+})
+
+describe('without a vault', () => {
+  test('no body is kept: a repeat is the status, an empty body and what the body was', async () => {
+    await installWorld()
+    answer = () => Response.json({ secret: 'kept' }, { status: 201 })
+    const key = freshKey()
+    const first = await send(key)
+    const text = await first.text()
+
+    const [row] = await db.find(IdempotentRequest, { where: { key } })
+    expect(row?.answer).toBeNull()
+    expect(row?.sealed).toBe(false)
+    expect(row?.answerDigest).toBe(new Bun.CryptoHasher('sha256').update(text).digest('hex'))
+
+    const again = await send(key)
+    expect(again.status).toBe(201)
+    expect(again.headers.get('idempotent-replayed')).toBe('true')
+    expect(again.headers.get('idempotent-body')).toBe('withheld')
+    expect(again.headers.get('idempotent-body-sha256')).toBe(row?.answerDigest ?? '')
+    expect(await again.text()).toBe('')
+    expect(runs).toBe(1)
+  })
+})
+
+describe('what a key is for', () => {
+  test('the query is part of the endpoint: the same key on ?a=1 and ?a=2 is two requests', async () => {
+    const key = freshKey()
+
+    const at = (query: string) =>
+      write({
+        request: crewRequest(`/api/crew/log?${query}`, { token: tokens.cara, key, body: {} }),
+        params: {},
+      })
+
+    expect((await at('a=1')).headers.get('idempotent-replayed')).toBeNull()
+    expect((await at('a=2')).headers.get('idempotent-replayed')).toBeNull()
+    expect((await at('a=1')).headers.get('idempotent-replayed')).toBe('true')
+    expect(runs).toBe(2)
+  })
+
+  test('the caller is the member and the sign-in both', async () => {
+    const key = freshKey()
+    await send(key)
+    const [row] = await db.find(IdempotentRequest, { where: { key } })
+    const { ids } = await import('./portal-world')
+    expect(row?.caller).toBe(`portal:crew:${ids.cara}:${users.cara.id}`)
+  })
+
+  test('a running claim is renewed, so a slow request is not taken over', async () => {
+    const claim = {
+      caller: 'portal:crew:slow',
+      endpoint: 'POST /slow',
+      key: freshKey(),
+      body: '{}',
+    }
+
+    let finish: () => void = () => undefined
+
+    const held = new Promise<void>((resolve) => {
+      finish = resolve
+    })
+
+    const slow = run(
+      replayable(claim, Effect.promise(() => held).pipe(Effect.as(Response.json({ ok: 'slow' }))), {
+        renewEvery: '20 millis',
+      }),
+    )
+
+    await Bun.sleep(30)
+
+    // As if a minute had passed since it was last renewed.
+    await db.update(
+      IdempotentRequest,
+      { where: { key: claim.key } },
+      { createdAt: new Date(Date.now() - PENDING_MS - 1000) },
+    )
+
+    await Bun.sleep(80)
+    const copy = await run(replayable(claim, Effect.succeed(Response.json({ ok: 'copy' }))))
+    expect(copy.status).toBe(409)
+    expect(await copy.json()).toEqual({ error: 'in_progress' })
+
+    finish()
+    expect(await (await slow).json()).toEqual({ ok: 'slow' })
+  })
+
+  test('a request whose claim was taken over neither answers nor lets go of the new one', async () => {
+    const claim = { caller: 'portal:crew:taken', endpoint: 'POST /t', key: freshKey(), body: '{}' }
+    let finish: () => void = () => undefined
+
+    const held = new Promise<void>((resolve) => {
+      finish = resolve
+    })
+
+    // Never renewed while the test runs: it is the server that stopped.
+    const stalled = run(
+      replayable(
+        claim,
+        Effect.promise(() => held).pipe(Effect.as(Response.json({ ok: 'late' }, { status: 503 }))),
+        { renewEvery: '1 hour' },
+      ),
+    )
+
+    await Bun.sleep(30)
+
+    await db.update(
+      IdempotentRequest,
+      { where: { key: claim.key } },
+      { createdAt: new Date(Date.now() - PENDING_MS - 1000) },
+    )
+
+    let finishNew: () => void = () => undefined
+
+    const newHeld = new Promise<void>((resolve) => {
+      finishNew = resolve
+    })
+
+    const taken = run(
+      replayable(
+        claim,
+        Effect.promise(() => newHeld).pipe(
+          Effect.as(Response.json({ ok: 'new' }, { status: 201 })),
+        ),
+      ),
+    )
+
+    await Bun.sleep(30)
+
+    // The first one ends with a failure, which lets go of its key: of its own claim, which is gone.
+    finish()
+    expect((await stalled).status).toBe(503)
+    expect(await db.find(IdempotentRequest, { where: { key: claim.key } })).toHaveLength(1)
+
+    finishNew()
+    expect((await taken).status).toBe(201)
+
+    const [row] = await db.find(IdempotentRequest, { where: { key: claim.key } })
+    expect(row?.status).toBe(201)
   })
 })
 

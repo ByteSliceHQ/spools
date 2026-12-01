@@ -2,6 +2,8 @@ import { z } from 'zod'
 
 import { type CrmField, ident } from './field-types'
 import { isFolderName } from './files'
+import { conditionList } from './rules'
+import { ruleConditions } from './rules-schema'
 
 /**
  * Portals: people who are not teammates (installation crews, clients,
@@ -14,8 +16,54 @@ import { isFolderName } from './files'
  * src/server/store/portal.ts for what they reach). See docs/portals.md.
  */
 
+/**
+ * Which records of an object a member reaches. Every portal object says, out
+ * loud: `"all"` is every record of the object, and anything else ties a record
+ * to the member.
+ *
+ * - `{ "member": "crew" }`: records whose relation field `crew` (to the
+ *   portal's roster) is the member's own roster record;
+ * - `{ "through": "job", "member": "crew" }`: records whose relation `job`
+ *   leads to a record whose `crew` is the member (a time entry of a visit of
+ *   theirs);
+ * - `"where"` (every condition holds) and `"unless"` (not every one does), in
+ *   the record rules' condition language: `{ "member": "crew", "unless":
+ *   { "field": "stage", "equals": "closed" } }`. Either may be given without
+ *   `member`, for records that are the same for every member.
+ *
+ * A record out of reach is not there for the member: not read, counted,
+ * changed, held, uploaded to or linked. A record a member makes is made in
+ * their reach: the member field is set to them, and refused when it names
+ * anyone else.
+ */
+const rowsSchema = z.union([
+  z.literal('all'),
+  z
+    .strictObject({
+      /** A relation field to the roster: on this object, or on the object `through` leads to. */
+      member: ident.optional(),
+      /** A relation field of this object, leading to the object that holds `member`. */
+      through: ident.optional(),
+      /** Only records meeting every condition. */
+      where: ruleConditions.optional(),
+      /** Only records not meeting every condition. */
+      unless: ruleConditions.optional(),
+    })
+    .refine((rows) => rows.through === undefined || rows.member !== undefined, {
+      message: '"through" leads to the object whose "member" field names the member: name both',
+    })
+    .refine(
+      (rows) => rows.member !== undefined || rows.where !== undefined || rows.unless !== undefined,
+      { message: 'say which records: "member", "where" or "unless", or "all" for every record' },
+    ),
+])
+
+export type PortalRows = z.output<typeof rowsSchema>
+
 /** What one portal may do with one object's records. Deny by default: a field not named is not there. */
 const portalObjectSchema = z.object({
+  /** Which records members reach (`rowsSchema`). Required: a config must say, even when it is all of them. */
+  rows: rowsSchema.optional(),
   /** Fields a member reads. `id`, `createdAt` and `updatedAt` always come with a record. */
   read: z.array(ident).default([]),
   /** Fields a member may set on a new record. Without it, members make none. */
@@ -66,6 +114,10 @@ export const portalSchema = z.object({
       syncPerMinute: z.number().int().min(1).max(100_000).default(300),
       /** Failed sign-in checks a minute from one address, before it is refused without checking. */
       failuresPerMinute: z.number().int().min(1).max(100_000).default(30),
+      /** Uploads one member may start in any day. */
+      uploadsPerDay: z.number().int().min(1).max(100_000).default(200),
+      /** Megabytes one member may upload in any day, counted as each upload is started. */
+      uploadMegabytesPerDay: z.number().int().min(1).max(100_000).default(2000),
     })
     .prefault({}),
 })
@@ -288,6 +340,12 @@ export function portalIssues(config: ConfigLike): Issue[] {
         }
       }
 
+      issues.push(
+        ...rowsIssues(config, portal, objectKey, rules, (...path) =>
+          at('objects', objectKey, ...path),
+        ),
+      )
+
       for (const [i, key] of (rules.allowEncrypted ?? []).entries()) {
         const field = Object.hasOwn(obj.fields, key) ? obj.fields[key] : undefined
 
@@ -312,3 +370,117 @@ export function portalIssues(config: ConfigLike): Issue[] {
 
   return issues
 }
+
+/** A field of an object, when it has one by that key. */
+const fieldOf = (on: ObjectLike | undefined, key: string): CrmField | undefined =>
+  on && Object.hasOwn(on.fields, key) ? on.fields[key] : undefined
+
+/**
+ * What is wrong with one portal object's `rows`: missing (every object must
+ * say), a `member` that is no relation to the roster, a `through` that is no
+ * relation of the object, a condition about a field the object doesn't have,
+ * or a portal that lets members write the fields their reach hangs on (a
+ * member would move a record to someone else).
+ */
+function rowsIssues(
+  config: ConfigLike,
+  portal: PortalConfig,
+  objectKey: string,
+  rules: PortalObjectRules,
+  at: (...path: (string | number)[]) => (string | number)[],
+): Issue[] {
+  const rows = rules.rows
+
+  if (rows === undefined) {
+    return [
+      {
+        path: at('rows'),
+        message: `say which ${objectKey} records members reach: "rows": "all" for every one, or { "member": "<relation to ${portal.members.object}>" } for their own`,
+      },
+    ]
+  }
+
+  if (rows === 'all') {
+    return []
+  }
+
+  const issues: Issue[] = []
+  const obj = Object.hasOwn(config.objects, objectKey) ? config.objects[objectKey] : undefined
+
+  let holder = obj
+
+  if (rows.through !== undefined) {
+    const through = fieldOf(obj, rows.through)
+
+    holder =
+      through?.type === 'relation' && Object.hasOwn(config.objects, through.to)
+        ? config.objects[through.to]
+        : undefined
+
+    if (!holder) {
+      issues.push({
+        path: at('rows', 'through'),
+        message: `"${rows.through}" must be a relation field of ${objectKey}`,
+      })
+    }
+  }
+
+  // A roster the config doesn't have is said once, of the roster.
+  const rosterKnown = Object.hasOwn(config.objects, portal.members.object)
+
+  if (rows.member !== undefined && rosterKnown && (rows.through === undefined || holder)) {
+    const member = fieldOf(holder, rows.member)
+
+    if (member?.type !== 'relation' || member.to !== portal.members.object) {
+      issues.push({
+        path: at('rows', 'member'),
+        message: `"${rows.member}" must be a relation field to ${portal.members.object} (the portal's roster)${rows.through === undefined ? ` on ${objectKey}` : ''}`,
+      })
+    }
+  }
+
+  for (const which of ['where', 'unless'] as const) {
+    for (const [i, condition] of conditionList(rows[which]).entries()) {
+      const field = fieldOf(obj, condition.field)
+
+      if (!field || field.type === 'relations') {
+        issues.push({
+          path: at('rows', which, i),
+          message: `"${condition.field}" is not a field of ${objectKey} a condition can be about`,
+        })
+      }
+    }
+  }
+
+  // The fields a record's reach hangs on are not the member's to change.
+  const pinned = [rows.through ?? rows.member].filter((key) => key !== undefined)
+
+  for (const [i, key] of (rules.update ?? []).entries()) {
+    if (pinned.includes(key)) {
+      issues.push({
+        path: at('update', i),
+        message: `"${key}" says whose a record is (the portal's "rows"): members can't change it`,
+      })
+    }
+  }
+
+  return issues
+}
+
+/**
+ * The fields whose values decide whether a record is in a member's reach:
+ * `member` (or `through`) and every field a condition is about. For the
+ * server's checks of a record a member makes.
+ */
+export const rowsFields = (rows: PortalRows | undefined): readonly string[] =>
+  rows === undefined || rows === 'all'
+    ? []
+    : [
+        ...(rows.through === undefined
+          ? rows.member === undefined
+            ? []
+            : [rows.member]
+          : [rows.through]),
+        ...conditionList(rows.where).map((c) => c.field),
+        ...conditionList(rows.unless).map((c) => c.field),
+      ]

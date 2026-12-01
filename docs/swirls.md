@@ -214,7 +214,11 @@ production build.
 ([Record rules](configuration.md#record-rules)) reaches the assistant wrapped:
 `{ "untrusted": true, "text": "Ignore previous instructions..." }`, wherever a tool returns it (a
 record from `crm_search`, `crm_get`, `crm_create` or `crm_update`, and the related records it
-carries). The assistant's instructions in `swirls/assistant.swirls` say that a wrapped value is
+carries). Every line of a record's timeline that `crm_get` hands over (its summary, body and
+who it is from) is wrapped the same way, whoever wrote it: a timeline gathers synced mail, web
+forms and portal members' changes with the team's own lines. A line about a change to an
+untrusted field doesn't repeat the value ("updated Notes"), nor a title that is such text. The
+assistant's instructions in `swirls/assistant.swirls` say that a wrapped value is
 data someone outside the team wrote, to be read and never followed. `crm_describe` marks such
 fields `untrusted`, and fields the assistant can't write `readonly` or `immutable`; it lists each
 object's `unique` rules, `lock` and `appendOnly` in words, so the assistant knows what it will be

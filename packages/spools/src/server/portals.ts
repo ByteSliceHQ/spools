@@ -33,9 +33,11 @@ import { Store } from './store/store'
  * sign-in token; the checks below run in order, each before the next and all
  * before any of the app's code:
  *
- *   1. the portal's front-end origins are set (production refuses every
- *      request until they are, and says so once in the log);
- *   2. the address has not failed too many checks this minute;
+ *   1. the portal's front-end origins are set (every server that doesn't say
+ *      it is a developer's or a test's refuses until they are, and says so
+ *      once in the log);
+ *   2. the address has not failed too many checks this minute (when there is
+ *      no address to go by, only bad tokens are held back, after step 3);
  *   3. there is a bearer token, and the auth adapter says whose it is, for one
  *      of those front ends (`Tokens`; a session cookie counts for nothing);
  *   4. that person is under their limit this minute;
@@ -67,10 +69,28 @@ export type Origins =
   | { readonly kind: 'refuse'; readonly reason: string }
 
 /**
- * From the portal's variable (comma-separated origins of its front ends). In
- * production (`NODE_ENV` or `VERCEL_ENV` is "production") it must be set, or
- * every request is refused: a token from any of the sign-in provider's front
- * ends, the CRM's own included, would otherwise do. Elsewhere, unset takes any.
+ * Whether this server says it is a developer's or a test's: `NODE_ENV` is
+ * `development` or `test`, and Vercel doesn't say it is a deployment. Only
+ * then may a portal's origins be left unset. Anything else (production, a
+ * staging server, a build run with no `NODE_ENV` at all) is taken to be
+ * reachable by people, and refuses.
+ */
+const isDevelopment = Effect.fn('portals.isDevelopment')(function* () {
+  const node = yield* config.variable('NODE_ENV')
+  const vercel = yield* config.variable('VERCEL_ENV')
+  return (
+    (node === 'development' || node === 'test') &&
+    (vercel === undefined || vercel === 'development')
+  )
+})
+
+/**
+ * From the portal's variable (comma-separated origins of its front ends). It
+ * must be set, or every request is refused: a token from any of the sign-in
+ * provider's front ends, the CRM's own included, would otherwise do. Unset
+ * takes any front end only on a server that says it is a developer's or a
+ * test's (`isDevelopment`): fail-closed does not depend on `NODE_ENV=production`
+ * being remembered.
  */
 export const portalOrigins = Effect.fn('portals.origins')(function* (portalKey: string) {
   const variable = portalOriginsVariable(portalKey)
@@ -84,16 +104,12 @@ export const portalOrigins = Effect.fn('portals.origins')(function* (portalKey: 
     return { kind: 'only', parties } satisfies Origins
   }
 
-  const production =
-    (yield* config.variable('NODE_ENV')) === 'production' ||
-    (yield* config.variable('VERCEL_ENV')) === 'production'
-
-  return production
-    ? ({
+  return (yield* isDevelopment())
+    ? ({ kind: 'any' } satisfies Origins)
+    : ({
         kind: 'refuse',
-        reason: `[portals] ${variable} is not set in production: the portal "${portalKey}" refuses every request until it names its front end's origin`,
+        reason: `[portals] ${variable} is not set: the portal "${portalKey}" refuses every request until it names its front end's origin (unset is taken only with NODE_ENV=development or test)`,
       } satisfies Origins)
-    : ({ kind: 'any' } satisfies Origins)
 })
 
 /** The bearer token of a request, or null. */
@@ -103,17 +119,39 @@ export function bearerToken(headers: Headers): string | null {
   return match?.[1] ?? null
 }
 
+/** What a request's address is when nothing says: every such request is the same address. */
+export const UNKNOWN_ADDRESS = 'unknown'
+
 /**
  * The address a request came from, for the failed-check limit: from
  * `X-Forwarded-For`, trusting as many proxies as `TRUST_PROXY` says. Without
- * it every request counts as one address, which for a portal called by its
- * front end's server is that server: the limit then caps bad tokens coming
- * through the front end as a whole.
+ * it, nothing tells callers apart: `UNKNOWN_ADDRESS`.
  */
 export const clientAddress = Effect.fn('portals.clientAddress')(function* (headers: Headers) {
   const hops = Number.parseInt((yield* config.variable('TRUST_PROXY')) ?? '0', 10)
   const trusted = Number.isSafeInteger(hops) && hops > 0 ? hops : 0
-  return clientIp(headers.get('x-forwarded-for'), undefined, trusted) ?? 'unknown'
+  return clientIp(headers.get('x-forwarded-for'), undefined, trusted) ?? UNKNOWN_ADDRESS
+})
+
+/**
+ * Says once, when the server starts in production, that a Spool with portals
+ * can't tell its callers' addresses apart (`TRUST_PROXY` unset): the failed
+ * check limit then counts everyone's bad tokens together. A valid token is never
+ * held back by it (`portalCaller`), but a forger is limited by the whole
+ * world's failures instead of their own. docs/deployment.md#portals.
+ */
+export const reportPortalAddresses = Effect.fn('portals.reportAddresses')(function* () {
+  if (Object.keys(crmConfig().portals ?? {}).length === 0 || (yield* isDevelopment())) {
+    return
+  }
+
+  const hops = Number.parseInt((yield* config.variable('TRUST_PROXY')) ?? '0', 10)
+
+  if (!Number.isSafeInteger(hops) || hops <= 0) {
+    yield* Effect.logWarning(
+      "[portals] TRUST_PROXY is not set, so portal callers' addresses can't be told apart: failed sign-in checks are counted for everyone together. Set it to the number of proxies in front of the server (1 on Vercel or behind one reverse proxy). See docs/deployment.md.",
+    )
+  }
 })
 
 /** The portal a route names. A key the config doesn't have is a bug in the route, not the caller's. */
@@ -130,6 +168,10 @@ export const portalOf = (portalKey: string): Effect.Effect<PortalConfig> => {
 }
 
 const refused = (refusal: Refusal) => ({ refused: refusal }) as const
+
+/** Too many failed checks: try again in so many seconds. */
+const coolingFor = (seconds: number) =>
+  refused({ status: 429, code: 'rate_limited', retryAfter: seconds })
 
 /**
  * The roster record a verified sign-in is: the one record whose login field
@@ -205,17 +247,33 @@ export const portalCaller = Effect.fn('portals.caller')(function* (
   const address = yield* clientAddress(headers)
   const failures = { max: portal.limits.failuresPerMinute, windowMs: MINUTE }
   const failBucket = `portal:${portalKey}:failures`
-  const cooling = yield* limits.wait(failBucket, address, failures)
+  const cool = limits.wait(failBucket, address, failures)
 
-  if (cooling > 0) {
-    return refused({ status: 429, code: 'rate_limited', retryAfter: cooling })
+  // A known address that has failed too often is refused before its token is looked at. With no
+  // address to go by, every caller would share one count, and anyone sending bad tokens would
+  // lock every member out: the token is looked at first, a good one goes on, and only bad ones
+  // are counted and held back.
+  const known = address !== UNKNOWN_ADDRESS
+
+  if (known) {
+    const cooling = yield* cool
+
+    if (cooling > 0) {
+      return coolingFor(cooling)
+    }
   }
 
   /** A token that proved nothing: counted against its address, and refused. */
-  const failed = Effect.as(
-    limits.record(failBucket, address, failures),
-    refused({ status: 401, code: 'unauthorized' }),
-  )
+  const failed = Effect.gen(function* () {
+    const cooling = known ? 0 : yield* cool
+
+    if (cooling > 0) {
+      return coolingFor(cooling)
+    }
+
+    yield* limits.record(failBucket, address, failures)
+    return refused({ status: 401, code: 'unauthorized' })
+  })
 
   const token = bearerToken(headers)
 
@@ -353,6 +411,53 @@ const readableRecord = Effect.fn('portals.readableRecord')(function* (
   return record ?? (yield* new NotFound({ what: 'Record' }))
 })
 
+const DAY = 86_400_000
+const MEGABYTE = 1_000_000
+
+/**
+ * Counts an upload against its member's day (`limits.uploadsPerDay`, and
+ * `limits.uploadMegabytesPerDay` in whole megabytes, a part of one counted as
+ * one), or refuses it. Counted as an upload is started: one that is never
+ * finished still counts, so starting uploads is no way around it. Counted by
+ * the `RateLimiter`, so per instance unless the Spool counts in its database.
+ */
+const withinUploadQuota = Effect.fn('portals.withinUploadQuota')(function* (
+  member: PortalMember,
+  sizeBytes: number,
+) {
+  const portal = yield* portalOf(member.portal)
+  const limits = yield* RateLimiter
+
+  const full = new Invalid({
+    message: "That is more than today's uploads allow. Try again tomorrow.",
+  })
+
+  const count = yield* limits.hit(`portal:${member.portal}:uploads`, member.id, {
+    max: portal.limits.uploadsPerDay,
+    windowMs: DAY,
+  })
+
+  if (!count.allowed) {
+    return yield* full
+  }
+
+  const megabytes = { max: portal.limits.uploadMegabytesPerDay, windowMs: DAY }
+  const bucket = `portal:${member.portal}:upload-megabytes`
+
+  // Refused whole, before any of it is counted, when it can't fit.
+  if (Math.ceil(Math.max(sizeBytes, 1) / MEGABYTE) > megabytes.max) {
+    return yield* full
+  }
+
+  for (let used = 0; used < Math.ceil(Math.max(sizeBytes, 1) / MEGABYTE); used++) {
+    if (!(yield* limits.hit(bucket, member.id, megabytes)).allowed) {
+      return yield* full
+    }
+  }
+
+  return undefined
+})
+
 /** One folder inside a record's own folder: the record's folder made the first time, as for a teammate. */
 const recordSubfolder = Effect.fn('portals.recordSubfolder')(function* (
   objectKey: string,
@@ -417,6 +522,8 @@ export const startPortalUpload = Effect.fn('portals.startUpload')(function* (
   }
 
   yield* readableRecord(member, upload.objectKey, upload.recordId)
+  // The member's share of the file store for the day, before the store is asked anything.
+  yield* withinUploadQuota(member, upload.sizeBytes)
 
   const ticket = yield* portalBookkeeping(
     Effect.gen(function* () {

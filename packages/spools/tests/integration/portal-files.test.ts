@@ -1,10 +1,12 @@
-import { beforeEach, describe, expect, test } from 'bun:test'
+import { beforeEach, expect, test } from 'bun:test'
 
 import * as api from '../../src/server/extension-api'
 import { portalRoute } from '../../src/server/handlers'
 import * as records from '../../src/server/records'
 import { asSystem } from '../../src/server/scopes'
+import { spool } from '../../src/server/spool'
 import { run } from '../../src/testing/run'
+import { describe } from './portal-keys'
 import { crewRequest, drive, ids, installWorld, portalWorld, tokens } from './portal-world'
 
 // A crew member adds a photo to a job's Photos folder: through the file store
@@ -115,6 +117,43 @@ describe('an upload', () => {
     }
 
     expect(drive.calls.length).toBe(before)
+  })
+
+  test('past the member’s uploads or megabytes for the day is refused, before the store is asked', async () => {
+    const limits = spool().config.portals?.['crew']?.limits
+
+    if (!limits) {
+      throw new Error('the fixture has a crew portal')
+    }
+
+    const was = { ...limits }
+    limits.uploadsPerDay = 2
+    limits.uploadMegabytesPerDay = 3
+
+    try {
+      const start = (overrides: Partial<api.PortalUpload>) =>
+        as(tokens.cara, () => api.startPortalUpload(photo(overrides), rules))
+
+      expect((await start({ name: 'q1.jpg' })).status).toBe(200)
+      // 2.5 MB counts as three megabytes, and the first upload has used one of the three.
+      const before = drive.calls.length
+      const big = await start({ name: 'q2.jpg', sizeBytes: 2_500_000 })
+      expect(big.status).toBe(400)
+      expect(drive.calls.length).toBe(before)
+
+      expect((await start({ name: 'q3.jpg' })).status).toBe(400)
+
+      // Another member's day is their own.
+      expect(
+        (
+          await as(tokens.eve, () =>
+            api.startPortalUpload(photo({ recordId: ids.otherJob }), rules),
+          )
+        ).status,
+      ).not.toBe(400)
+    } finally {
+      Object.assign(limits, was)
+    }
   })
 
   test('outside a portal route is refused: these are for members only', async () => {
