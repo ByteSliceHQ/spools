@@ -180,6 +180,35 @@ may. Never hand what it reads to the member as it is. The framework's own bookke
 timeline line, reading the record back for your hooks, a record's folder for an upload) uses
 `portalBookkeeping`, which lifts the fields and keeps the member's scope.
 
+### Record rules, role access and live updates
+
+- **A member is a person.** An object's [record rules](configuration.md#record-rules) hold for
+  their writes as for a teammate's: an `immutable` field keeps what it was made with, a
+  `readonly` field is refused from them even when the portal names it in `create` or `update`
+  (your hook's values and `asSystem` may still set it), a `lock` and `appendOnly` refuse their
+  changes, and an `audit` trail names them. A refusal is `invalid` with its words.
+- **A uniqueness rule's refusal is 409.** `{ "error": "conflict", "rule": "oneOpenVisit",
+  "message": "You are already checked in on this job." }`: the rule's name and the config's
+  message (or one made from field labels), never a table's, a column's or the database's words,
+  also when your promise code let the refusal through. It is the answer kept for an
+  `Idempotency-Key`, so a repeat is given the same 409.
+- **Role access is for teammates.** A member holds no [role](roles.md#access): their reach is
+  the portal's allowlist, and `access.default` ("no role") is never taken to be theirs. A
+  portal reading an object `assistant.deny` keeps from the assistant still reads it, and the
+  other way round.
+- **Live updates.** `changedSince(keys, token)` from `@swirls/spools/extensions` works in a
+  portal route: up to ten keys, `"jobs"` or `"jobs:<id>"`, and the token the last answer gave.
+  A key of an object the portal reads nothing of, or of a record the member can't read, says
+  nothing (its stamp is `-`, and it never changes), so a front end can poll its member's jobs
+  and refresh when one moves.
+
+```ts
+export const crewPulse = portalRoute('crew', 'crew.pulse', async ({ request }) => {
+  const { keys, token } = await request.json()
+  return Response.json(await changedSince(keys, token))
+})
+```
+
 ### With record scopes
 
 A member holds the scope of their own roster record, to read and write within the portal's

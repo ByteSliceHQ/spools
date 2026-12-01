@@ -133,6 +133,15 @@ does the same, so the schema and the server always agree.
 - **The whole is checked.** The config with every module's part in it is checked against the
   contract, as `crm.config.json` alone was: a module's relation may point at the app's object,
   and the app's role may hide a module's object.
+- **Record rules, role access and live updates come along.** A module's objects carry `unique`,
+  `lock`, `appendOnly` and `signals`, its fields (its own, and those it adds to others' objects)
+  `immutable`, `readonly`, `audit` and `untrusted`, and its roles `access`
+  ([Record rules](configuration.md#record-rules), [Roles](roles.md#access)). It may add
+  uniqueness rules to an object it doesn't own, over its fields or the object's own, with
+  `extend.<object>.unique`: a rule of a name another contributor's rule on that object has is
+  refused, naming both (`objects.<object>.unique.<name>`). `assistant: { deny: [...] }` adds
+  objects to those the tool API never reaches, beside the app's. `spools rules` checks the
+  composed config's rules, and `spools modules` lists what each module adds of them.
 
 ## Hooks compose
 
@@ -336,6 +345,11 @@ const decisions = await moduleTables.find(Decisions, {
 while the Spool uses that module. A private table has no record scope: in a Spool with
 [record scopes](security.md#record-scopes) it is shared, as an adapter's tables are. Under a grant
 made for one record it is reachable, as a connection's token is: it holds no record.
+
+Record rules, role access and change signals are about CRM records, and a private table holds
+none: no `unique` rule, lock or audit of the config reaches it (give it a `unique` of its own,
+as a system table has), no role's `access` narrows it, and writing to it touches no change
+mark. Its own unique index refuses a row as the database does, not as a `Conflict`.
 
 ### The browser half
 
