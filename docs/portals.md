@@ -256,6 +256,13 @@ may. Never hand what it reads to the member as it is. The framework's own bookke
 timeline line, reading the record back for your hooks, a record's folder for an upload) uses
 `portalBookkeeping`, which lifts the fields and keeps the member's scope.
 
+Your code never runs inside that bookkeeping. One check stands before every piece of your code
+the framework runs in a member's request (a route's work, a hook, a handler, a callback such as
+a record folder's location): the member must still be the current one, unless the code is inside
+a lift asked for by name, your `asSystem` or the config's automations. If not, the request fails
+as a server error and your code does not run (`appCodeMayRun` in `server/runtime/access.ts`).
+The framework's own portal tests check it never trips, with and without an `Idempotency-Key`.
+
 ### Record rules, role access and live updates
 
 - **A member is a person.** An object's [record rules](configuration.md#record-rules) hold for

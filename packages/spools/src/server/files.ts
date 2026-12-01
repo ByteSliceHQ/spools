@@ -7,7 +7,7 @@ import { LIBRARY_LABEL, MAX_UPLOAD_BYTES, safeName } from '../crm/files'
 import { EVERY_SCOPE, type ScopeAccess } from '../crm/scopes'
 import { hiddenObjects, mustSee } from './object-access'
 import { addActivity, getRecord, valueText } from './records'
-import { CurrentAccess } from './runtime/access'
+import { asRequestMember, CurrentAccess } from './runtime/access'
 import { FilesError, fromHook, NotFound, type StaffError } from './runtime/errors'
 import { type FileChange, FileStore, type FolderChange, type StoredFolder } from './runtime/files'
 import { asSystem, hungScope, mustWrite, recordScope, scopesOn } from './scopes'
@@ -801,8 +801,10 @@ const plannedPath = Effect.fn('files.plannedPath')(function* (
     return yield* fail('That record no longer exists.')
   }
 
-  const custom = yield* fromHook('files.location', () =>
-    spool().extensions.files?.location?.({ objectKey, record }),
+  // The app's code: in a portal member's request it runs as the member, as their hooks do, even
+  // when the folder is being made as the framework's bookkeeping (access.ts `asRequestMember`).
+  const custom = yield* asRequestMember(
+    fromHook('files.location', () => spool().extensions.files?.location?.({ objectKey, record })),
   )
 
   const chosen = custom ? cleanPath(custom) : ''

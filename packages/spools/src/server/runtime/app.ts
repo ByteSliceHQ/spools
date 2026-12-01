@@ -10,15 +10,19 @@ import { type Store, storeLayer } from '../store/store'
 import { Users } from '../users'
 import {
   carriedAccess,
+  carriedLift,
   carriedObjectAccess,
   carriedPerson,
   carriedPortal,
+  carriedPortalRequest,
   carriedRecord,
   CurrentAccess,
   CurrentObjectAccess,
   CurrentPerson,
   CurrentPortal,
   CurrentRecord,
+  NamedLift,
+  PortalRequest,
 } from './access'
 import { Agents } from './agents'
 import type { Auth } from './auth'
@@ -172,8 +176,12 @@ export function runServer<A, E>(program: Effect.Effect<A, E, AppServices>): Prom
   const portal = carriedPortal()
   // Called for a teammate, it keeps to what their roles let them reach (object-access.ts).
   const objects = carriedObjectAccess()
+  // The portal member the request began as, and the lift asked for by name, for the guard on the
+  // app's code it may call in turn (`appCodeMayRun` in access.ts).
+  const request = carriedPortalRequest()
+  const lift = carriedLift()
   return runtime().runPromise(
-    access || portal || objects
+    access || portal || objects || request || lift
       ? program.pipe(
           Effect.provideService(CurrentAccess, access),
           Effect.provideService(CurrentPerson, carriedPerson()),
@@ -181,6 +189,8 @@ export function runServer<A, E>(program: Effect.Effect<A, E, AppServices>): Prom
           Effect.provideService(CurrentRecord, carriedRecord()),
           Effect.provideService(CurrentPortal, portal),
           Effect.provideService(CurrentObjectAccess, objects),
+          Effect.provideService(PortalRequest, request),
+          Effect.provideService(NamedLift, lift),
         )
       : program,
   )

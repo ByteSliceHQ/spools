@@ -25,6 +25,7 @@ import {
   CurrentPerson,
   CurrentPortal,
   CurrentRecord,
+  NamedLift,
   PortalWriter,
 } from './runtime/access'
 import * as config from './runtime/config'
@@ -402,6 +403,8 @@ export const asSystem = <A, E, R>(program: Effect.Effect<A, E, R>): Effect.Effec
       Effect.provideService(CurrentPortal, null),
       Effect.provideService(PortalWriter, null),
       Effect.provideService(CurrentObjectAccess, null),
+      // Asked for by name: the app's code may run inside it (access.ts `appCodeMayRun`).
+      Effect.provideService(NamedLift, 'system'),
     ),
   )
 
@@ -441,7 +444,11 @@ export const portalBookkeeping = <A, E, R>(
 export const automationsAsServer = <A, E, R>(
   program: Effect.Effect<A, E, R>,
 ): Effect.Effect<A, E, R> =>
-  Effect.provideService(Effect.provideService(program, CurrentPortal, null), PortalWriter, null)
+  program.pipe(
+    Effect.provideService(CurrentPortal, null),
+    Effect.provideService(PortalWriter, null),
+    Effect.provideService(NamedLift, 'automations'),
+  )
 
 /** What a person may reach, working in `wanted`: from what `Scopes` says they hold and the config's roles. */
 export const accessOf = Effect.fn('scopes.accessOf')(function* (

@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe as bunDescribe } from 'bun:test'
+import { afterEach, beforeEach, describe as bunDescribe, expect } from 'bun:test'
 
 /**
  * Every portal suite (reach, guard, rules, scopes, files) runs twice: once as
@@ -44,17 +44,26 @@ export function keyed(
   return { method: method === 'GET' || method === 'HEAD' ? 'POST' : method, write: true }
 }
 
-/** `describe`, once for each mode. */
+/**
+ * `describe`, once for each mode. In both, the guard on the app's code
+ * (`appCodeMayRun` in src/server/runtime/access.ts) must never trip: a test
+ * whose request ran, or tried to run, the app's code with a member's portal
+ * lifted outside a named lift fails here, whatever its own answer looked like.
+ */
 export function describe(name: string, body: () => void): void {
   for (const each of MODES) {
     bunDescribe(`${name} (${each})`, () => {
       beforeEach(() => {
         mode = each
+        globalThis.spoolsPortalGuardTrips = []
       })
 
       // Nothing outside the matrix is sent with a key it didn't ask for.
       afterEach(() => {
         mode = 'without a key'
+        const trips = globalThis.spoolsPortalGuardTrips ?? []
+        globalThis.spoolsPortalGuardTrips = undefined
+        expect(trips).toEqual([])
       })
 
       body()

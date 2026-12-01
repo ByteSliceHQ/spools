@@ -1,6 +1,6 @@
 import { AsyncLocalStorage } from 'node:async_hooks'
 
-import { Context } from 'effect'
+import { Context, Effect } from 'effect'
 
 import type { ScopeAccess } from '../../crm/scopes'
 
@@ -64,6 +64,87 @@ export const CurrentPortal = Context.Reference<PortalMember | null>('spools/acce
 })
 
 /**
+ * The portal member a request began as, for the whole request: set by
+ * `asPortalMember` (portals.ts) and never lifted, whatever the framework lifts
+ * inside it. With `NamedLift`, it is how the guard on the app's code
+ * (`appCodeMayRun`) knows that code is about to run with a member's portal
+ * lifted, and whether the lift was asked for by name.
+ */
+export const PortalRequest = Context.Reference<PortalMember | null>(
+  'spools/access/portal-request',
+  { defaultValue: () => null },
+)
+
+/**
+ * The lifts the app's code may run inside, in a portal member's request: the
+ * app's own `asSystem` ("system"), and the config's automations
+ * (`automationsAsServer`, "automations"). `portalBookkeeping` is no lift for
+ * the app's code: it is the framework's own, around single store calls.
+ */
+export type Lift = 'system' | 'automations'
+
+export const NamedLift = Context.Reference<Lift | null>('spools/access/lift', {
+  defaultValue: () => null,
+})
+
+declare global {
+  /**
+   * When a test harness sets it to an array, every time the guard on the app's
+   * code trips is put in it too, so a suite can say none did
+   * (tests/integration/portal-keys.ts).
+   */
+  var spoolsPortalGuardTrips: string[] | undefined
+}
+
+/** Whether the app's code may run now: why not, or null when it may (`appCodeMayRun`). */
+const lifted = (
+  what: string,
+  request: PortalMember | null,
+  current: PortalMember | null,
+  lift: Lift | null,
+): string | null =>
+  request === null ||
+  lift !== null ||
+  (current !== null && current.portal === request.portal && current.id === request.id)
+    ? null
+    : `[portals] ${what} was about to run for a member of the portal "${request.portal}" with their portal lifted, outside asSystem or automationsAsServer. It was not run.`
+
+/**
+ * Runs the app's code that the framework calls during its own bookkeeping (a
+ * record folder's location) as the member the request began as, with their
+ * portal in force again, as their hooks run. Nothing changes outside a portal
+ * member's request, or inside a lift asked for by name.
+ */
+export const asRequestMember = <A, E, R>(program: Effect.Effect<A, E, R>): Effect.Effect<A, E, R> =>
+  Effect.flatMap(Effect.all([PortalRequest, NamedLift]), ([request, lift]) =>
+    request && lift === null ? Effect.provideService(program, CurrentPortal, request) : program,
+  )
+
+/**
+ * The one check before the app's code runs (a route's work, a hook, a handler,
+ * a callback: `fromHook` in errors.ts, and the program of an Effect
+ * `portalRoute`): in a request that began as a portal member's, the member must
+ * still be the current one, unless the code is inside a lift asked for by name
+ * (`asSystem`, `automationsAsServer`). Otherwise the app's code would run with
+ * no portal guard at all, which is never meant: it fails closed, a defect that
+ * the boundary answers as a server error, and never runs.
+ */
+export const appCodeMayRun = (what: string): Effect.Effect<void> =>
+  Effect.flatMap(
+    Effect.all([PortalRequest, CurrentPortal, NamedLift]),
+    ([request, current, lift]) => {
+      const said = lifted(what, request, current, lift)
+
+      if (said === null) {
+        return Effect.void
+      }
+
+      globalThis.spoolsPortalGuardTrips?.push(said)
+      return Effect.die(new Error(said))
+    },
+  )
+
+/**
  * What a person may not do, object by object (role access, docs/roles.md#access):
  * the objects they never reach (`hidden`: their records are "not found") and
  * the ones they only read (src/crm/roles.ts `objectAccess`). Null when nothing
@@ -112,6 +193,10 @@ type Carried = {
   readonly portal?: PortalMember | null
   /** What the teammate the app's code was called for may not reach (role access). */
   readonly objects?: ObjectAccess | null
+  /** The portal member the request began as (`PortalRequest`), lifted or not. */
+  readonly portalRequest?: PortalMember | null
+  /** The lift asked for by name the app's code runs inside (`NamedLift`). */
+  readonly lift?: Lift | null
 }
 
 declare global {
@@ -149,7 +234,16 @@ export const carrying = <A>(
   record: BoundRecord | null = carriedRecord(),
   portal: PortalMember | null = carriedPortal(),
   objects: ObjectAccess | null = carriedObjectAccess(),
-): A => carrier().run({ access, person, record, portal, objects }, call)
+  portalRequest: PortalMember | null = carriedPortalRequest(),
+  lift: Lift | null = carriedLift(),
+): A => carrier().run({ access, person, record, portal, objects, portalRequest, lift }, call)
+
+/** The portal member the request the app's code runs in began as, or null. */
+export const carriedPortalRequest = (): PortalMember | null =>
+  carrier().getStore()?.portalRequest ?? null
+
+/** The lift asked for by name the app's code runs inside, or null. */
+export const carriedLift = (): Lift | null => carrier().getStore()?.lift ?? null
 
 /** The access of whoever called the app's code this is running in, or null. */
 export const carriedAccess = (): ScopeAccess | null => carrier().getStore()?.access ?? null

@@ -1,12 +1,15 @@
 import { Effect, Predicate, Schema } from 'effect'
 
 import {
+  appCodeMayRun,
   carrying,
   CurrentAccess,
   CurrentObjectAccess,
   CurrentPerson,
   CurrentPortal,
   CurrentRecord,
+  NamedLift,
+  PortalRequest,
 } from './access'
 
 /**
@@ -180,15 +183,27 @@ export const fromHook = <A>(
 ): Effect.Effect<Awaited<A>, ExtensionError> =>
   // The app's code calls back in through `@swirls/spools/extensions`: what it does there is
   // done with the access of whoever called it, about the one record a grant bound that access
-  // to, and nothing more (access.ts).
-  Effect.flatMap(
-    Effect.all([CurrentAccess, CurrentPerson, CurrentRecord, CurrentPortal, CurrentObjectAccess]),
-    ([access, person, record, portal, objects]) =>
-      Effect.tryPromise({
-        try: async (): Promise<Awaited<A>> =>
-          await carrying(access, call, person, record, portal, objects),
-        catch: (cause) => new ExtensionError({ hook, cause }),
-      }),
+  // to, and nothing more (access.ts). And in a portal member's request it runs only with the
+  // member's portal in force, or inside a lift asked for by name (`appCodeMayRun`).
+  Effect.andThen(
+    appCodeMayRun(hook),
+    Effect.flatMap(
+      Effect.all([
+        CurrentAccess,
+        CurrentPerson,
+        CurrentRecord,
+        CurrentPortal,
+        CurrentObjectAccess,
+        PortalRequest,
+        NamedLift,
+      ]),
+      ([access, person, record, portal, objects, request, lift]) =>
+        Effect.tryPromise({
+          try: async (): Promise<Awaited<A>> =>
+            await carrying(access, call, person, record, portal, objects, request, lift),
+          catch: (cause) => new ExtensionError({ hook, cause }),
+        }),
+    ),
   )
 
 /**

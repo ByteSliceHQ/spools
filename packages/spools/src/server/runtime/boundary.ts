@@ -18,7 +18,7 @@ import {
 } from '../scopes'
 import { spool } from '../spool'
 import { type CrmUser, Users } from '../users'
-import type { PortalMember } from './access'
+import { appCodeMayRun, type PortalMember } from './access'
 import { type AppServices, CurrentRequest, runtime, type Services } from './app'
 import type { Session } from './auth'
 import { bearerMatches } from './bearer'
@@ -621,7 +621,12 @@ export function portalRoute<P, E extends StaffError>(
           // The key is the verified sign-in's as this member: a roster record relinked to
           // someone else doesn't hand them its answers.
           once(`${portalActorId(member)}:${member.userId}`, request, options, (read, body) =>
-            answeringConflicts(program({ request: read, params, member, body })),
+            // The route's own program is the app's code: whatever wraps it on the way (an
+            // `Idempotency-Key`), it starts only with the member's portal in force.
+            Effect.andThen(
+              appCodeMayRun(name),
+              answeringConflicts(program({ request: read, params, member, body })),
+            ),
           ),
         )
 

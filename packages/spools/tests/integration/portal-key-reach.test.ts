@@ -6,6 +6,8 @@ import * as api from '../../src/server/extension-api'
 import { portalRoute } from '../../src/server/handlers'
 import { CurrentAccess, CurrentPortal } from '../../src/server/runtime/access'
 import { portalRoute as effectPortalRoute } from '../../src/server/runtime/boundary'
+import { fromHook } from '../../src/server/runtime/errors'
+import { asSystem, portalBookkeeping } from '../../src/server/scopes'
 import { crewRequest, ids, installWorld, portalWorld, secretsIn, tokens } from './portal-world'
 
 // An Idempotency-Key changes nothing about what a member's code reaches: it once ran the route's
@@ -110,5 +112,76 @@ describe('an Idempotency-Key', () => {
       expect(said.portal).toEqual(said.member)
       expect(said.portal).toMatchObject({ portal: 'crew', id: ids.cara })
     }
+  })
+})
+
+describe('the guard on the app’s code', () => {
+  /**
+   * The shape of the original finding, put back in a test-only wrapper: the route's work (the
+   * app's code, through `fromHook`, as a promise route's is) run inside the framework's own
+   * bookkeeping, which lifts the member's portal.
+   */
+  const brokenReplayable = <A, E, R>(work: Effect.Effect<A, E, R>) => portalBookkeeping(work)
+
+  test('trips, fails closed, and never runs the app’s code under a lifted portal', async () => {
+    globalThis.spoolsPortalGuardTrips = []
+    let ran = false
+
+    const broken = effectPortalRoute('crew', 'test.broken', () =>
+      brokenReplayable(
+        fromHook('test.broken', async () => {
+          ran = true
+          return Response.json(await api.listRecords({ objectKey: 'payments', limit: 50 }))
+        }),
+      ).pipe(Effect.catchTag('ExtensionError', Effect.die)),
+    )
+
+    const original = console.error
+    console.error = () => undefined
+
+    try {
+      for (const withKey of [false, true]) {
+        const response = await broken({
+          request: crewRequest('/api/crew/broken', {
+            token: tokens.cara,
+            body: {},
+            key: withKey ? key() : undefined,
+          }),
+          params: {},
+        })
+
+        expect(response.status).toBe(500)
+        expect(secretsIn(await response.json())).toEqual([])
+      }
+    } finally {
+      console.error = original
+    }
+
+    expect(ran).toBe(false)
+    expect(globalThis.spoolsPortalGuardTrips).toHaveLength(2)
+    globalThis.spoolsPortalGuardTrips = undefined
+  })
+
+  test('lets the app’s code run inside a lift asked for by name', async () => {
+    globalThis.spoolsPortalGuardTrips = []
+
+    const lifted = effectPortalRoute('crew', 'test.lifted', () =>
+      asSystem(
+        fromHook('test.lifted', async () =>
+          Response.json({
+            count: (await api.listRecords({ objectKey: 'payments', limit: 50 })).length,
+          }),
+        ),
+      ).pipe(Effect.catchTag('ExtensionError', Effect.die)),
+    )
+
+    const response = await lifted({
+      request: crewRequest('/api/crew/lifted', { token: tokens.cara, body: {} }),
+      params: {},
+    })
+
+    expect(response.status).toBe(200)
+    expect(globalThis.spoolsPortalGuardTrips).toEqual([])
+    globalThis.spoolsPortalGuardTrips = undefined
   })
 })

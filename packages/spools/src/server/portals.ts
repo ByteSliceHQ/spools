@@ -14,7 +14,9 @@ import {
   CurrentPerson,
   CurrentPortal,
   CurrentRecord,
+  NamedLift,
   type PortalMember,
+  PortalRequest,
 } from './runtime/access'
 import { Auth } from './runtime/auth'
 import * as config from './runtime/config'
@@ -438,6 +440,9 @@ export const asPortalMember =
       Effect.provideService(CurrentPerson, null),
       Effect.provideService(CurrentRecord, null),
       Effect.provideService(CurrentObjectAccess, null),
+      // The whole request began as theirs: the guard on the app's code holds it to their portal.
+      Effect.provideService(PortalRequest, member),
+      Effect.provideService(NamedLift, null),
     )
 
 // ── Files ──────────────────────────────────────────────────────────────────

@@ -8,7 +8,13 @@ import * as files from './files'
 import * as integrations from './integrations'
 import * as portals from './portals'
 import * as records from './records'
-import { carriedPerson, carrying, CurrentPortal, CurrentRecord } from './runtime/access'
+import {
+  carriedPerson,
+  carriedPortalRequest,
+  carrying,
+  CurrentPortal,
+  CurrentRecord,
+} from './runtime/access'
 import { type AppServices, filesProblems, runServer } from './runtime/app'
 import { Invalid, portalRefused, type ScopeRefused } from './runtime/errors'
 import * as service from './service'
@@ -49,7 +55,7 @@ export type { CrmUser } from './users'
 export const asSystem = <A>(work: () => Promise<A>): Promise<A> =>
   // The system is bound to no record: saying so lifts a grant's one record with its scope, and a
   // portal member's fields. Inside a portal route it is the one way to reach past them.
-  carrying(SYSTEM_ACCESS, work, carriedPerson(), null, null, null)
+  carrying(SYSTEM_ACCESS, work, carriedPerson(), null, null, null, carriedPortalRequest(), 'system')
 
 /**
  * What a function here is about, for work that is bound to one record. A
