@@ -476,9 +476,12 @@ function rowsIssues(
  *   re-points a job's crew gains every notice of that job.
  * - A field a rule's `where` or `unless` reads is set and changed by no other
  *   portal: a write there would put records into another portal's reach. The
- *   rule's own portal may: a new record is checked against its conditions, and
- *   a change only reaches records already in reach, so it can only take one
- *   out of it.
+ *   rule's own portal may when the rule also ties records to the member: a new
+ *   record is checked against its conditions, and a change only reaches the
+ *   member's own records, so it can only take one of theirs out of their own
+ *   reach. Without a tie the records are the whole portal's shared pool, and
+ *   one member changing such a field would take records out of every other
+ *   member's reach: then no portal writes it, its own included.
  */
 function pinnedIssues(config: ConfigLike): Issue[] {
   const issues: Issue[] = []
@@ -559,12 +562,16 @@ function pinnedIssues(config: ConfigLike): Issue[] {
         )
       }
 
+      const shared = rows.member === undefined
+
       for (const condition of [...conditionList(rows.where), ...conditionList(rows.unless)]) {
         pin(
           objectKey,
           condition.field,
-          `decides which ${objectKey} records the portal "${portalKey}" reaches`,
-          (other) => other !== portalKey,
+          shared
+            ? `decides which ${objectKey} records every member of the portal "${portalKey}" reaches, and its "rows" ties no record to a member, so one member writing it would take records out of every other member's reach`
+            : `decides which ${objectKey} records the portal "${portalKey}" reaches`,
+          (other) => other !== portalKey || shared,
         )
       }
     }

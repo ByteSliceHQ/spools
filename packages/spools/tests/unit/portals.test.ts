@@ -199,6 +199,31 @@ describe('the config', () => {
     expect(changed(() => undefined)).toEqual([])
   })
 
+  test('a shared pool (conditions, no member tie) can’t be emptied by one member: its portal writes no condition field', () => {
+    expect(
+      changed((c) => {
+        c.portals.crew.objects.jobs = {
+          rows: { unless: { field: 'stage', equals: 'done' } },
+          read: ['title', 'stage'],
+          update: ['stage'],
+        }
+      }),
+    ).toEqual([
+      `portals.crew.objects.jobs.update.0: "stage" decides which jobs records every member of the portal "crew" reaches, and its "rows" ties no record to a member, so one member writing it would take records out of every other member's reach: members can't change it`,
+    ])
+
+    // With a tie, a member closes only their own records: allowed.
+    expect(
+      changed((c) => {
+        c.portals.crew.objects.jobs = {
+          rows: { member: 'crew', unless: { field: 'stage', equals: 'done' } },
+          read: ['title', 'stage', 'crew'],
+          update: ['stage'],
+        }
+      }),
+    ).toEqual([])
+  })
+
   test('never reaches the browser', () => {
     expect(Object.keys(toPublicConfig(crmConfigSchema.parse(fixture)))).not.toContain('portals')
   })

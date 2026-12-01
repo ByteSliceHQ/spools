@@ -105,9 +105,11 @@ conditions must hold of it. No portal's members write what any portal's `rows` h
   whose own rule there is that same field sets it on a new record. Otherwise re-pointing a job's
   crew would hand its notices to another crew;
 - a field a rule's `where` or `unless` reads: no other portal sets or changes it, since that
-  would put records into this portal's reach. The rule's own portal may: a new record is
-  checked against the conditions, and a change only reaches records already in reach, so at
-  most it takes one out.
+  would put records into this portal's reach. The rule's own portal may when the rule also ties
+  records to the member (`member`): a new record is checked against the conditions, and a change
+  only reaches the member's own records, so at most it takes one of theirs out. When the rule
+  has conditions and no tie (one pool every member shares), its own portal may not write them
+  either: one member could take records out of every other member's reach.
 
 Every relation a member sets, on a new record or a change, must lead to a record in their reach:
 of an object their portal names (`forbidden` otherwise), in its `rows`, or their own roster
