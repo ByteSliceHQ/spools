@@ -51,6 +51,11 @@ export type Hooks = {
     previous: CrmRecord
     actor: Actor
   }) => Promise<void> | void
+  /**
+   * Refuse a delete before anything is removed. Throw to refuse: the record and
+   * everything that goes with it stay.
+   */
+  beforeDelete?: (e: { objectKey: string; record: CrmRecord; actor: Actor }) => Promise<void> | void
   afterDelete?: (e: { objectKey: string; record: CrmRecord; actor: Actor }) => Promise<void> | void
 }
 

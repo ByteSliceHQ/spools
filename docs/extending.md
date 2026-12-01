@@ -59,7 +59,7 @@ hooks: {
 ```
 
 Available hooks: `beforeCreate`, `afterCreate`, `beforeUpdate`, `afterUpdate`,
-`afterDelete`. With [modules](modules.md#hooks-compose), each module's hooks run first, in
+`beforeDelete` (throw to refuse the delete: nothing is removed) and `afterDelete`. With [modules](modules.md#hooks-compose), each module's hooks run first, in
 the order they are listed, and yours last. `beforeUpdate` and `afterUpdate` receive the `previous` record.
 Values returned from a `before*` hook are still validated against the config.
 A [`relations`](configuration.md#many-related-records) field arrives in `values`

@@ -342,6 +342,7 @@ export function changeRefusal(
 export const rulesNeedPrevious = (obj: CrmObject): boolean =>
   (obj.unique ?? []).length > 0 ||
   obj.lock !== undefined ||
+  obj.parentLock !== undefined ||
   obj.appendOnly === true ||
   Object.values(obj.fields).some((f) => f.immutable === true)
 

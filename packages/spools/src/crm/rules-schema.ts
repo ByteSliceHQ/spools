@@ -93,6 +93,20 @@ export const objectRules = {
       message: z.string().trim().min(1).max(200).optional(),
     })
     .optional(),
+  /**
+   * Records held by their parent's state: once the record a `relation` field
+   * (`on`) points at meets `when` (conditions on that record's fields), no
+   * record of this object pointing at it is added, changed or deleted, whoever
+   * asks. Checked with the parent held, so a change to the parent and one to a
+   * record of it happen one after the other.
+   */
+  parentLock: z
+    .strictObject({
+      on: ident,
+      when: ruleConditions,
+      message: z.string().trim().min(1).max(200).optional(),
+    })
+    .optional(),
   /** Records are added and deleted, never changed. */
   appendOnly: z.boolean().optional(),
   /**
@@ -126,6 +140,7 @@ export type RuleIssue = { path: (string | number)[]; message: string }
 
 type FieldDef = {
   type: string
+  to?: string | undefined
   encrypted?: string | undefined
   options?: { value: string }[] | undefined
   audit?: { note: string } | undefined
@@ -136,6 +151,7 @@ type ObjectDef = {
   fields: Record<string, FieldDef>
   unique?: z.output<typeof uniqueRule>[] | undefined
   lock?: { when: RuleConditions; except: string[] } | undefined
+  parentLock?: { on: string; when: RuleConditions } | undefined
   signals?: { also: string[] } | undefined
 }
 
@@ -258,6 +274,20 @@ export function checkRules(cfg: ConfigDef): RuleIssue[] {
         if (!fieldOf(obj, key)) {
           issues.push({ path: [...path, 'lock', 'except'], message: `unknown field "${key}"` })
         }
+      }
+    }
+
+    if (obj.parentLock) {
+      const on = fieldOf(obj, obj.parentLock.on)
+      const parent = on?.type === 'relation' && on.to !== undefined ? cfg.objects[on.to] : undefined
+
+      if (!parent || on?.to === undefined) {
+        issues.push({
+          path: [...path, 'parentLock', 'on'],
+          message: `"${obj.parentLock.on}" must be a relation field of ${objKey}`,
+        })
+      } else {
+        checkConditions(parent, on.to, obj.parentLock.when, [...path, 'parentLock', 'when'])
       }
     }
 

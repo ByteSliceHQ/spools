@@ -452,6 +452,24 @@ function chain<E extends { values: Values }>(
 }
 
 /**
+ * `beforeDelete` hooks, one after the other: a throw refuses the delete, and
+ * the hooks after it don't run.
+ */
+function each<E>(
+  hooks: readonly ((event: E) => Promise<void> | void)[],
+): ((event: E) => Promise<void>) | undefined {
+  if (hooks.length === 0) {
+    return undefined
+  }
+
+  return async (event) => {
+    for (const hook of hooks) {
+      await hook(event)
+    }
+  }
+}
+
+/**
  * `after*` hooks, every one of them, in order: one that throws doesn't stop
  * the next. The change stays either way; the first failure is then thrown, so
  * staff see "Saved, but a step after it failed" with its message, as with one hook.
@@ -494,6 +512,7 @@ function composeHooks(parts: readonly Extensions[]): Hooks | undefined {
     afterCreate: all(of('afterCreate')),
     beforeUpdate: chain<Parameters<BeforeUpdate>[0]>(of('beforeUpdate')),
     afterUpdate: all(of('afterUpdate')),
+    beforeDelete: each(of('beforeDelete')),
     afterDelete: all(of('afterDelete')),
   }
 

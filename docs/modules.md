@@ -147,9 +147,9 @@ does the same, so the schema and the server always agree.
 
 Every contributor's hooks run, modules in the order listed, then the app's.
 
-- **`beforeCreate`, `beforeUpdate`** run one after the other. Each is handed the values the one
-  before it returned. A hook that throws refuses the change: nothing is written, the hooks after
-  it don't run, and staff see its message.
+- **`beforeCreate`, `beforeUpdate`, `beforeDelete`** run one after the other. Each `before*` value
+  hook is handed the values the one before it returned. A hook that throws refuses the change:
+  nothing is written or removed, the hooks after it don't run, and staff see its message.
 - **`afterCreate`, `afterUpdate`, `afterDelete`** all run, even when one before them throws. The
   change stays either way. If any threw, the first failure is reported as it would be with one
   hook ("Saved, but a step after it failed"), and the config's automations don't run.

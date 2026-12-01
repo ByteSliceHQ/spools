@@ -24,6 +24,7 @@ import { countKey, idsKey, inverseOf, LINKS_READ } from '../crm/links'
 import { fieldLabel } from '../crm/naming'
 import { reconcileDependents, touchesDependents } from '../crm/options'
 import { portalColumns } from '../crm/portals'
+import { conditionsHold, valueKey } from '../crm/rules'
 import { compileFilters, containsText } from './filter-query'
 import { hiddenObjects, mustEdit, mustSee } from './object-access'
 import {
@@ -1047,6 +1048,17 @@ const createChecked = Effect.fn('records.createChecked')(function* (
     .pipe(Effect.catchTag('DatabaseError', clashOr(objectKey, Effect.succeed(rowOf(values)))))
 
   const linked = changes.filter(({ change }) => !('set' in change) || change.set.length > 0)
+  const parentKey = obj.parentLock ? valueKey(obj, obj.parentLock.on) : null
+
+  // Held by its parent's state (`parentLock`): asked with the parent held, in the insert's transaction.
+  if (parentKey !== null && linked.length === 0) {
+    const made = yield* store.transaction(
+      Effect.andThen(mustParentAllow(objectKey, [values[parentKey]], 'add'), insert),
+    )
+
+    yield* touchRecord(objectKey, made.id, made)
+    return yield* withItsLinks(objectKey, made)
+  }
 
   if (linked.length === 0) {
     const made = yield* insert
@@ -1063,6 +1075,11 @@ const createChecked = Effect.fn('records.createChecked')(function* (
       // would wait for a change that holds the same records the other way round, and that
       // change for this.
       yield* holdRecords(namedBy(objectKey, input))
+
+      if (parentKey !== null) {
+        yield* mustParentAllow(objectKey, [values[parentKey]], 'add')
+      }
+
       const made = yield* insert
 
       for (const { field, change } of linked) {
@@ -1144,6 +1161,12 @@ const changeChecked = Effect.fn('records.changeChecked')(function* (
       input = yield* withDependents(obj, input, previous, readable)
     }
 
+    // Held by its parent's state (`parentLock`): the parent it is on, and one it is moved to, asked held.
+    if (previous && obj.parentLock) {
+      const key = valueKey(obj, obj.parentLock.on)
+      yield* mustParentAllow(objectKey, [previous[key], input[key]], 'change')
+    }
+
     // The object's record rules (src/crm/rules.ts): what may change, and what must stay unique.
     if (previous && ruled) {
       const refused = changeRefusal(objectKey, previous, input, readable)
@@ -1198,8 +1221,9 @@ const changeChecked = Effect.fn('records.changeChecked')(function* (
     return record ? { record, links } : null
   })
 
-  // The columns and the links: all of the change is kept, or none.
-  return yield* parsed.changes.length > 0 ? store.transaction(change) : change
+  // The columns and the links: all of the change is kept, or none. A record held by its parent's
+  // state is changed inside the transaction that holds the parent.
+  return yield* parsed.changes.length > 0 || obj.parentLock ? store.transaction(change) : change
 })
 
 /**
@@ -1322,6 +1346,61 @@ export const holdRecord = Effect.fn('records.holdRecord')(function* (
 })
 
 /**
+ * Refuses adding, changing or deleting a record of an object with a
+ * `parentLock` when a parent it points at (or is being moved to or from)
+ * meets the lock's `when`. Each parent is held first, so a change to the
+ * parent (which holds it) and this happen one after the other: a closeout
+ * submitted while one of its answers is being edited either sees the edit
+ * done, or the edit sees it submitted. Call it inside the write's transaction.
+ * The parent is the server's to read: whoever writes is told no more of it
+ * than the lock's own words.
+ */
+export const mustParentAllow = Effect.fn('records.mustParentAllow')(function* (
+  objectKey: string,
+  parents: readonly unknown[],
+  what: 'add' | 'change' | 'delete',
+) {
+  const obj = getObject(objectKey)
+  const rule = obj.parentLock
+  const on = rule ? obj.fields[rule.on] : undefined
+
+  if (!rule || on?.type !== 'relation') {
+    return undefined
+  }
+
+  const ids = [...new Set(parents.filter((id): id is string => Is.isString(id) && id !== ''))]
+
+  if (ids.length === 0) {
+    return undefined
+  }
+
+  const parentObject = getObject(on.to)
+  const table = objectTable(on.to)
+  const store = yield* Store
+
+  const locked = yield* asSystem(
+    Effect.gen(function* () {
+      yield* holdRecords(ids.map((id) => ({ table, id })))
+      const rows = yield* store.find(table, { filter: oneOf('id', ids) })
+      return rows.some((row) => conditionsHold(parentObject, rule.when, row))
+    }),
+  )
+
+  if (!locked) {
+    return undefined
+  }
+
+  const parent = parentObject.label.toLowerCase()
+  const verb = what === 'add' ? 'added to' : what === 'change' ? 'changed' : 'deleted'
+
+  return yield* new Invalid({
+    message:
+      rule.message ??
+      `This ${obj.label.toLowerCase()} can't be ${verb} now: its ${parent} is locked.`,
+  })
+})
+
+/**
  * The objects whose records must have one of this object's: each has a
  * relation to it that is `required`, which the database keeps with ON DELETE
  * RESTRICT. By the label staff know the object by, and the column that holds the key.
@@ -1415,7 +1494,13 @@ export const deleteRecord = Effect.fn('records.deleteRecord')(function* (
     Effect.gen(function* () {
       yield* holdRecords([{ table: objectTable(objectKey), id }])
 
-      const held = by ? yield* store.first(objectTable(objectKey), { where: { id } }) : null
+      const held =
+        by || obj.parentLock ? yield* store.first(objectTable(objectKey), { where: { id } }) : null
+
+      // Held by its parent's state (`parentLock`): asked with the parent held too.
+      if (held && obj.parentLock) {
+        yield* mustParentAllow(objectKey, [held[valueKey(obj, obj.parentLock.on)]], 'delete')
+      }
 
       if (by) {
         if (!held || !(yield* memberReaches(by.member, objectKey, id, 'write'))) {

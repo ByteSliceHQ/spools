@@ -42,5 +42,8 @@ What an app ported onto modules and portals had to work around, closed in the fr
 - **`hitLimit` and `consumeLimit`** in `@swirls/spools/extensions` count an app's own limits on
   the Spool's `RateLimiter`, apart from the framework's buckets, in a portal member's request or
   anywhere else.
+- **`parentLock` on an object**: once the record a relation points at meets `when`, records
+  pointing at it are not added, changed, moved or deleted, checked with the parent held.
+  **`beforeDelete`** hook: throw to refuse a delete.
 - **`spools gen` warns of untrusted fields beside an unmarked title.** A title made from them
   should be marked `untrusted` too, and then comes wrapped wherever the tool API shows it.

@@ -518,6 +518,9 @@ export const deleteRecord = Effect.fn('service.deleteRecord')(function* (
   }
 
   yield* mustWrite(objectKey, record)
+
+  // The app's say, before anything is removed: a throw refuses the delete.
+  yield* fromHook('beforeDelete', () => hooks().beforeDelete?.({ objectKey, record, actor }))
   const store = yield* Store
 
   // The record, its timeline and its folder's row go together. A member's is asked again once held.
