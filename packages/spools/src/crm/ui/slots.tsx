@@ -144,7 +144,7 @@ export function RecordPanels({ objectKey, record, config }: RecordPanelProps) {
   ))
 }
 
-/** The panels on Home, without those of objects this person's roles hide. */
+/** The panels on Home, without those of objects this person's roles hide, or the Spool hasn't. */
 export function HomePanels({
   config,
   hidden,
@@ -152,7 +152,9 @@ export function HomePanels({
   config: PublicCrmConfig
   hidden: readonly string[]
 }) {
-  return shownEntries(useSpoolUi().home, hidden).map(({ key, title, Panel }) => (
+  const objects = Object.keys(config.objects)
+
+  return shownEntries(useSpoolUi().home, objects, hidden).map(({ key, title, Panel }) => (
     <section key={key} className="mt-8" data-slot={`home:${key}`}>
       <h2 className="text-c-fg2 mb-1 flex h-7 items-center font-medium">{title}</h2>
       <Contained title={title}>
@@ -162,31 +164,35 @@ export function HomePanels({
   ))
 }
 
-/** The sidebar's links to modules' pages, without those of objects this person's roles hide. */
+/** The sidebar's links to modules' pages, without those of objects this person's roles hide, or the Spool hasn't. */
 export function SidebarEntries({
+  objects,
   hidden,
   className,
   activeClassName,
 }: {
+  objects: readonly string[]
   hidden: readonly string[]
   className: string
   activeClassName: string
 }) {
-  return shownEntries(useSpoolUi().sidebar, hidden).map(({ key, label, to, icon: Icon }) => (
-    <Link
-      key={key}
-      to={to}
-      data-guide={`nav:${to.slice(1)}`}
-      data-slot={`sidebar:${key}`}
-      className={className}
-      activeProps={{ className: activeClassName }}
-    >
-      {Icon ? (
-        <Icon className="text-c-fg2 size-3.5 shrink-0" strokeWidth={2} />
-      ) : (
-        <span className="size-3.5 shrink-0" />
-      )}
-      <span className="flex-1 truncate">{label}</span>
-    </Link>
-  ))
+  return shownEntries(useSpoolUi().sidebar, objects, hidden).map(
+    ({ key, label, to, icon: Icon }) => (
+      <Link
+        key={key}
+        to={to}
+        data-guide={`nav:${to.slice(1)}`}
+        data-slot={`sidebar:${key}`}
+        className={className}
+        activeProps={{ className: activeClassName }}
+      >
+        {Icon ? (
+          <Icon className="text-c-fg2 size-3.5 shrink-0" strokeWidth={2} />
+        ) : (
+          <span className="size-3.5 shrink-0" />
+        )}
+        <span className="flex-1 truncate">{label}</span>
+      </Link>
+    ),
+  )
 }

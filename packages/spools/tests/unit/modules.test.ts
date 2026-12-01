@@ -730,8 +730,16 @@ describe('slots', () => {
 
   test('entries are shown in order, without those of objects a role hides', () => {
     const entries = [{ key: 'a', object: 'visits' }, { key: 'b' }, { key: 'c', object: 'crews' }]
+    const objects = ['visits', 'crews']
 
-    expect(shownEntries(entries, ['crews']).map((e) => e.key)).toEqual(['a', 'b'])
+    expect(shownEntries(entries, objects, ['crews']).map((e) => e.key)).toEqual(['a', 'b'])
+  })
+
+  test('an entry naming an object the Spool has not is shown to nobody', () => {
+    // The browser half of a module whose server half the Spool doesn't list.
+    const entries = [{ key: 'queue', object: 'approvalRequests' }, { key: 'plain' }]
+
+    expect(shownEntries(entries, ['deals'], []).map((e) => e.key)).toEqual(['plain'])
   })
 
   test("a record's panels are chosen by object list or by a test of the object", () => {

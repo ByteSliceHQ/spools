@@ -290,6 +290,7 @@ export function CrmShell({
                       <NavLink to="/team" icon={Users} label="Team" />
                     )}
                     <SidebarEntries
+                      objects={Object.keys(config.objects)}
                       hidden={hidden}
                       className={navItem}
                       activeClassName={navActive.className}

@@ -389,7 +389,8 @@ export const approvalsUi = defineModuleUi({
 | `record`  | On a record's page, under its details, for the objects named in `objects` or that `when` accepts (every object without either) | `objectKey`, `record`, `config` |
 
 A sidebar link or a Home panel that names an `object` is left out for someone whose
-[roles](roles.md) all hide that object. A record's panels are not: like the record, they are
+[roles](roles.md) all hide that object, and for everyone when the Spool has no such object (the
+module's server half isn't in `src/spool.server.ts`). A record's panels are not: like the record, they are
 reachable whatever someone's roles are. The app can add entries of its own beside its modules':
 `defineSpoolUi({ modules: [...], home: [...] })`. A panel that throws shows a line saying so
 instead of breaking the page.

@@ -6,7 +6,9 @@
  * Roles apply as they do to objects (src/crm/roles.ts): an entry that names an
  * `object` is left out for someone whose roles all hide that object. A
  * record's panels are not: like the record, they are reachable by link
- * whatever someone's roles are.
+ * whatever someone's roles are. An entry that names an object the Spool doesn't
+ * have is left out for everyone: the browser half of a module whose server half
+ * isn't in src/spool.server.ts (or that names another object) links to nothing.
  */
 
 /** Who put an entry in a slot: a module by name, or the app. */
@@ -16,7 +18,7 @@ export type SlotOwner = string
 export type SlotEntry = {
   /** Unique within its slot and its owner. */
   readonly key: string
-  /** Shown and hidden with this object: left out for a role that hides it. */
+  /** Shown and hidden with this object: left out for a role that hides it, and where the Spool hasn't it. */
   readonly object?: string
 }
 
@@ -28,11 +30,21 @@ export type RecordScope<Config> = {
   readonly when?: (object: { objectKey: string; config: Config }) => boolean
 }
 
-/** The entries someone is shown, in the order given: modules' in the order the app lists them, then the app's. */
+/**
+ * The entries someone is shown, in the order given: modules' in the order the
+ * app lists them, then the app's. `objects` are the Spool's objects; `hidden`
+ * those this person's roles hide.
+ */
 export const shownEntries = <E extends SlotEntry>(
   entries: readonly E[],
+  objects: readonly string[],
   hidden: readonly string[],
-): E[] => entries.filter((entry) => entry.object === undefined || !hidden.includes(entry.object))
+): E[] =>
+  entries.filter(
+    (entry) =>
+      entry.object === undefined ||
+      (objects.includes(entry.object) && !hidden.includes(entry.object)),
+  )
 
 /** The panels a record page of this object shows. */
 export const panelsFor = <P extends RecordScope<Config>, Config>(
