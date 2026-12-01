@@ -29,6 +29,7 @@ import { hiddenObjects, mustEdit, mustSee } from './object-access'
 import {
   memberReaches,
   mustPortalWrite,
+  mustReachRelated,
   ownRow,
   portalActorId,
   projectRecord,
@@ -1100,6 +1101,7 @@ export const changeRecord = Effect.fn('records.changeRecord')(function* (
     return null
   }
 
+  yield* mustReachRelated(member, objectKey, data)
   const changed = yield* portalBookkeeping(changeChecked(objectKey, id, data))
   return changed && { ...changed, record: projectRecord(member, objectKey, changed.record) }
 })

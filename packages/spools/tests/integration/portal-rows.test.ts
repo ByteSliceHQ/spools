@@ -205,6 +205,89 @@ describe('a record a member makes is in their reach', () => {
   })
 })
 
+describe('a relation a member sets leads to a record they reach', () => {
+  const NOWHERE = '00000000-0000-4000-8000-000000000000'
+
+  test('a record on another crew’s job, or on a job that isn’t there, is the same not found, and nothing is made', async () => {
+    const count = async () =>
+      (await run(asSystem(records.countMatching({ objectKey: 'logs' })))) +
+      (await run(asSystem(records.countMatching({ objectKey: 'checkins' }))))
+
+    const before = await count()
+
+    const tries = [
+      () => api.createRecord('logs', { note: 'on Eve’s job', jobId: ids.otherJob }, null),
+      () => api.createRecord('logs', { note: 'on no job', jobId: NOWHERE }, null),
+      () => api.createRecord('checkins', { code: `X-${Date.now()}`, jobId: ids.otherJob }, null),
+      () => api.createRecord('checkins', { code: `Y-${Date.now()}`, jobId: NOWHERE }, null),
+    ]
+
+    const answers = []
+
+    for (const attempt of tries) {
+      answers.push(await asCara(attempt))
+    }
+
+    expect(answers).toEqual(answers.map(() => ({ status: 404, body: { error: 'not_found' } })))
+    expect(await count()).toBe(before)
+  })
+
+  test('a change that points a relation at a record out of reach is not found, and changes nothing', async () => {
+    const rules = spool().config.portals?.['crew']?.objects['checkins']
+
+    if (!rules?.update) {
+      throw new Error('the fixture’s crew portal changes check-ins')
+    }
+
+    const was = rules.update
+    rules.update = [...was, 'job']
+
+    // One open check-in per crew and job (the fixture's uniqueness rule): end any left open.
+    const open = await run(
+      asSystem(records.listRecords({ objectKey: 'checkins', where: { out: null }, limit: 500 })),
+    )
+
+    for (const row of open) {
+      await run(
+        asSystem(records.updateRecord('checkins', row.id, { out: new Date().toISOString() })),
+      )
+    }
+
+    try {
+      const made = await asCara(() =>
+        api.createRecord('checkins', { code: `M-${Date.now()}`, jobId: ids.job }, null),
+      )
+
+      const id = made.body.answer.id
+
+      for (const jobId of [ids.otherJob, NOWHERE]) {
+        const moved = await asCara(() => api.updateRecord('checkins', id, { jobId }, null))
+        expect(moved).toEqual({ status: 404, body: { error: 'not_found' } })
+      }
+
+      // The app's Effect code reaching the store itself is held the same way.
+      const raw = await asCara(() =>
+        api.runServer(
+          Effect.gen(function* () {
+            const db = yield* Store
+            return yield* db.update(
+              objectTable('checkins'),
+              { where: { id } },
+              { jobId: ids.otherJob },
+            )
+          }),
+        ),
+      )
+
+      expect(raw.status).toBe(403)
+      const stored = await run(asSystem(records.getRecord('checkins', id)))
+      expect(stored?.['jobId']).toBe(ids.job)
+    } finally {
+      rules.update = was
+    }
+  })
+})
+
 describe('a condition in `rows`', () => {
   test('keeps records that meet it from members, and a new one must not meet it', async () => {
     const portal = spool().config.portals?.['crew']?.objects['jobs']

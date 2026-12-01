@@ -6,7 +6,7 @@ import { rowReach } from '../portal-rows'
 import { CurrentPortal, type PortalMember } from '../runtime/access'
 import { portalRefused } from '../runtime/errors'
 import { linkTables, objectTables } from './objects'
-import { and, oneOf, type OrderBy, type Predicate } from './query'
+import { and, eq, oneOf, type OrderBy, type Predicate } from './query'
 import type { AnyQuery, AnyWhich, Guarded } from './scope'
 import type { RawChanges, RawRow } from './store'
 import type { AnyTable } from './table'
@@ -477,6 +477,54 @@ const mustOwn = (store: Guarded, member: PortalMember, reach: Reach, values: Raw
     return met ? undefined : yield* refused
   })
 
+/**
+ * Refuses a member's write that points a relation at a record they don't
+ * reach: of an object their portal names, in their `rows` there, or their own
+ * roster record. A record that isn't there is refused the same way as one
+ * that isn't theirs (portal-access.ts `mustReachRelated` says the same for the
+ * record layer).
+ */
+const relatedReached = (store: Guarded, member: PortalMember, reach: Reach, values: RawChanges) =>
+  Effect.gen(function* () {
+    const cfg = config()
+    const obj = cfg?.objects[reach.objectKey]
+
+    if (!cfg || !obj) {
+      return undefined
+    }
+
+    for (const [key, field] of Object.entries(obj.fields)) {
+      const id = field.type === 'relation' ? values[`${key}Id`] : undefined
+
+      if (field.type !== 'relation' || id === undefined || id === null || id === '') {
+        continue
+      }
+
+      if (field.to === member.objectKey && id === member.id) {
+        continue
+      }
+
+      const target = objectTables(cfg)[field.to]
+      const rule = rowReach(cfg, member, field.to)
+
+      const found =
+        target && Is.isString(id) && portalColumns(cfg, member.portal, field.to) !== null
+          ? yield* store
+              .count(target, {
+                where: { id },
+                filter: rule === null ? undefined : and(eq('id', id), rule),
+              })
+              .pipe(Effect.catchTag('Timeout', () => Effect.succeed(0)))
+          : 0
+
+      if (found === 0) {
+        return yield* refuse(`${label(member)} reaches no such ${field.to} record`)
+      }
+    }
+
+    return undefined
+  })
+
 /** A portal member's store: their portal's fields, of the rows in their reach. */
 export function portalGuard(store: Guarded): Guarded {
   return {
@@ -535,7 +583,13 @@ export function portalGuard(store: Guarded): Guarded {
 
       return column
         ? refuse(`${label(member)} can't set ${reach.objectKey}.${column}`)
-        : Effect.andThen(mustOwn(store, member, reach, values), store.insert(table, values))
+        : Effect.andThen(
+            Effect.andThen(
+              relatedReached(store, member, reach, values),
+              mustOwn(store, member, reach, values),
+            ),
+            store.insert(table, values),
+          )
     }),
     update: forMember(store.update, (member, table, which, changes) => {
       const reach = reachOf(member, table)
@@ -553,7 +607,10 @@ export function portalGuard(store: Guarded): Guarded {
               ? `${label(member)} can't set ${reach.objectKey}.${column}`
               : `${label(member)} can't pick records by ${unread}`,
           )
-        : store.update(table, inReach(member, table, reach, which), changes)
+        : Effect.andThen(
+            relatedReached(store, member, reach, changes),
+            store.update(table, inReach(member, table, reach, which), changes),
+          )
     }),
     remove: forMember(store.remove, (member, table) =>
       refuse(`${label(member)} can't delete from ${table.name}`),

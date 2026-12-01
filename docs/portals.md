@@ -98,6 +98,11 @@ made `through` a relation must point at a record of theirs (`not_found` otherwis
 conditions must hold of it. A portal can't let members change the field a record's reach hangs
 on (`member`, or `through`), so nobody moves a record to someone else.
 
+Every relation a member sets, on a new record or a change, must lead to a record in their reach:
+of an object their portal names (`forbidden` otherwise), in its `rows`, or their own roster
+record. A record that isn't there and one that isn't theirs are the same `not_found`, so a write
+never says which ids exist.
+
 ### 2. Link each person to a roster record
 
 Put the person's user id at the provider (Clerk's `user_...`) in the roster record's `login`

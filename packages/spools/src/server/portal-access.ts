@@ -171,6 +171,53 @@ export const inMemberReach = Effect.fn('portals.inMemberReach')(function* (
 })
 
 /**
+ * Refuses a portal member's write that points a relation at a record they
+ * don't reach: every relation value they set must lead to a record of an
+ * object their portal names, in their `rows` there (their own roster record
+ * always is). A record that isn't there and one that isn't theirs are the same
+ * "not found", so a write tells nobody which ids exist. A many-records field
+ * (`<field>Ids`) is no portal's to write. Nothing to check for anyone else.
+ */
+export const mustReachRelated = Effect.fn('portals.mustReachRelated')(function* (
+  member: PortalMember,
+  objectKey: string,
+  values: RecordInput,
+) {
+  const obj = crmConfig().objects[objectKey]
+
+  if (!obj) {
+    return undefined
+  }
+
+  for (const [key, field] of Object.entries(obj.fields)) {
+    if (field.type === 'relations' && values[`${key}Ids`] !== undefined) {
+      return yield* portalRefused(`${label(member)} can't set ${objectKey}.${key}`)
+    }
+
+    const id = field.type === 'relation' ? values[`${key}Id`] : undefined
+
+    if (field.type !== 'relation' || id === undefined || id === null || id === '') {
+      continue
+    }
+
+    // Their own roster record is theirs to name, whatever the portal reads of the roster.
+    if (field.to === member.objectKey && id === member.id) {
+      continue
+    }
+
+    if (portalColumns(crmConfig(), member.portal, field.to) === null) {
+      return yield* portalRefused(`${label(member)} reaches no ${field.to} record`)
+    }
+
+    if (!Predicate.isString(id) || !(yield* memberReaches(member, field.to, id))) {
+      return yield* new NotFound({ what: 'Record' })
+    }
+  }
+
+  return undefined
+})
+
+/**
  * A record a portal member makes, in their reach (`rows`): the member field
  * is set to them when they leave it out, and a value naming anyone else is
  * refused; a relation the reach goes through must lead to a record of theirs
@@ -188,6 +235,7 @@ export const ownRow = Effect.fn('portals.ownRow')(function* (
     return values
   }
 
+  yield* mustReachRelated(member, objectKey, values)
   const config = crmConfig()
   const rows = portalRowsOf(config, member, objectKey)
 

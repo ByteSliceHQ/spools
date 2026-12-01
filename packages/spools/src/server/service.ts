@@ -9,6 +9,7 @@ import { fireAutomations } from './actions'
 import {
   memberReaches,
   mustNotBePortal,
+  mustReachRelated,
   mustPortalWrite,
   ownRow,
   portalActor,
@@ -358,6 +359,11 @@ export const updateRecord = Effect.fn('service.updateRecord')(function* (
 
   if (member && !(yield* memberReaches(member, objectKey, id))) {
     return null
+  }
+
+  // And every relation they set leads to a record they reach.
+  if (member) {
+    yield* mustReachRelated(member, objectKey, values)
   }
 
   const before = yield* portalBookkeeping(records.getRecord(objectKey, id))
