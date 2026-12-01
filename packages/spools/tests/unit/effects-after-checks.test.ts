@@ -265,6 +265,13 @@ const SITES: readonly Site[] = [
   {
     file: 'server/files.ts',
     within: 'finishUpload',
+    effect: /files\.deleteFile\(/,
+    after: /pendingUpload\(id, user\)/,
+    why: 'only the file its own upload just made, larger than that upload declared: the uploader may have it removed',
+  },
+  {
+    file: 'server/files.ts',
+    within: 'finishUpload',
     effect: /files\.finishUpload\(/,
     after: /pendingUpload\(/,
     why: 'pendingUpload asks again whether the folder may be added to',
