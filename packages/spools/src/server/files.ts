@@ -978,6 +978,8 @@ export type UploadInput = {
   sha256: string
   /** The record whose Files tab this is added from, for its timeline. */
   record?: RecordRef | null
+  /** The type the uploader declared, passed to the file store (`FileStore.startUpload`). */
+  contentType?: string | undefined
 }
 
 export type UploadTicket = {
@@ -1053,6 +1055,7 @@ export const startUpload = Effect.fn('files.startUpload')(function* (
     sizeBytes: input.sizeBytes,
     sha256: input.sha256,
     addedBy: user.name,
+    contentType: input.contentType,
   })
 
   yield* db.insert(FileUpload, {

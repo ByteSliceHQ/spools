@@ -655,7 +655,7 @@ const make = (blobs: Blobs) =>
           }),
         ),
 
-      startUpload: ({ id, name, folderId: parentId, sizeBytes, sha256, addedBy }) =>
+      startUpload: ({ id, name, folderId: parentId, sizeBytes, sha256, addedBy, contentType }) =>
         call(
           'startUpload',
           Effect.gen(function* () {
@@ -688,7 +688,12 @@ const make = (blobs: Blobs) =>
                 ),
               )
 
-            const target = yield* blobs.target(row.blobKey ?? blobKey, { sizeBytes, sha256 })
+            const target = yield* blobs.target(row.blobKey ?? blobKey, {
+              sizeBytes,
+              sha256,
+              contentType,
+            })
+
             return { uploadId: row.id, target }
           }),
         ),
