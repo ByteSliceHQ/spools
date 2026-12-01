@@ -22,8 +22,19 @@ import { countKey, idsKey, inverseOf, LINKS_READ } from '../crm/links'
 import { fieldLabel } from '../crm/naming'
 import { reconcileDependents, touchesDependents } from '../crm/options'
 import { compileFilters, containsText } from './filter-query'
+import { hiddenObjects, mustEdit, mustSee } from './object-access'
+import {
+  changeRefusal,
+  clashOr,
+  frozenLinks,
+  frozenMessage,
+  mustBeUnique,
+  rowOf,
+  rulesNeedPrevious,
+} from './record-rules'
 import { Invalid } from './runtime/errors'
 import { asSystem } from './scopes'
+import { touchHanging, touchRecord } from './signals'
 import { crmConfig, getObject, objectTable } from './spool'
 import { holdAll, type Wanted } from './store/hold'
 import {
@@ -40,6 +51,7 @@ import {
   asc,
   desc,
   eq,
+  not,
   type Order,
   oneOf,
   or,
@@ -118,12 +130,20 @@ function related(
   obj: CrmObject,
   relations: Relations = 'full',
   only?: string[],
+  /** Objects kept from whoever asks (object-access.ts): a relation to one brings back nothing but its id. */
+  hidden: readonly string[] = [],
 ): Query<CrmRecord>['include'] {
   if (relations === 'none') {
     return {}
   }
 
-  const keys = relationFields(obj).filter((key) => !only || only.includes(key))
+  const keys = relationFields(obj).filter((key) => {
+    const field = obj.fields[key]
+    return (
+      (!only || only.includes(key)) && !(field?.type === 'relation' && hidden.includes(field.to))
+    )
+  })
+
   return Object.fromEntries(
     keys.map((key) => {
       const field = obj.fields[key]
@@ -327,6 +347,7 @@ export const listRecords = Effect.fn('records.listRecords')(function* ({
   links,
   fields,
 }: ListQuery) {
+  yield* mustSee(objectKey)
   const obj = getObject(objectKey)
   const columns = yield* whereColumns(obj, where)
 
@@ -363,7 +384,7 @@ export const listRecords = Effect.fn('records.listRecords')(function* ({
     select: own && [
       ...new Set(['id', 'createdAt', 'updatedAt', ...scopeColumn(objectKey), ...system, ...own]),
     ],
-    include: related(obj, relations, wanted),
+    include: related(obj, relations, wanted, yield* hiddenObjects),
     // The id settles ties, so paging never shows a record twice or skips one.
     order: [...order, asc('id')],
     limit: Math.min(limit, 500),
@@ -377,6 +398,7 @@ export const listRecords = Effect.fn('records.listRecords')(function* ({
 export const countMatching = Effect.fn('records.countMatching')(function* (
   query: Pick<ListQuery, 'objectKey' | 'q' | 'where' | 'filters' | 'viewerId'>,
 ) {
+  yield* mustSee(query.objectKey)
   const where = yield* whereColumns(getObject(query.objectKey), query.where)
   const store = yield* Store
   return yield* store.count(objectTable(query.objectKey), {
@@ -396,9 +418,16 @@ export const relatedRecords = Effect.fn('records.relatedRecords')(function* (
   id: string,
   limit = 25,
 ) {
+  yield* mustSee(objectKey)
+  const hidden = yield* hiddenObjects
   const pointers: { objectKey: string; field: string; many: boolean }[] = []
 
   for (const [otherKey, other] of Object.entries(crmConfig().objects)) {
+    // Records of an object kept from whoever asks are not listed, nor counted.
+    if (hidden.includes(otherKey)) {
+      continue
+    }
+
     for (const [field, def] of Object.entries(other.fields)) {
       if (def.type === 'relation' && def.to === objectKey) {
         pointers.push({ objectKey: otherKey, field, many: false })
@@ -445,6 +474,12 @@ export const recordTitlesOf = Effect.fn('records.recordTitlesOf')(function* (
   const obj = getObject(objectKey)
   const store = yield* Store
   const titles = new Map<string, string>()
+
+  // A record kept from whoever asks has no title for them: never one that leaks through a relation.
+  if ((yield* hiddenObjects).includes(objectKey)) {
+    return titles
+  }
+
   const unique = [...new Set(ids)]
   const chunks: string[][] = []
 
@@ -473,11 +508,12 @@ export const recordTitlesOf = Effect.fn('records.recordTitlesOf')(function* (
 })
 
 export const getRecord = Effect.fn('records.getRecord')(function* (objectKey: string, id: string) {
+  yield* mustSee(objectKey)
   const store = yield* Store
 
   const record = yield* store.first(objectTable(objectKey), {
     where: { id },
-    include: related(getObject(objectKey)),
+    include: related(getObject(objectKey), 'full', undefined, yield* hiddenObjects),
   })
 
   return record ? yield* withItsLinks(objectKey, record) : null
@@ -538,7 +574,9 @@ const withLinks = Effect.fn('records.withLinks')(function* (
   rows: CrmRecord[],
   options: { only?: readonly string[] | undefined; links?: number | undefined } = {},
 ) {
-  const fields = linkFields(objectKey, options.only)
+  const hidden = yield* hiddenObjects
+  // Links to records kept from whoever asks are not read: the field is left off each row.
+  const fields = linkFields(objectKey, options.only).filter(({ side }) => !hidden.includes(side.to))
 
   if (rows.length === 0 || fields.length === 0) {
     return rows
@@ -627,6 +665,7 @@ export const linkedAmong = Effect.fn('records.linkedAmong')(function* (
   fieldKey: string,
   ids: readonly string[],
 ) {
+  yield* mustSee(objectKey)
   const [field] = linkFields(objectKey, [fieldKey])
 
   if (!field || ids.length === 0) {
@@ -684,6 +723,8 @@ const writeLinks = Effect.fn('records.writeLinks')(function* (
   id: string,
   { key, label, side }: LinkField,
   change: LinksChange,
+  /** Why this field's links may not change (record-rules.ts `frozenLinks`), when they may not. */
+  frozen?: string,
 ) {
   const store = yield* Store
   const { table } = side.link
@@ -719,6 +760,10 @@ const writeLinks = Effect.fn('records.writeLinks')(function* (
 
     add = wanted.filter((other) => !held.has(other))
     remove = change.remove.filter((other) => held.has(other))
+  }
+
+  if (frozen !== undefined && add.length + remove.length > 0) {
+    return yield* new Invalid({ message: frozen })
   }
 
   // Looked up in the related object's own table: an id that names none of its records is refused here.
@@ -847,6 +892,7 @@ export const createRecord = Effect.fn('records.createRecord')(function* (
   data: RecordInput,
   actorId: string,
 ) {
+  yield* mustEdit(objectKey)
   const obj = getObject(objectKey)
   const input = yield* parseInput(objectKey, data)
 
@@ -870,11 +916,21 @@ export const createRecord = Effect.fn('records.createRecord')(function* (
   const values = yield* withDependents(obj, columns)
   const store = yield* Store
 
-  const insert = store.insert(objectTable(objectKey), { ...values, createdBy: actorId })
+  // The object's uniqueness rules (src/crm/rules.ts), said first in staff's words. Two writes that
+  // race past this are told apart by the database's unique index, and said the same way.
+  yield* mustBeUnique(objectKey, rowOf(values))
+
+  const insert = store
+    .insert(objectTable(objectKey), { ...values, createdBy: actorId })
+    .pipe(Effect.catchTag('DatabaseError', clashOr(objectKey, Effect.succeed(rowOf(values)))))
+
   const linked = changes.filter(({ change }) => !('set' in change) || change.set.length > 0)
 
   if (linked.length === 0) {
-    return yield* withItsLinks(objectKey, yield* insert)
+    const made = yield* insert
+    // Pages showing it, its object or what `signals.also` names hear of it once it is kept.
+    yield* touchRecord(objectKey, made.id, made)
+    return yield* withItsLinks(objectKey, made)
   }
 
   // The record and its links: all of it is kept, or none.
@@ -891,6 +947,7 @@ export const createRecord = Effect.fn('records.createRecord')(function* (
         yield* writeLinks(objectKey, made.id, field, change)
       }
 
+      yield* touchRecord(objectKey, made.id, made)
       return made
     }),
   )
@@ -908,6 +965,7 @@ export const changeRecord = Effect.fn('records.changeRecord')(function* (
   id: string,
   data: RecordInput,
 ) {
+  yield* mustEdit(objectKey)
   const obj = getObject(objectKey)
   const table = objectTable(objectKey)
   const store = yield* Store
@@ -915,24 +973,53 @@ export const changeRecord = Effect.fn('records.changeRecord')(function* (
   let input = parsed.values
   const replaced = parsed.changes.filter(({ change }) => 'set' in change)
 
+  const ruled = rulesNeedPrevious(obj)
+  // A record whose relations tell other pages of its changes (`signals.also`) is read first, so the
+  // record a relation pointed at before the change hears of it too.
+  const signalled = (obj.signals?.also ?? []).length > 0
+
   const change = Effect.gen(function* () {
     // Refused before anything is held or written.
     for (const { field } of replaced) {
       yield* replaceable(id, field)
     }
 
-    if (touchesDependents(obj.fields, Object.keys(input))) {
-      const previous = yield* store.first(table, { where: { id } })
+    const dependents = touchesDependents(obj.fields, Object.keys(input))
+    const reads = ruled || dependents || signalled
+    const previous = reads ? yield* store.first(table, { where: { id } }) : null
 
-      if (!previous) {
-        return null
-      }
+    if (reads && !previous) {
+      return null
+    }
 
+    if (previous && dependents) {
       input = yield* withDependents(obj, input, previous)
     }
 
+    // The object's record rules (src/crm/rules.ts): what may change, and what must stay unique.
+    if (previous && ruled) {
+      const refused = changeRefusal(objectKey, previous, input)
+
+      if (refused) {
+        return yield* refused
+      }
+
+      yield* mustBeUnique(objectKey, { ...previous, ...rowOf(input) }, id)
+    }
+
+    const written = rowOf(input)
+
+    const now = Effect.map(
+      store.first(table, { where: { id } }),
+      (row) => row && { ...row, ...written },
+    )
+
     // A change to its links is a change to the record: `updatedAt` moves either way.
-    if ((yield* store.update(table, { where: { id } }, input)) === 0) {
+    const updated = yield* store
+      .update(table, { where: { id } }, input)
+      .pipe(Effect.catchTag('DatabaseError', clashOr(objectKey, now, id)))
+
+    if (updated === 0) {
       return null
     }
 
@@ -947,9 +1034,11 @@ export const changeRecord = Effect.fn('records.changeRecord')(function* (
     )
 
     const links: LinksChanged[] = []
+    const frozen = ruled ? frozenLinks(objectKey, previous) : new Set<string>()
 
     for (const { field, change: wanted } of parsed.changes) {
-      links.push(yield* writeLinks(objectKey, id, field, wanted))
+      const refusal = frozen.has(field.key) ? frozenMessage(objectKey, field.key) : undefined
+      links.push(yield* writeLinks(objectKey, id, field, wanted, refusal))
     }
 
     const [record] = yield* withLinks(
@@ -957,11 +1046,40 @@ export const changeRecord = Effect.fn('records.changeRecord')(function* (
       yield* store.find(table, { where: { id }, limit: 1 }),
     )
 
+    yield* touchRecord(objectKey, id, previous, record)
     return record ? { record, links } : null
   })
 
   // The columns and the links: all of the change is kept, or none.
   return yield* parsed.changes.length > 0 ? store.transaction(change) : change
+})
+
+/**
+ * The row a write would leave, for saying which uniqueness rule a write the
+ * database refused broke (`clashOr` in record-rules.ts): the values checked
+ * against the object, over the record as it is now when it is a change. Null
+ * when the values don't check, or the record is gone.
+ */
+export const rowAfter = Effect.fn('records.rowAfter')(function* (
+  objectKey: string,
+  data: RecordInput,
+  id?: string,
+) {
+  const parsed = yield* Effect.option(parseInput(objectKey, data, id !== undefined))
+
+  if (parsed._tag === 'None') {
+    return null
+  }
+
+  const written = rowOf(splitLinks(objectKey, parsed.value).values)
+
+  if (id === undefined) {
+    return written
+  }
+
+  const store = yield* Store
+  const now = yield* store.first(objectTable(objectKey), { where: { id } })
+  return now && { ...now, ...written }
 })
 
 export const updateRecord = Effect.fn('records.updateRecord')(function* (
@@ -1131,13 +1249,22 @@ export const deleteRecord = Effect.fn('records.deleteRecord')(function* (
   objectKey: string,
   id: string,
 ) {
+  yield* mustEdit(objectKey)
   const store = yield* Store
+  const also = getObject(objectKey).signals?.also ?? []
 
   // All of it, or none: with record scopes the guard may refuse the record's delete once its
   // links are gone (a link out of the deleter's reach is left, and counted).
   yield* store.transaction(
     Effect.gen(function* () {
       yield* holdRecords([{ table: objectTable(objectKey), id }])
+
+      // What its `signals.also` relations point at hears it went, once it has.
+      const gone =
+        also.length > 0 ? yield* store.first(objectTable(objectKey), { where: { id } }) : null
+
+      yield* touchRecord(objectKey, id, gone)
+
       // Held while it is asked whether other records need it, so none is pointed at it meanwhile.
       yield* mustNotBeNeeded(objectKey, id)
       // Its links, on every links table it has an end in. (The foreign keys would delete them too.)
@@ -1173,6 +1300,7 @@ export const searchTitles = Effect.fn('records.searchTitles')(function* (
   q = '',
   limit = TITLE_PAGE,
 ) {
+  yield* mustSee(objectKey)
   const obj = getObject(objectKey)
   const title = obj.fields[obj.titleField]
   const fields = new Set(searchableFields(obj))
@@ -1210,6 +1338,7 @@ export const matchTitles = Effect.fn('records.matchTitles')(function* (
   values: string[],
   page = 1000,
 ) {
+  yield* mustSee(objectKey)
   const obj = getObject(objectKey)
   const store = yield* Store
   const ids = new Set(values)
@@ -1241,8 +1370,10 @@ export const matchTitles = Effect.fn('records.matchTitles')(function* (
 export const countRecords = Effect.fn('records.countRecords')(function* () {
   const store = yield* Store
 
+  const hidden = yield* hiddenObjects
+
   const entries = yield* Effect.forEach(
-    Object.keys(crmConfig().objects),
+    Object.keys(crmConfig().objects).filter((key) => !hidden.includes(key)),
     (key) => Effect.map(store.count(objectTable(key)), (n) => [key, n] as const),
     { concurrency: 'unbounded' },
   )
@@ -1272,6 +1403,8 @@ export type ActivityInput = {
 export const addActivity = Effect.fn('records.addActivity')(function* (a: ActivityInput) {
   const store = yield* Store
   const activity = yield* store.insert(Activity, a)
+  // A record's timeline changed: pages showing it hear of it once the line is kept.
+  yield* touchHanging(a.objectKey, a.recordId)
 
   if (ACTIVITY_KINDS.some((kind) => kind === a.kind)) {
     yield* refreshStats(a.objectKey, a.recordId)
@@ -1401,6 +1534,7 @@ export const listActivities = Effect.fn('records.listActivities')(function* (
   objectKey: string,
   recordId: string,
 ) {
+  yield* mustSee(objectKey)
   const store = yield* Store
   return yield* store.find(Activity, {
     where: { objectKey, recordId },
@@ -1411,5 +1545,12 @@ export const listActivities = Effect.fn('records.listActivities')(function* (
 
 export const recentActivities = Effect.fn('records.recentActivities')(function* (limit = 20) {
   const store = yield* Store
-  return yield* store.find(Activity, { order: [desc('createdAt')], limit })
+  const hidden = yield* hiddenObjects
+
+  const order = [desc('createdAt')]
+
+  // The timelines of records kept from whoever asks are left out.
+  return yield* hidden.length > 0
+    ? store.find(Activity, { filter: not(oneOf('objectKey', hidden)), order, limit })
+    : store.find(Activity, { order, limit })
 })

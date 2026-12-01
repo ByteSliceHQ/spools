@@ -23,6 +23,7 @@ import { roleHome } from '../crm/roles'
 import { fieldPath } from '../crm/sequences'
 import { textToHtml } from './email'
 import { sendFromMailbox } from './mailbox'
+import { canSee, mustSee, seen } from './object-access'
 import {
   addActivity,
   countMatching,
@@ -45,6 +46,7 @@ import {
   type Timeout,
 } from './runtime/errors'
 import { mustWrite } from './scopes'
+import { touchHanging } from './signals'
 import { crmConfig, getObject } from './spool'
 import { and, asc, desc, gte, isNull, lt, oneOf, or } from './store/query'
 import { Store } from './store/store'
@@ -86,6 +88,17 @@ export const recordTitles = Effect.fn('workspace.recordTitles')(function* (refs:
   return titles
 })
 
+/** `NotFound` when any of these objects is kept from whoever asks: a task or note on such a record is not there for them. */
+const mustSeeAll = Effect.fn('workspace.mustSeeAll')(function* (
+  objectKeys: readonly (string | null | undefined)[],
+) {
+  for (const key of objectKeys) {
+    if (key) {
+      yield* mustSee(key)
+    }
+  }
+})
+
 // ── Tasks ───────────────────────────────────────────────────────────────────
 
 export type TaskInput = {
@@ -101,6 +114,12 @@ export const listTasks = Effect.fn('workspace.listTasks')(function* (
 ) {
   const store = yield* Store
   const onRecord = Boolean(filter.objectKey && filter.recordId)
+  const visible = yield* seen
+
+  // A record kept from whoever asks has no tasks for them, and its tasks are not in their lists.
+  if (onRecord && filter.objectKey) {
+    yield* mustSee(filter.objectKey)
+  }
 
   const tasks = yield* store.find(Task, {
     // A column left undefined is not a condition.
@@ -114,23 +133,35 @@ export const listTasks = Effect.fn('workspace.listTasks')(function* (
   })
 
   const titles = yield* recordTitles(tasks)
-  return tasks.map((t) => ({
-    ...t,
-    recordTitle:
-      t.objectKey && t.recordId ? (titles[`${t.objectKey}:${t.recordId}`] ?? null) : null,
-  }))
+  return tasks
+    .filter((t) => visible(t.objectKey))
+    .map((t) => ({
+      ...t,
+      recordTitle:
+        t.objectKey && t.recordId ? (titles[`${t.objectKey}:${t.recordId}`] ?? null) : null,
+    }))
 })
 
-/** A task changed: the record it is on shows a different "next task due". */
+/** A task changed: the record it is on shows a different "next task due", and its pages hear of it. */
 const taskChanged = (
   task: { objectKey?: string | null; recordId?: string | null } | null | undefined,
-) => (task?.objectKey && task.recordId ? refreshStats(task.objectKey, task.recordId) : Effect.void)
+) =>
+  task?.objectKey && task.recordId
+    ? Effect.andThen(
+        refreshStats(task.objectKey, task.recordId),
+        touchHanging(task.objectKey, task.recordId),
+      )
+    : Effect.void
 
 export const createTask = Effect.fn('workspace.createTask')(function* (
   input: TaskInput,
   userId: string,
 ) {
   const store = yield* Store
+
+  if (input.objectKey) {
+    yield* mustSee(input.objectKey)
+  }
 
   const task = yield* store.insert(Task, {
     title: input.title,
@@ -154,6 +185,9 @@ export const updateTask = Effect.fn('workspace.updateTask')(function* (
   const { completed, ...fields } = patch
   const store = yield* Store
   const before = yield* store.first(Task, { where: { id } })
+
+  // A task on a record kept from whoever asks is not there for them; nor is moving one onto such a record.
+  yield* mustSeeAll([before?.objectKey, fields.objectKey])
 
   // Only a change to `completed` touches when the task was completed, and by whom.
   const changes =
@@ -181,6 +215,7 @@ export const updateTask = Effect.fn('workspace.updateTask')(function* (
 export const deleteTask = Effect.fn('workspace.deleteTask')(function* (id: string) {
   const store = yield* Store
   const task = yield* store.first(Task, { where: { id } })
+  yield* mustSeeAll([task?.objectKey])
   yield* store.remove(Task, { where: { id } })
   yield* taskChanged(task)
 })
@@ -211,6 +246,11 @@ export const listNotes = Effect.fn('workspace.listNotes')(function* (
   filter: { objectKey?: string; recordId?: string } = {},
 ) {
   const store = yield* Store
+  const visible = yield* seen
+
+  if (filter.objectKey && filter.recordId) {
+    yield* mustSee(filter.objectKey)
+  }
 
   const notes = yield* store.find(Note, {
     where:
@@ -222,11 +262,13 @@ export const listNotes = Effect.fn('workspace.listNotes')(function* (
   })
 
   const titles = yield* recordTitles(notes)
-  return notes.map((n) => ({
-    ...n,
-    recordTitle:
-      n.objectKey && n.recordId ? (titles[`${n.objectKey}:${n.recordId}`] ?? null) : null,
-  }))
+  return notes
+    .filter((n) => visible(n.objectKey))
+    .map((n) => ({
+      ...n,
+      recordTitle:
+        n.objectKey && n.recordId ? (titles[`${n.objectKey}:${n.recordId}`] ?? null) : null,
+    }))
 })
 
 export const createNote = Effect.fn('workspace.createNote')(function* (
@@ -234,7 +276,9 @@ export const createNote = Effect.fn('workspace.createNote')(function* (
   author: { id: string; name: string },
 ) {
   const store = yield* Store
-  return yield* store.insert(Note, {
+  yield* mustSeeAll([input.objectKey])
+
+  const note = yield* store.insert(Note, {
     title: input.title || 'Untitled note',
     body: input.body,
     objectKey: input.objectKey ?? null,
@@ -242,6 +286,9 @@ export const createNote = Effect.fn('workspace.createNote')(function* (
     authorId: author.id,
     authorName: author.name,
   })
+
+  yield* touchHanging(note.objectKey, note.recordId)
+  return note
 })
 
 export const updateNote = Effect.fn('workspace.updateNote')(function* (
@@ -249,13 +296,19 @@ export const updateNote = Effect.fn('workspace.updateNote')(function* (
   patch: { title?: string; body?: string },
 ) {
   const store = yield* Store
+  yield* mustSeeAll([(yield* store.first(Note, { where: { id } }))?.objectKey])
   yield* store.update(Note, { where: { id } }, patch)
-  return yield* store.first(Note, { where: { id } })
+  const note = yield* store.first(Note, { where: { id } })
+  yield* touchHanging(note?.objectKey, note?.recordId)
+  return note
 })
 
 export const deleteNote = Effect.fn('workspace.deleteNote')(function* (id: string) {
   const store = yield* Store
+  const note = yield* store.first(Note, { where: { id } })
+  yield* mustSeeAll([note?.objectKey])
   yield* store.remove(Note, { where: { id } })
+  yield* touchHanging(note?.objectKey, note?.recordId)
 })
 
 // ── Favourites ──────────────────────────────────────────────────────────────
@@ -290,6 +343,7 @@ export const toggleFavorite = Effect.fn('workspace.toggleFavorite')(function* (
   objectKey: string,
   recordId: string,
 ) {
+  yield* mustSee(objectKey)
   const store = yield* Store
   const existing = yield* store.first(Favorite, { where: { userId, objectKey, recordId } })
 
@@ -573,7 +627,14 @@ export const buildReports = Effect.fn('workspace.buildReports')(function* (
   const selling = crmConfig().home?.pipeline
   let pipeline = null
 
+  const visible = yield* seen
+
   for (const [objectKey, obj] of Object.entries(crmConfig().objects)) {
+    // An object kept from whoever asks is not in their reports.
+    if (!visible(objectKey)) {
+      continue
+    }
+
     const rows = yield* allRows(objectKey)
 
     if (selling?.object === objectKey) {
@@ -674,8 +735,9 @@ export const pipelineSummary = Effect.fn('workspace.pipelineSummary')(function* 
   const pipeline = crmConfig().home?.pipeline
   const part = roleHome(crmConfig(), held).pipeline
 
-  // No pipeline in the config, or every role this person holds leaves it off their Home.
-  if (!pipeline || !part) {
+  // No pipeline in the config, or every role this person holds leaves it off their Home, or its
+  // object is kept from them.
+  if (!pipeline || !part || !(yield* canSee(pipeline.object))) {
     return null
   }
 

@@ -7,6 +7,7 @@
  *   spools stats         refill last activity / last contacted / next task due
  *   spools harden        lock the tables away from Supabase's Data API roles
  *   spools scopes        `spools scopes backfill`: give rows on records their record's scope
+ *   spools rules         list records that already break a uniqueness rule (`unique` in the config)
  *   spools check-client  fail if server code reached the browser bundle
  */
 const commands = {
@@ -15,6 +16,7 @@ const commands = {
   stats: () => import('./stats'),
   harden: () => import('./harden'),
   scopes: () => import('./scopes'),
+  rules: () => import('./rules'),
   'check-client': () => import('./check-client'),
 }
 

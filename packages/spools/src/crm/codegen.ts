@@ -8,7 +8,7 @@
  * privileged role (which bypasses RLS), while Supabase's Data API roles get no
  * rows. scripts/db-harden.ts additionally revokes those roles' table privileges.
  */
-import { allTables } from '../server/store/schema-sql'
+import { allTables, conditionSql } from '../server/store/schema-sql'
 import { type AnyTable, type Column, columnName, type Kind } from '../server/store/table'
 import type { CrmConfig } from './config-schema'
 
@@ -79,6 +79,15 @@ function model(table: AnyTable): string {
 
   const rules = [
     ...table.unique.map((keys) => `  @@unique([${keys.join(', ')}])`),
+    // The config's uniqueness rules (src/crm/rules.ts): a unique index, partial when the rule picks
+    // out some rows. Prisma names it `<name>_<hash of what it says>`, so a rule that changes is a
+    // new index. The WHERE is the same SQL PGlite makes its index with (schema-sql.ts).
+    ...(table.uniqueWhere ?? []).map((rule) => {
+      const where = conditionSql(rule.where)
+      // Prisma adds 9 characters, and Postgres allows 63.
+      const name = `${table.name}_${rule.rule.replace(/[^A-Za-z0-9]+/g, '_')}`.slice(0, 54)
+      return `  @@index([${rule.columns.join(', ')}], unique: true${where === null ? '' : `, where: sql\`${where}\``}, name: "${name}")`
+    }),
     ...table.indexes.map((keys) => `  @@index([${keys.join(', ')}])`),
   ]
 

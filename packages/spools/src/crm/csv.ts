@@ -65,13 +65,19 @@ export const titleKey = norm
 
 type Column = { key: string; field: Obj['fields'][string] } | null
 
-/** Match a header row to the object's fields, by key or label. */
+/**
+ * Match a header row to the object's fields, by key or label. A field only
+ * the CRM writes (`readonly`, src/crm/rules.ts) is never matched: an import is
+ * a person's write, and its column is left out like an unknown one.
+ */
 function matchColumns(obj: Obj, header: string[]): Column[] {
   return header.map((h) => {
     const wanted = norm(h)
 
     const match = Object.entries(obj.fields).find(
-      ([key, field]) => norm(key) === wanted || norm(fieldLabel(key, field)) === wanted,
+      ([key, field]) =>
+        field.readonly !== true &&
+        (norm(key) === wanted || norm(fieldLabel(key, field)) === wanted),
     )
 
     return match ? { key: match[0], field: match[1] } : null

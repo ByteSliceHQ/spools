@@ -23,9 +23,9 @@ import type {
 } from '@prisma/orm-postgres/contract/types';
 
 export type StorageHash =
-  StorageHashBase<'e789f1945e40ddd2cebd61c33c7a79039b47d0bf1ffa0831c6efcb8951412d5a'>;
+  StorageHashBase<'ba7475592f2cd3be54c459767de2901547ccd2f30e96775f60d1649370a7ec26'>;
 export type ExecutionHash =
-  ExecutionHashBase<'e13893632b4fc4d915dbf9cc47eeedda1bb4b34ac05edd6b15b648367dd16b9a'>;
+  ExecutionHashBase<'40289701fe8fd3cef74f955797c34cdeaf8c195e143386da51caf6e6bc261217'>;
 export type ProfileHash =
   ProfileHashBase<'3916f444a8a17ad749191acf9e08dad97d1a327b88c2f1d45d12f240296aa8b2'>;
 
@@ -325,6 +325,13 @@ export namespace Models {
     summary: FieldOutputTypes['public']['Activity']['summary'];
     readonly [RelationKeys]?: never;
   };
+  export type public_ChangeSignal = {
+    id: FieldOutputTypes['public']['ChangeSignal']['id'];
+    key: FieldOutputTypes['public']['ChangeSignal']['key'];
+    stamp: FieldOutputTypes['public']['ChangeSignal']['stamp'];
+    updatedAt: FieldOutputTypes['public']['ChangeSignal']['updatedAt'];
+    readonly [RelationKeys]?: never;
+  };
   export type public_Company = {
     createdAt: FieldOutputTypes['public']['Company']['createdAt'];
     createdBy: FieldOutputTypes['public']['Company']['createdBy'];
@@ -584,6 +591,7 @@ export namespace Models {
 export declare const models: {
   public: {
     Activity: Models.public_Activity;
+    ChangeSignal: Models.public_ChangeSignal;
     Company: Models.public_Company;
     Contact: Models.public_Contact;
     Deal: Models.public_Deal;
@@ -742,6 +750,39 @@ type ContractBase = Omit<
                   };
                 },
               ];
+              foreignKeys: readonly [];
+            };
+            readonly change_signals: {
+              columns: {
+                readonly id: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: false;
+                  readonly many: false;
+                };
+                readonly key: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: false;
+                  readonly many: false;
+                };
+                readonly stamp: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: false;
+                  readonly many: false;
+                };
+                readonly updated_at: {
+                  readonly dataType: 'pg/timestamptz';
+                  readonly codecId: 'pg/timestamptz-date@1';
+                  readonly nullable: false;
+                  readonly typeParams: { readonly precision: 3 };
+                  readonly many: false;
+                };
+              };
+              primaryKey: { readonly columns: readonly ['id'] };
+              uniques: readonly [{ readonly columns: readonly ['key'] }];
+              indexes: readonly [];
               foreignKeys: readonly [];
             };
             readonly companies: {
@@ -2347,6 +2388,10 @@ type ContractBase = Omit<
   readonly targetFamily: 'sql';
   readonly roots: {
     readonly activities: { readonly namespace: 'public' & NamespaceId; readonly model: 'Activity' };
+    readonly change_signals: {
+      readonly namespace: 'public' & NamespaceId;
+      readonly model: 'ChangeSignal';
+    };
     readonly companies: { readonly namespace: 'public' & NamespaceId; readonly model: 'Company' };
     readonly contacts: { readonly namespace: 'public' & NamespaceId; readonly model: 'Contact' };
     readonly deals: { readonly namespace: 'public' & NamespaceId; readonly model: 'Deal' };
@@ -2484,6 +2529,41 @@ type ContractBase = Omit<
                 readonly recordId: { readonly column: 'record_id' };
                 readonly scope: { readonly column: 'scope' };
                 readonly summary: { readonly column: 'summary' };
+              };
+            };
+          };
+          readonly ChangeSignal: {
+            readonly fields: {
+              readonly id: {
+                readonly nullable: false;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+              readonly key: {
+                readonly nullable: false;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+              readonly stamp: {
+                readonly nullable: false;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+              readonly updatedAt: {
+                readonly nullable: false;
+                readonly type: {
+                  readonly kind: 'scalar';
+                  readonly codecId: 'pg/timestamptz-date@1';
+                  readonly typeParams: { readonly precision: 3 };
+                };
+              };
+            };
+            readonly relations: Record<string, never>;
+            readonly storage: {
+              readonly table: 'change_signals';
+              readonly namespaceId: 'public';
+              readonly fields: {
+                readonly id: { readonly column: 'id' };
+                readonly key: { readonly column: 'key' };
+                readonly stamp: { readonly column: 'stamp' };
+                readonly updatedAt: { readonly column: 'updated_at' };
               };
             };
           };
@@ -3975,6 +4055,31 @@ type ContractBase = Omit<
           readonly ref: {
             readonly entry: 'activities';
             readonly field: 'id';
+            readonly namespace: 'public';
+          };
+        },
+        {
+          readonly onCreate: { readonly id: 'uuidv4'; readonly kind: 'generator' };
+          readonly ref: {
+            readonly entry: 'change_signals';
+            readonly field: 'id';
+            readonly namespace: 'public';
+          };
+        },
+        {
+          readonly onCreate: {
+            readonly id: 'timestampNow';
+            readonly kind: 'generator';
+            readonly params: { readonly precision: 3 };
+          };
+          readonly onUpdate: {
+            readonly id: 'timestampNow';
+            readonly kind: 'generator';
+            readonly params: { readonly precision: 3 };
+          };
+          readonly ref: {
+            readonly entry: 'change_signals';
+            readonly field: 'updated_at';
             readonly namespace: 'public';
           };
         },

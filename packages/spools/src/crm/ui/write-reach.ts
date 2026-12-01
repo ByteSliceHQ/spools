@@ -1,6 +1,8 @@
 import { createContext, useContext } from 'react'
 import { z } from 'zod'
 
+import type { ObjectAccess } from '../roles'
+import { fieldEditable, type RuledObject } from '../rules'
 import { scopeColumnOf, type ScopedObjects, type ScopeSession, writeReach } from '../scopes'
 import type { RecordData } from './fields'
 
@@ -21,21 +23,42 @@ export type PageReach = {
   readonly record: (objectKey: string, record: RecordData | null | undefined) => boolean
   /** Whether a task or note can be changed, by the scope it carries. */
   readonly hanging: (scope: string | null | undefined) => boolean
+  /**
+   * Whether a field of this record is offered for editing at all: not one a
+   * record rule keeps from people (readonly, immutable once made, a lock, an
+   * append-only object: src/crm/rules.ts). Undefined `record` is one being made.
+   */
+  readonly field: (objectKey: string, fieldKey: string, record: RecordData | undefined) => boolean
 }
 
 /** A record's scope as the page holds it: text, or nothing. Anything else is a scope the page wasn't given. */
 const heldScope = z.string().nullable()
 
-/** What this person may change, from the session's scopes and the config's scoped objects. */
+/**
+ * What this person may change, from the session's scopes, the config's scoped
+ * objects and what their roles keep from them (`access`, docs/roles.md#access):
+ * an object they may only read, or not see, has no record they can change.
+ */
 export function pageReach(
   session: Pick<ScopeSession, 'canWrite' | 'writes'> | null | undefined,
   config: ScopedObjects,
+  access: ObjectAccess | null = null,
+  /** The config's objects, for their record rules. Without them no field is kept from anyone. */
+  objects: Readonly<Record<string, RuledObject>> = {},
 ): PageReach {
   const reach = writeReach(session)
 
   return {
+    field: (objectKey, fieldKey, record) => {
+      const obj = Object.hasOwn(objects, objectKey) ? objects[objectKey] : undefined
+      return obj === undefined || fieldEditable(obj, fieldKey, record)
+    },
     any: reach.any,
     record: (objectKey, record) => {
+      if (access && (access.hidden.includes(objectKey) || access.readOnly.includes(objectKey))) {
+        return false
+      }
+
       const column = scopeColumnOf(config, objectKey)
 
       if (column === undefined || !record) {

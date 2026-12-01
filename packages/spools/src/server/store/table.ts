@@ -61,6 +61,23 @@ export type TableScope =
       readonly personal?: boolean
     }
 
+/** A condition on one column: it holds a value, or is (or isn't) empty. */
+export type ColumnCondition =
+  | { readonly column: string; readonly equals: string | number | boolean }
+  | { readonly column: string; readonly empty: boolean }
+
+/**
+ * Columns no two rows may share the values of, among the rows that meet every
+ * condition of `where` (a partial unique index; all rows when it is empty). An
+ * empty value never clashes. `rule` is the name a refusal is known by: an
+ * object's `unique` rule in crm.config.json (src/crm/rules.ts).
+ */
+export type UniqueWhere = {
+  readonly rule: string
+  readonly columns: readonly string[]
+  readonly where: readonly ColumnCondition[]
+}
+
 export type Table<Row = unknown, Insert = unknown> = {
   /** The name of one row, e.g. "Task". Also its Prisma model. */
   readonly model: string
@@ -73,6 +90,8 @@ export type Table<Row = unknown, Insert = unknown> = {
   readonly relations: Readonly<Record<string, Relation>>
   /** Sets of columns no two rows may share. */
   readonly unique: readonly (readonly string[])[]
+  /** Uniqueness rules, each optionally over the rows a condition picks out (an object's `unique` in the config). */
+  readonly uniqueWhere?: readonly UniqueWhere[] | undefined
   readonly indexes: readonly (readonly string[])[]
   /** Columns searched as text, most important first. */
   readonly search?: { readonly name: string; readonly columns: readonly string[] }

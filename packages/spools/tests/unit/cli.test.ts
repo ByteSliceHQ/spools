@@ -143,7 +143,7 @@ describe('spools', () => {
       expect(result.exitCode).toBe(1)
 
       expect(result.stderr).toContain(
-        'Usage: spools <gen | init | stats | harden | scopes | check-client>',
+        'Usage: spools <gen | init | stats | harden | scopes | rules | check-client>',
       )
 
       expect(result.stdout).toBe('')

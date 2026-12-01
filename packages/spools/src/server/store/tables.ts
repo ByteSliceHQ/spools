@@ -456,6 +456,27 @@ last read them from the network. A copy to look at: the network is where it is c
   unique: [['account', 'externalId']],
 })
 
+// ── Change signals (src/server/signals.ts) ──────────────────────────────────
+
+/**
+ * "Last changed" marks, for pages that refresh when what they show changes.
+ * Not a CRM object: no hooks, no timeline, no scope.
+ */
+export const ChangeSignal = defineTable({
+  model: 'ChangeSignal',
+  name: 'change_signals',
+  doc: `When something last changed, by key: an object ("jobs") or one record ("jobs:<id>").
+Touched after every committed change to a record, its timeline, tasks and notes
+(src/server/signals.ts); a page asks whether its keys moved (\`changedSince\`).`,
+  columns: {
+    id: id(),
+    key: text({ doc: 'An object key, or "<object>:<record id>".' }),
+    stamp: text({ doc: 'Made anew on every change: a page compares the one it was given.' }),
+    updatedAt: updatedAt(),
+  },
+  unique: [['key']],
+})
+
 /** Every system table, in the order they are written to the schema. */
 export const systemTables: readonly AnyTable[] = [
   Activity,
@@ -474,4 +495,5 @@ export const systemTables: readonly AnyTable[] = [
   MarketingSite,
   MarketingPost,
   MarketingAd,
+  ChangeSignal,
 ]

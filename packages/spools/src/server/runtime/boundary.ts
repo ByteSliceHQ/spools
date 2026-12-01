@@ -2,6 +2,7 @@ import { getRequest, setResponseHeader, setResponseStatus } from '@tanstack/reac
 import { Cause, Duration, Effect, Exit, type ManagedRuntime, Option } from 'effect'
 
 import { grantNow } from '../../crm/scopes'
+import { asPerson } from '../object-access'
 import {
   accessOf,
   asUser,
@@ -179,8 +180,9 @@ export function crmHandler<I, A, E extends StaffError>(
       signedIn(session?.userId).pipe(
         Effect.tapError(refusedPage(asked)),
         // In a Spool with record scopes the program reaches what this person holds, in the scope they asked to work in.
+        // With role access in the config (docs/roles.md#access), it reaches what their roles let it.
         Effect.flatMap((user) =>
-          asUser(user, wanted(session, asked.headers))(program({ data, user })),
+          asUser(user, wanted(session, asked.headers))(asPerson(user)(program({ data, user }))),
         ),
       ),
     )
@@ -269,7 +271,10 @@ export function apiRoute<P, E extends StaffError>(
       { headers: request.headers, signal: request.signal, session },
       signedIn(session?.userId).pipe(
         Effect.flatMap((user) =>
-          asUser(user, wanted(session, request.headers))(program({ request, params, user })),
+          asUser(
+            user,
+            wanted(session, request.headers),
+          )(asPerson(user)(program({ request, params, user }))),
         ),
         Effect.catch((error: StaffError) =>
           Effect.succeed(

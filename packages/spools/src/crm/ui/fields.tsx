@@ -619,11 +619,20 @@ export type FormRead = { values: Record<string, FormValue>; unreadable: string[]
  * relations field whose change can't be read is named in `unreadable` and left
  * out of `values`: the form says so instead of saving the record without it.
  */
-export function formValues(data: FormData, fields: Record<string, CrmField>): FormRead {
+export function formValues(
+  data: FormData,
+  fields: Record<string, CrmField>,
+  /** The fields the form offered: one a record rule keeps from people is not sent (src/crm/rules.ts). */
+  offered: (key: string) => boolean = () => true,
+): FormRead {
   const values: Record<string, FormValue> = {}
   const unreadable: string[] = []
 
   for (const [key, field] of Object.entries(fields)) {
+    if (!offered(key)) {
+      continue
+    }
+
     const name = inputName(key, field)
 
     if (field.type === 'relations') {

@@ -156,7 +156,7 @@ export function Home(): ReactNode {
   const { counts, activities, tasks, pipeline } = route.useLoaderData()
   const config = useCrmConfig()
   const navigate = useNavigate()
-  const { user, roles } = useRouteContext({ from: '/_crm' })
+  const { user, roles, access } = useRouteContext({ from: '/_crm' })
   const [prompt, setPrompt] = useState('')
   const [addingTask, setAddingTask] = useState(false)
   const [creating, setCreating] = useState(false)
@@ -167,7 +167,7 @@ export function Home(): ReactNode {
   // What this person's roles make of Home: whether the New button is theirs, and which owner field they fill.
   const mine = roleHome(config, roles?.held ?? [])
   // The tiles follow the sidebar: what this person's roles leave out of one is left out of the other.
-  const hidden = hiddenObjects(config, roles?.held ?? [])
+  const hidden = [...hiddenObjects(config, roles?.held ?? []), ...(access?.hidden ?? [])]
   const shown = Object.entries(config.objects).filter(([key]) => !hidden.includes(key))
   const selling = config.home?.pipeline
 

@@ -2,6 +2,7 @@ import { getRouteApi, useRouter } from '@tanstack/react-router'
 import { Users } from 'lucide-react'
 import { type ReactNode, useState } from 'react'
 
+import { roleReach, usesObjectAccess } from '../crm/roles'
 import { Avatar, Button, cx, inputClass } from '../crm/ui/kit'
 import { TopBar } from '../crm/ui/shell'
 import { useCrmConfig } from '../crm/ui/use-crm'
@@ -56,6 +57,8 @@ export function Team(): ReactNode {
   const readOnly = !writable
   // Only the CRM's own table is by email: a provider's roles are on an account, which has to exist.
   const byEmail = managedIn === null
+  // Whether roles here say what people may open and change, which the server enforces.
+  const guarded = usesObjectAccess(useCrmConfig())
   const router = useRouter()
   const [saving, setSaving] = useState<string | null>(null)
   const [error, setError] = useState<string>()
@@ -109,8 +112,9 @@ export function Team(): ReactNode {
       <div className="min-h-0 flex-1 overflow-y-auto p-3">
         <div className="mx-auto max-w-3xl space-y-3">
           <p className="text-c-fg2 px-1">
-            A role decides what someone&rsquo;s Home and sidebar show. It doesn&rsquo;t change what
-            they can open. Someone with no role sees everything.
+            {guarded
+              ? 'A role decides what someone’s Home and sidebar show, and which records they can open and change: what each role may do is below. Someone with several roles gets what any of them allows.'
+              : 'A role decides what someone’s Home and sidebar show. It doesn’t change what they can open. Someone with no role sees everything.'}
           </p>
 
           {managedIn !== null && (
@@ -133,6 +137,8 @@ export function Team(): ReactNode {
               <p className="text-c-fg3 px-4 py-5 text-center">Nobody has signed in yet.</p>
             )}
           </section>
+
+          {guarded && <RoleAccessTable />}
 
           {byEmail && !readOnly && (
             <form
@@ -183,5 +189,55 @@ export function Team(): ReactNode {
         </div>
       </div>
     </>
+  )
+}
+
+/**
+ * What each role may do with each object, from the config: the server enforces
+ * it (docs/roles.md#access). Someone who holds no role gets the default row.
+ */
+function RoleAccessTable(): ReactNode {
+  const config = useCrmConfig()
+  const objects = Object.entries(config.objects)
+  const roles = Object.entries(config.roles ?? {})
+  const words = { edits: 'Edits', reads: 'Reads only', hidden: '—' } as const
+  const noRole = config.access?.default
+
+  const rows = [
+    ...roles.map(([key, role]) => ({ key, label: role.label, role })),
+    { key: '', label: 'No role', role: { label: 'No role', hide: [], access: noRole } },
+  ]
+
+  return (
+    <section
+      className="border-c-line bg-c-raised overflow-x-auto rounded-xl border"
+      data-guide="team-access"
+    >
+      <table className="w-full text-left">
+        <caption className="text-c-fg2 px-4 pt-3 text-left">What each role may do</caption>
+        <thead>
+          <tr className="text-c-fg3">
+            <th className="px-4 py-2 font-medium">Role</th>
+            {objects.map(([key, obj]) => (
+              <th key={key} className="px-2 py-2 font-medium">
+                {obj.labelPlural}
+              </th>
+            ))}
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map(({ key, label, role }) => (
+            <tr key={key || 'none'} className="border-c-line border-t">
+              <th className="px-4 py-2 font-medium">{label}</th>
+              {objects.map(([objectKey]) => (
+                <td key={objectKey} className="text-c-fg2 px-2 py-2">
+                  {words[roleReach(role, objectKey)]}
+                </td>
+              ))}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </section>
   )
 }
