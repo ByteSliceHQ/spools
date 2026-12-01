@@ -23,9 +23,9 @@ import type {
 } from '@internal/contract/types';
 
 export type StorageHash =
-  StorageHashBase<'c1941e230f2316b53da36919540fd288a005837fa7b758692d3108d2519f4df4'>;
+  StorageHashBase<'449a9fc4cd1f51132166943ef9e84dbd49c000b3cfc55c63dfa10c382085d07d'>;
 export type ExecutionHash =
-  ExecutionHashBase<'85b351baf3819471ac9d9ea14a5ea7cfaacc2e358d402da75a8ca1f704eeec27'>;
+  ExecutionHashBase<'f2212c7efd5d54d738fd282aa865f82ac43707283d34a9777f404c06c993417b'>;
 export type ProfileHash =
   ProfileHashBase<'3916f444a8a17ad749191acf9e08dad97d1a327b88c2f1d45d12f240296aa8b2'>;
 
@@ -452,6 +452,21 @@ export namespace Models {
     userId: FieldOutputTypes['public']['GuideProgress']['userId'];
     readonly [RelationKeys]?: never;
   };
+  export type public_IdempotentRequest = {
+    answer: FieldOutputTypes['public']['IdempotentRequest']['answer'];
+    caller: FieldOutputTypes['public']['IdempotentRequest']['caller'];
+    contentType: FieldOutputTypes['public']['IdempotentRequest']['contentType'];
+    createdAt: FieldOutputTypes['public']['IdempotentRequest']['createdAt'];
+    endpoint: FieldOutputTypes['public']['IdempotentRequest']['endpoint'];
+    expiresAt: FieldOutputTypes['public']['IdempotentRequest']['expiresAt'];
+    fingerprint: FieldOutputTypes['public']['IdempotentRequest']['fingerprint'];
+    id: FieldOutputTypes['public']['IdempotentRequest']['id'];
+    key: FieldOutputTypes['public']['IdempotentRequest']['key'];
+    sealed: FieldOutputTypes['public']['IdempotentRequest']['sealed'];
+    status: FieldOutputTypes['public']['IdempotentRequest']['status'];
+    updatedAt: FieldOutputTypes['public']['IdempotentRequest']['updatedAt'];
+    readonly [RelationKeys]?: never;
+  };
   export type public_Integration = {
     account: FieldOutputTypes['public']['Integration']['account'];
     connectedAt: FieldOutputTypes['public']['Integration']['connectedAt'];
@@ -716,6 +731,7 @@ export declare const models: {
     Favorite: Models.public_Favorite;
     FileUpload: Models.public_FileUpload;
     GuideProgress: Models.public_GuideProgress;
+    IdempotentRequest: Models.public_IdempotentRequest;
     Integration: Models.public_Integration;
     Kit: Models.public_Kit;
     KitStockists: Models.public_KitStockists;
@@ -1706,6 +1722,105 @@ type ContractBase = Omit<
               primaryKey: { readonly columns: readonly ['id'] };
               uniques: readonly [{ readonly columns: readonly ['user_id', 'guide_id'] }];
               indexes: readonly [];
+              foreignKeys: readonly [];
+            };
+            readonly idempotent_requests: {
+              columns: {
+                readonly answer: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly caller: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: false;
+                  readonly many: false;
+                };
+                readonly content_type: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly created_at: {
+                  readonly dataType: 'pg/timestamptz';
+                  readonly codecId: 'pg/timestamptz-date@1';
+                  readonly nullable: false;
+                  readonly default: { readonly kind: 'function'; readonly expression: 'now()' };
+                  readonly typeParams: { readonly precision: 3 };
+                  readonly many: false;
+                };
+                readonly endpoint: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: false;
+                  readonly many: false;
+                };
+                readonly expires_at: {
+                  readonly dataType: 'pg/timestamptz';
+                  readonly codecId: 'pg/timestamptz-date@1';
+                  readonly nullable: false;
+                  readonly typeParams: { readonly precision: 3 };
+                  readonly many: false;
+                };
+                readonly fingerprint: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: false;
+                  readonly many: false;
+                };
+                readonly id: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: false;
+                  readonly many: false;
+                };
+                readonly key: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: false;
+                  readonly many: false;
+                };
+                readonly sealed: {
+                  readonly dataType: 'pg/bool';
+                  readonly codecId: 'pg/bool@1';
+                  readonly nullable: false;
+                  readonly default: {
+                    readonly kind: 'literal';
+                    readonly value: DefaultLiteralValue<'pg/bool@1', false>;
+                  };
+                  readonly many: false;
+                };
+                readonly status: {
+                  readonly dataType: 'pg/int4';
+                  readonly codecId: 'pg/int4@1';
+                  readonly nullable: false;
+                  readonly default: {
+                    readonly kind: 'literal';
+                    readonly value: DefaultLiteralValue<'pg/int4@1', 0>;
+                  };
+                  readonly many: false;
+                };
+                readonly updated_at: {
+                  readonly dataType: 'pg/timestamptz';
+                  readonly codecId: 'pg/timestamptz-date@1';
+                  readonly nullable: false;
+                  readonly typeParams: { readonly precision: 3 };
+                  readonly many: false;
+                };
+              };
+              primaryKey: { readonly columns: readonly ['id'] };
+              uniques: readonly [{ readonly columns: readonly ['caller', 'endpoint', 'key'] }];
+              indexes: readonly [
+                {
+                  readonly name: 'idempotent_requests_caller_expires_at_idx_3ec22704';
+                  readonly prefix: 'idempotent_requests_caller_expires_at_idx';
+                  readonly columns: readonly ['caller', 'expires_at'];
+                  readonly unique: false;
+                },
+              ];
               foreignKeys: readonly [];
             };
             readonly integrations: {
@@ -3275,6 +3390,10 @@ type ContractBase = Omit<
       readonly namespace: 'public' & NamespaceId;
       readonly model: 'GuideProgress';
     };
+    readonly idempotent_requests: {
+      readonly namespace: 'public' & NamespaceId;
+      readonly model: 'IdempotentRequest';
+    };
     readonly integrations: {
       readonly namespace: 'public' & NamespaceId;
       readonly model: 'Integration';
@@ -4194,6 +4313,89 @@ type ContractBase = Omit<
                 readonly id: { readonly column: 'id' };
                 readonly outcome: { readonly column: 'outcome' };
                 readonly userId: { readonly column: 'user_id' };
+              };
+            };
+          };
+          readonly IdempotentRequest: {
+            readonly fields: {
+              readonly answer: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+              readonly caller: {
+                readonly nullable: false;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+              readonly contentType: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+              readonly createdAt: {
+                readonly nullable: false;
+                readonly type: {
+                  readonly kind: 'scalar';
+                  readonly codecId: 'pg/timestamptz-date@1';
+                  readonly typeParams: { readonly precision: 3 };
+                };
+              };
+              readonly endpoint: {
+                readonly nullable: false;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+              readonly expiresAt: {
+                readonly nullable: false;
+                readonly type: {
+                  readonly kind: 'scalar';
+                  readonly codecId: 'pg/timestamptz-date@1';
+                  readonly typeParams: { readonly precision: 3 };
+                };
+              };
+              readonly fingerprint: {
+                readonly nullable: false;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+              readonly id: {
+                readonly nullable: false;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+              readonly key: {
+                readonly nullable: false;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+              readonly sealed: {
+                readonly nullable: false;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/bool@1' };
+              };
+              readonly status: {
+                readonly nullable: false;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/int4@1' };
+              };
+              readonly updatedAt: {
+                readonly nullable: false;
+                readonly type: {
+                  readonly kind: 'scalar';
+                  readonly codecId: 'pg/timestamptz-date@1';
+                  readonly typeParams: { readonly precision: 3 };
+                };
+              };
+            };
+            readonly relations: Record<string, never>;
+            readonly storage: {
+              readonly table: 'idempotent_requests';
+              readonly namespaceId: 'public';
+              readonly fields: {
+                readonly answer: { readonly column: 'answer' };
+                readonly caller: { readonly column: 'caller' };
+                readonly contentType: { readonly column: 'content_type' };
+                readonly createdAt: { readonly column: 'created_at' };
+                readonly endpoint: { readonly column: 'endpoint' };
+                readonly expiresAt: { readonly column: 'expires_at' };
+                readonly fingerprint: { readonly column: 'fingerprint' };
+                readonly id: { readonly column: 'id' };
+                readonly key: { readonly column: 'key' };
+                readonly sealed: { readonly column: 'sealed' };
+                readonly status: { readonly column: 'status' };
+                readonly updatedAt: { readonly column: 'updated_at' };
               };
             };
           };
@@ -6001,6 +6203,43 @@ type ContractBase = Omit<
           readonly ref: {
             readonly entry: 'guide_progress';
             readonly field: 'id';
+            readonly namespace: 'public';
+          };
+        },
+        {
+          readonly onCreate: {
+            readonly id: 'timestampNow';
+            readonly kind: 'generator';
+            readonly params: { readonly precision: 3 };
+          };
+          readonly ref: {
+            readonly entry: 'idempotent_requests';
+            readonly field: 'created_at';
+            readonly namespace: 'public';
+          };
+        },
+        {
+          readonly onCreate: { readonly id: 'uuidv4'; readonly kind: 'generator' };
+          readonly ref: {
+            readonly entry: 'idempotent_requests';
+            readonly field: 'id';
+            readonly namespace: 'public';
+          };
+        },
+        {
+          readonly onCreate: {
+            readonly id: 'timestampNow';
+            readonly kind: 'generator';
+            readonly params: { readonly precision: 3 };
+          };
+          readonly onUpdate: {
+            readonly id: 'timestampNow';
+            readonly kind: 'generator';
+            readonly params: { readonly precision: 3 };
+          };
+          readonly ref: {
+            readonly entry: 'idempotent_requests';
+            readonly field: 'updated_at';
             readonly namespace: 'public';
           };
         },

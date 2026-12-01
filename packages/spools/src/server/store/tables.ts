@@ -4,6 +4,7 @@ import {
   createdAt,
   date,
   defineTable,
+  boolean,
   float,
   id,
   integer,
@@ -456,6 +457,41 @@ last read them from the network. A copy to look at: the network is where it is c
   unique: [['account', 'externalId']],
 })
 
+// ── Idempotent requests (src/server/idempotency.ts) ──────────────────────────
+
+export const IdempotentRequest = defineTable({
+  model: 'IdempotentRequest',
+  name: 'idempotent_requests',
+  doc: `A request sent with an \`Idempotency-Key\`: claimed by the first copy to arrive
+(the unique index is the claim), then the answer it got, kept to give again to a
+repeat. Not a CRM object: no page, search or assistant reads it.`,
+  columns: {
+    id: id(),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+    caller: text({ doc: 'Whose key it is: "staff:<user id>" or "portal:<portal>:<member id>".' }),
+    endpoint: text({ doc: 'The method and path, e.g. "POST /api/field/jobs/1/log".' }),
+    key: text({ doc: 'The `Idempotency-Key` the caller sent.' }),
+    fingerprint: text({
+      doc: "SHA-256 of the request's body, in hex: the same key with another body is refused.",
+    }),
+    status: withDefault(
+      integer({ doc: "The answer's HTTP status; 0 while the first copy is still running." }),
+      0,
+    ),
+    answer: optional(
+      text({ doc: "The answer's body, sealed by the vault when the Spool has one." }),
+    ),
+    sealed: withDefault(boolean(), false),
+    contentType: optional(text()),
+    expiresAt: timestamp({
+      doc: 'When the answer stops being given again, and the row may be swept.',
+    }),
+  },
+  unique: [['caller', 'endpoint', 'key']],
+  indexes: [['caller', 'expiresAt']],
+})
+
 /** Every system table, in the order they are written to the schema. */
 export const systemTables: readonly AnyTable[] = [
   Activity,
@@ -474,4 +510,5 @@ export const systemTables: readonly AnyTable[] = [
   MarketingSite,
   MarketingPost,
   MarketingAd,
+  IdempotentRequest,
 ]
