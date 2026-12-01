@@ -438,6 +438,20 @@ What to know:
   record's key moves for a change to fields the member can't read, and an object's key for a
   change to any of its records.
 
+### Residual risks you accept
+
+What the framework does not close, by design or for now. Each is yours to weigh:
+
+- Uniqueness 409s tell anyone whose write clashes that a record with those values exists, across rows and record scopes.
+- An object-level `changedSince` key tells when any record of the object changed, records out of reach included.
+- Automations after a member's write run with the portal lifted (`automationsAsServer`), and act on values the member wrote.
+- Values a `before` hook returns are written as the server's: not checked against a member's `create`/`update`, rows or `readonly`.
+- A write can run twice if storing its idempotent answer fails on every retry: the claim then goes stale and a repeat runs.
+- Quotas count in fixed windows (a UTC day, a minute): about twice a limit can go through around a window's edge.
+- Signing keys Clerk rotates in are picked up within a minute of the first token that names them, and dropped keys within an hour.
+- With the memory limiter, rate limits and the identity cache are per server instance: N instances allow about N times a limit.
+- A file store that doesn't enforce an upload's declared type or size relies on the CRM's check at finish, which a store that can't say a size skips for teammates.
+
 ## Things to know
 
 - **The development parts don't run in production.** A copy with no keys uses a database
