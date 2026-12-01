@@ -100,6 +100,13 @@ const SITES: readonly Site[] = [
   {
     file: 'server/service.ts',
     within: 'deleteRecord',
+    effect: /fromHook\('beforeDelete'/,
+    after: /mustWrite\(/,
+    why: RECORD,
+  },
+  {
+    file: 'server/service.ts',
+    within: 'deleteRecord',
     effect: /fromHook\('afterDelete'/,
     after: /mustWrite\(/,
     why: RECORD,
@@ -358,6 +365,13 @@ const SITES: readonly Site[] = [
     effect: /recordFiles\.openFile\(/,
     after: /readableRecord\(/,
     why: 'the folder must be one the portal names and the record one the member reads; the file module checks the file is in that folder',
+  },
+  {
+    file: 'server/portals.ts',
+    within: 'readPortalFile',
+    effect: /recordFiles\.openFile\(/,
+    after: /readableRecord\(/,
+    why: 'as portalFileLink: a folder the portal names, a record the member reads, and the file asked to be in that folder (`mustBeInFolder`)',
   },
   {
     file: 'server/portals.ts',
