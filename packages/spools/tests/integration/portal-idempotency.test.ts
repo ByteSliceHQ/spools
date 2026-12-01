@@ -355,6 +355,132 @@ describe('copies racing from several servers', () => {
       expect(outcome.connections).toBeGreaterThanOrEqual(SERVERS)
     },
   )
+
+  /** A promise to hold a copy's work on, and the way to let it go. */
+  const gate = () => {
+    let open: () => void = () => undefined
+
+    const held = new Promise<void>((resolve) => {
+      open = resolve
+    })
+
+    return { held, open }
+  }
+
+  const statusesOf = (exits: readonly Exit.Exit<Response, unknown>[]) =>
+    exits.map((exit) => (Exit.isSuccess(exit) ? exit.value.status : 0)).toSorted()
+
+  test('a running claim renewed on one server is taken over by none of the others', async () => {
+    const claim = claimOf(freshKey())
+    const slow = gate()
+    const [first] = servers(1, Vault.none)
+    const copies = servers(SERVERS, Vault.none)
+    let ran = 0
+
+    try {
+      const running = first?.runPromise(
+        replayable(
+          claim,
+          Effect.promise(() => slow.held).pipe(
+            Effect.tap(() => Effect.sync(() => ran++)),
+            Effect.as(Response.json({ ok: 'slow' }, { status: 201 })),
+          ),
+          { renewEvery: '20 millis' },
+        ),
+      )
+
+      await Bun.sleep(40)
+
+      // As if a minute had passed since the claim was made: only its renewal keeps it.
+      await db.update(
+        IdempotentRequest,
+        { where: { key: claim.key } },
+        { createdAt: new Date(Date.now() - PENDING_MS - 1000) },
+      )
+
+      await Bun.sleep(100)
+
+      const exits = await onAll(
+        copies,
+        replayable(
+          claim,
+          Effect.sync(() => ran++).pipe(Effect.as(Response.json({ ok: 'copy' }, { status: 201 }))),
+        ),
+        EACH,
+      )
+
+      expect(statusesOf(exits)).toEqual(Array.from({ length: SERVERS * EACH }, () => 409))
+      slow.open()
+      expect((await running)?.status).toBe(201)
+      expect(ran).toBe(1)
+    } finally {
+      slow.open()
+      await shutDown([...copies, ...(first ? [first] : [])])
+    }
+  })
+
+  test('a stopped server’s claim is taken over by exactly one, and its late failure releases only its own', async () => {
+    const claim = claimOf(freshKey())
+    const stalledWork = gate()
+    const newWork = gate()
+    const [stopped] = servers(1, Vault.none)
+    const copies = servers(SERVERS, Vault.none)
+    let ran = 0
+
+    try {
+      // Never renewed while the test runs: it is the server that stopped.
+      const stalled = stopped?.runPromise(
+        replayable(
+          claim,
+          Effect.promise(() => stalledWork.held).pipe(
+            Effect.as(Response.json({ ok: 'late' }, { status: 503 })),
+          ),
+          { renewEvery: '1 hour' },
+        ),
+      )
+
+      await Bun.sleep(40)
+
+      await db.update(
+        IdempotentRequest,
+        { where: { key: claim.key } },
+        { createdAt: new Date(Date.now() - PENDING_MS - 1000) },
+      )
+
+      const racing = onAll(
+        copies,
+        replayable(
+          claim,
+          Effect.promise(() => newWork.held).pipe(
+            Effect.tap(() => Effect.sync(() => ran++)),
+            Effect.as(Response.json({ ok: 'new' }, { status: 201 })),
+          ),
+        ),
+        EACH,
+      )
+
+      await Bun.sleep(150)
+
+      // The stopped server wakes and fails: it lets go of its own claim, which is no longer there.
+      stalledWork.open()
+      expect((await stalled)?.status).toBe(503)
+
+      const pending = await db.find(IdempotentRequest, { where: { key: claim.key } })
+      expect(pending).toHaveLength(1)
+      expect(pending[0]?.status).toBe(0)
+
+      newWork.open()
+      expect(statusesOf(await racing)).toEqual(oneRan)
+      expect(ran).toBe(1)
+
+      const [row] = await db.find(IdempotentRequest, { where: { key: claim.key } })
+      expect(row?.status).toBe(201)
+    } finally {
+      stalledWork.open()
+      newWork.open()
+      await shutDown([...copies, ...(stopped ? [stopped] : [])])
+    }
+  })
 })
 
 describe('kept answers', () => {
