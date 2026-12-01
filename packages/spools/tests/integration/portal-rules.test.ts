@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, test } from 'bun:test'
+import { beforeEach, expect, test } from 'bun:test'
 
 import { Effect } from 'effect'
 
@@ -6,11 +6,13 @@ import * as api from '../../src/server/extension-api'
 import { portalRoute } from '../../src/server/handlers'
 import * as records from '../../src/server/records'
 import { apiRoute as effectApiRoute } from '../../src/server/runtime/boundary'
+import { Vault } from '../../src/server/runtime/vault'
 import { asSystem } from '../../src/server/scopes'
 import * as service from '../../src/server/service'
 import { recordKey } from '../../src/server/signals'
 import { runTool } from '../../src/server/tools'
 import { run } from '../../src/testing/run'
+import { describe } from './portal-keys'
 import {
   crewRequest,
   ids,
@@ -96,6 +98,14 @@ describe('a uniqueness rule', () => {
   })
 
   test('an idempotent replay of the refused request is given the same 409', async () => {
+    // Answers are kept with their bodies only when a vault seals them (src/server/idempotency.ts).
+    await installWorld({
+      vault: Vault.layerTest({
+        encrypt: async (text) => `sealed:${Buffer.from(text).toString('base64')}`,
+        decrypt: async (text) => Buffer.from(text.slice(7), 'base64').toString(),
+      }),
+    })
+
     await asCara(() => checkIn())
     const key = `rules-${Date.now()}`
     const body = { attempt: 1 }

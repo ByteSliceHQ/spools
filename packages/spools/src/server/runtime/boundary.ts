@@ -438,7 +438,9 @@ const once = <E, R>(
       return noStore({ error: 'invalid_idempotency_key' }, 400)
     }
 
-    const endpoint = `${request.method} ${new URL(request.url).pathname}`
+    // The query is part of what was asked: `?draft=1` and `?draft=0` are two requests.
+    const url = new URL(request.url)
+    const endpoint = `${request.method} ${url.pathname}${url.search}`
 
     return yield* read === 'none'
       ? program(again, body)
@@ -608,7 +610,9 @@ export function portalRoute<P, E extends StaffError>(
           member,
           scope,
         )(
-          once(portalActorId(member), request, options, (read, body) =>
+          // The key is the verified sign-in's as this member: a roster record relinked to
+          // someone else doesn't hand them its answers.
+          once(`${portalActorId(member)}:${member.userId}`, request, options, (read, body) =>
             answeringConflicts(program({ request: read, params, member, body })),
           ),
         )

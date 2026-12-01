@@ -469,8 +469,12 @@ repeat. Not a CRM object: no page, search or assistant reads it.`,
     id: id(),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
-    caller: text({ doc: 'Whose key it is: "staff:<user id>" or "portal:<portal>:<member id>".' }),
-    endpoint: text({ doc: 'The method and path, e.g. "POST /api/field/jobs/1/log".' }),
+    caller: text({
+      doc: 'Whose key it is: "staff:<user id>" or "portal:<portal>:<member id>:<user id>".',
+    }),
+    endpoint: text({
+      doc: 'The method, path and query, e.g. "POST /api/field/jobs/1/log?draft=1".',
+    }),
     key: text({ doc: 'The `Idempotency-Key` the caller sent.' }),
     fingerprint: text({
       doc: "SHA-256 of the request's body, in hex: the same key with another body is refused.",
@@ -480,10 +484,20 @@ repeat. Not a CRM object: no page, search or assistant reads it.`,
       0,
     ),
     answer: optional(
-      text({ doc: "The answer's body, sealed by the vault when the Spool has one." }),
+      text({
+        doc: "The answer's body, sealed by the vault. Empty without a vault: no body is kept in the clear.",
+      }),
+    ),
+    answerDigest: optional(
+      text({ doc: "SHA-256 of the answer's body, in hex, when the body itself is not kept." }),
     ),
     sealed: withDefault(boolean(), false),
     contentType: optional(text()),
+    claim: optional(
+      text({
+        doc: 'The running request that holds the key: only it renews, answers or lets go of its claim.',
+      }),
+    ),
     expiresAt: timestamp({
       doc: 'When the answer stops being given again, and the row may be swept.',
     }),

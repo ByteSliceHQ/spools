@@ -222,19 +222,31 @@ record, and names no person.
 ## Idempotent requests
 
 A write (anything but `GET` and `HEAD`) sent with an `Idempotency-Key` header (8 to 128 letters,
-digits, `-` or `_`) runs once per member, endpoint and key:
+digits, `-` or `_`) runs once per member, endpoint and key. The member is the roster record and
+the sign-in together, and the endpoint is the method, path and query (`?draft=1` and `?draft=0`
+are two requests):
 
+- A key changes nothing about what your code reaches: it runs as the member, held to the
+  portal's fields and rows, exactly as it would without one. Only the server's own bookkeeping
+  of the key is outside the portal's guard.
 - The first answer below 500 is kept and given again to every repeat, with
-  `Idempotent-Replayed: true`: same status, body and type.
+  `Idempotent-Replayed: true`: same status, and, when the Spool has a [vault](adapters.md), the
+  same body and type.
+- Without a vault no answer's body is kept: a repeat is the first answer's status with an empty
+  body, `Idempotent-Body: withheld` and `Idempotent-Body-SHA256` (the hex SHA-256 of the body it
+  had). An answer is never kept in the clear. A front end that needs the body again reads the
+  record back, or the Spool adds a vault.
 - The same key with another body is 409 `key_reused`.
 - A copy that arrives while the first is still running is 409 `in_progress` with
   `Retry-After: 2`, on this server or any other.
 - A request that fails (500 or worse, an error, the caller going away) lets its key go, so a
-  retry runs. A claim left by a server that stopped counts as gone after a minute.
-- Answers are kept a week (`keepFor`), sealed by the [vault](adapters.md) when the Spool has
-  one, each for its own row and caller, so one moved to another row opens for nobody. A vault
-  that fails to seal keeps the status and not the body. Expired answers are swept as the caller
-  sends more.
+  retry runs. A running request renews its claim every ten seconds, however long it takes; a
+  claim left by a server that stopped counts as gone a minute after it was last renewed. Only the
+  request holding a claim renews it, answers it or lets it go: one whose claim was taken over
+  touches nothing.
+- Answers are kept a week (`keepFor`), sealed by the vault for their own row and caller, so one
+  moved to another row opens for nobody. A vault that fails to seal keeps the status and not the
+  body. Expired answers are swept as the caller sends more.
 
 The claim is an insert into `idempotent_requests`, whose unique index lets one copy in, and
 taking over a stale claim is one conditional update. So it holds across servers on Postgres and

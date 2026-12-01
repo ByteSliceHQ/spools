@@ -456,9 +456,9 @@ model IdempotentRequest {
   id String @id @onCreate(uuid())
   createdAt DateTime @default(now()) @onCreate(now()) @map("created_at")
   updatedAt temporal.UpdatedAt @map("updated_at")
-  /// Whose key it is: "staff:<user id>" or "portal:<portal>:<member id>".
+  /// Whose key it is: "staff:<user id>" or "portal:<portal>:<member id>:<user id>".
   caller String
-  /// The method and path, e.g. "POST /api/field/jobs/1/log".
+  /// The method, path and query, e.g. "POST /api/field/jobs/1/log?draft=1".
   endpoint String
   /// The `Idempotency-Key` the caller sent.
   key String
@@ -466,10 +466,14 @@ model IdempotentRequest {
   fingerprint String
   /// The answer's HTTP status; 0 while the first copy is still running.
   status Int @default(0)
-  /// The answer's body, sealed by the vault when the Spool has one.
+  /// The answer's body, sealed by the vault. Empty without a vault: no body is kept in the clear.
   answer String?
+  /// SHA-256 of the answer's body, in hex, when the body itself is not kept.
+  answerDigest String? @map("answer_digest")
   sealed Boolean @default(false)
   contentType String? @map("content_type")
+  /// The running request that holds the key: only it renews, answers or lets go of its claim.
+  claim String?
   /// When the answer stops being given again, and the row may be swept.
   expiresAt DateTime @map("expires_at")
 

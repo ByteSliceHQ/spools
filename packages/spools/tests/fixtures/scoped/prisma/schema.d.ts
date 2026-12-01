@@ -23,7 +23,7 @@ import type {
 } from '@internal/contract/types';
 
 export type StorageHash =
-  StorageHashBase<'6ea6cf69dccbc462184ce50cb9e618019c92daee625a7adb81a36334755597a9'>;
+  StorageHashBase<'66a15c0b559bcb4cd283375842455d8bf119e482d2c1584c37a58053b9584960'>;
 export type ExecutionHash =
   ExecutionHashBase<'571130d7991375dbce3e8b6266c99aa28248fe510f2a545830414a81425ad407'>;
 export type ProfileHash =
@@ -461,7 +461,9 @@ export namespace Models {
   };
   export type public_IdempotentRequest = {
     answer: FieldOutputTypes['public']['IdempotentRequest']['answer'];
+    answerDigest: FieldOutputTypes['public']['IdempotentRequest']['answerDigest'];
     caller: FieldOutputTypes['public']['IdempotentRequest']['caller'];
+    claim: FieldOutputTypes['public']['IdempotentRequest']['claim'];
     contentType: FieldOutputTypes['public']['IdempotentRequest']['contentType'];
     createdAt: FieldOutputTypes['public']['IdempotentRequest']['createdAt'];
     endpoint: FieldOutputTypes['public']['IdempotentRequest']['endpoint'];
@@ -1773,10 +1775,22 @@ type ContractBase = Omit<
                   readonly nullable: true;
                   readonly many: false;
                 };
+                readonly answer_digest: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
                 readonly caller: {
                   readonly dataType: 'pg/text';
                   readonly codecId: 'pg/text@1';
                   readonly nullable: false;
+                  readonly many: false;
+                };
+                readonly claim: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: true;
                   readonly many: false;
                 };
                 readonly content_type: {
@@ -4402,8 +4416,16 @@ type ContractBase = Omit<
                 readonly nullable: true;
                 readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
               };
+              readonly answerDigest: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
               readonly caller: {
                 readonly nullable: false;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+              readonly claim: {
+                readonly nullable: true;
                 readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
               };
               readonly contentType: {
@@ -4465,7 +4487,9 @@ type ContractBase = Omit<
               readonly namespaceId: 'public';
               readonly fields: {
                 readonly answer: { readonly column: 'answer' };
+                readonly answerDigest: { readonly column: 'answer_digest' };
                 readonly caller: { readonly column: 'caller' };
+                readonly claim: { readonly column: 'claim' };
                 readonly contentType: { readonly column: 'content_type' };
                 readonly createdAt: { readonly column: 'created_at' };
                 readonly endpoint: { readonly column: 'endpoint' };
