@@ -358,8 +358,27 @@ const linksSent = z.union([
 ])
 
 /**
+ * The fields of an object that say who a portal's sign-in is (`members.login`)
+ * and whether they are let in (`members.active`): readonly whatever the
+ * object's own config says (the config's checks ask for `readonly` on them
+ * too), so only the server's own code ever writes them.
+ */
+export const rosterFields = (objectKey: string): ReadonlySet<string> =>
+  new Set(
+    Object.values(crmConfig().portals ?? {}).flatMap((portal) =>
+      portal.members.object === objectKey
+        ? [
+            portal.members.login,
+            ...(portal.members.active === undefined ? [] : [portal.members.active]),
+          ]
+        : [],
+    ),
+  )
+
+/**
  * Refuses values a person (or the assistant, or a CSV import) sent for a
- * `readonly` field: only the server's own code writes one. A value the record
+ * `readonly` field, or a portal roster's login or active field: only the
+ * server's own code writes one. A value the record
  * already holds is no change, so a form that sends every field back is not
  * refused for it. Checked before the app's `before` hook, whose values are
  * the app's own and may set it.
@@ -371,11 +390,12 @@ export function readonlyRefusal(
   readable: Readable = null,
 ): Invalid | null {
   const obj = getObject(objectKey)
+  const roster = rosterFields(objectKey)
 
   for (const [key, sent] of Object.entries(values)) {
     const of = fieldOfKey(obj, key)
 
-    if (!of || obj.fields[of.field]?.readonly !== true) {
+    if (!of || (obj.fields[of.field]?.readonly !== true && !roster.has(of.field))) {
       continue
     }
 

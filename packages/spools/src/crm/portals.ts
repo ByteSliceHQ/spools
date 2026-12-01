@@ -148,6 +148,13 @@ export const portalSchema = z.object({
     login: ident,
     active: ident.optional(),
     name: ident.optional(),
+    /**
+     * A claim the sign-in provider holds about the login (`AuthUser.claims`, which the
+     * business sets and the person can't) that must name the member's roster record by its
+     * id: the provider says which record a login is, as well as the roster saying which login
+     * a record is. Without it, members are found by the roster alone.
+     */
+    claim: z.string().trim().min(1).max(100).optional(),
   }),
   /** A role the sign-in provider (the `Roles` source) must say the person holds. */
   role: z.string().trim().min(1).max(64).optional(),
@@ -326,6 +333,23 @@ export function portalIssues(config: ConfigLike): Issue[] {
           path: at('members', 'active'),
           message: `"${portal.members.active}" must be a boolean field of ${portal.members.object}`,
         })
+      }
+
+      // Who a sign-in is, and whether they are let in, is the server's own code's to write: never a
+      // teammate's form, a role, an import or the assistant's tools (`readonly`, src/crm/rules.ts).
+      for (const key of [portal.members.login, portal.members.active]) {
+        const guarded = key === undefined ? undefined : field(key)
+
+        const right =
+          key === portal.members.login ? guarded?.type === 'text' : guarded?.type === 'boolean'
+
+        // A field of the wrong kind is said once, above.
+        if (key !== undefined && guarded && right && guarded.readonly !== true) {
+          issues.push({
+            path: at('members', key === portal.members.login ? 'login' : 'active'),
+            message: `"${key}" of ${portal.members.object} says who may sign in to the portal "${portalKey}": mark it "readonly", so only the server's own code writes it (no teammate, role, import or the assistant's tools)`,
+          })
+        }
       }
 
       const name = portal.members.name === undefined ? undefined : field(portal.members.name)

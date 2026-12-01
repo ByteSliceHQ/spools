@@ -26,7 +26,11 @@ config.objects.crews = {
   label: 'Crew member',
   labelPlural: 'Crew members',
   titleField: 'name',
-  fields: { name: { type: 'text', required: true }, login: { type: 'text' }, branch },
+  fields: {
+    name: { type: 'text', required: true },
+    login: { type: 'text', readonly: true },
+    branch,
+  },
   views: [{ id: 'all', label: 'All', type: 'table', columns: ['name'] }],
 }
 
@@ -34,7 +38,7 @@ config.objects.guests = {
   label: 'Guest',
   labelPlural: 'Guests',
   titleField: 'name',
-  fields: { name: { type: 'text', required: true }, login: { type: 'text' } },
+  fields: { name: { type: 'text', required: true }, login: { type: 'text', readonly: true } },
   views: [{ id: 'all', label: 'All', type: 'table', columns: ['name'] }],
 }
 

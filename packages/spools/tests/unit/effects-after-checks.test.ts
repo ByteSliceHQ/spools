@@ -368,6 +368,13 @@ const SITES: readonly Site[] = [
   },
   {
     file: 'server/portals.ts',
+    within: 'confirmedByApp',
+    effect: /fromHook\(/,
+    after: null,
+    why: 'reached only from portalCaller, once the token, the role and the roster record are checked; it can only refuse a member, never let one in',
+  },
+  {
+    file: 'server/portals.ts',
     within: 'readPortalFile',
     effect: /recordFiles\.openFile\(/,
     after: /readableRecord\(/,

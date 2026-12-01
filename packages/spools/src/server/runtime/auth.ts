@@ -42,6 +42,13 @@ export type AuthUser = {
    */
   email: string | null
   accounts: SignInAccount[]
+  /**
+   * What the provider holds about this login that only the business sets
+   * through it, never the person signing in, as text: a portal confirms a
+   * member by one (`members.claim`). Clerk: the text values of the user's
+   * public metadata. Left out by a provider that keeps none.
+   */
+  claims?: Readonly<Record<string, string>> | undefined
 }
 
 /** Who is signed in to a request. */

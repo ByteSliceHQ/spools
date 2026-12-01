@@ -418,3 +418,17 @@ describe('start-up', () => {
 test('the portal guard says what it does with every store method, as the scope guard does', () => {
   expect(Object.keys(PORTAL_DECISIONS).toSorted()).toEqual(Object.keys(SCOPE_DECISIONS).toSorted())
 })
+
+describe('a roster’s login and active fields', () => {
+  test('must be marked readonly: who a sign-in is is the server’s own code’s to write', () => {
+    expect(
+      changed((c) => {
+        delete c.objects.crews.fields.login.readonly
+        delete c.objects.crews.fields.active.readonly
+      }),
+    ).toEqual([
+      'portals.crew.members.login: "login" of crews says who may sign in to the portal "crew": mark it "readonly", so only the server\'s own code writes it (no teammate, role, import or the assistant\'s tools)',
+      'portals.crew.members.active: "active" of crews says who may sign in to the portal "crew": mark it "readonly", so only the server\'s own code writes it (no teammate, role, import or the assistant\'s tools)',
+    ])
+  })
+})

@@ -1,5 +1,6 @@
-import { Effect, Predicate, Stream } from 'effect'
+import { Cause, Effect, Predicate, Stream } from 'effect'
 import { HttpClient } from 'effect/http'
+import { z } from 'zod'
 
 import { MAX_UPLOAD_BYTES } from '../crm/files'
 import { type PortalConfig, portalColumns, portalOriginsVariable } from '../crm/portals'
@@ -22,13 +23,13 @@ import {
 } from './runtime/access'
 import { Auth } from './runtime/auth'
 import * as config from './runtime/config'
-import { FilesError, Invalid, NotFound, portalRefused } from './runtime/errors'
+import { FilesError, fromHook, Invalid, NotFound, portalRefused } from './runtime/errors'
 import { FileStore } from './runtime/files'
 import { type Identity, PortalMemory } from './runtime/portal-memory'
 import { isCount, RateLimiter } from './runtime/rate-limit'
 import { Tokens } from './runtime/tokens'
 import { asSystem, portalBookkeeping, scopeOnly, scopesOn } from './scopes'
-import { crmConfig, objectTable } from './spool'
+import { crmConfig, objectTable, spool } from './spool'
 import { Store } from './store/store'
 
 /**
@@ -379,7 +380,7 @@ export const portalCaller = Effect.fn('portals.caller')(function* (
     Effect.gen(function* () {
       const user = yield* auth.getUser(userId)
       const held = portal.role ? yield* roles.held({ id: user.id, email: user.email ?? '' }) : []
-      return { email: user.email, roles: held } satisfies Identity
+      return { email: user.email, roles: held, claims: user.claims ?? {} } satisfies Identity
     }),
   )
 
@@ -410,7 +411,70 @@ export const portalCaller = Effect.fn('portals.caller')(function* (
     name: record.name,
   }
 
+  // The provider's own word on which roster record this login is (`members.claim`): the roster
+  // alone says which login a record is, and the provider must agree.
+  const claim = portal.members.claim
+
+  if (claim !== undefined && identity.claims[claim] !== record.id) {
+    yield* Effect.logWarning(
+      `[portals] ${portalKey}: sign-in ${userId}'s "${claim}" doesn't name roster record ${record.id}`,
+    )
+
+    return refused({ status: 403, code: 'forbidden' })
+  }
+
+  // The app's and modules' own confirmation, once the member is known: anything but `true` is 403.
+  if (!(yield* confirmedByApp(member, identity))) {
+    return refused({ status: 403, code: 'forbidden' })
+  }
+
   return { member, scope: record.scope } as const
+})
+
+/** What lets a member in: `true`, and nothing else an app's JavaScript might hand back. */
+const onlyTrue = z.literal(true)
+
+/**
+ * Whether the app's `confirmPortalMember` hooks (every module's and the
+ * app's) let a resolved member in. None: yes. A hook that says anything but
+ * `true`, throws or fails: no, and the log says why.
+ */
+const confirmedByApp = Effect.fn('portals.confirmedByApp')(function* (
+  member: PortalMember,
+  identity: Identity,
+) {
+  const confirm = spool().extensions.hooks?.confirmPortalMember
+
+  if (!confirm) {
+    return true
+  }
+
+  const event = {
+    portal: member.portal,
+    member: {
+      objectKey: member.objectKey,
+      id: member.id,
+      userId: member.userId,
+      name: member.name,
+    },
+    claims: identity.claims,
+  }
+
+  return yield* fromHook('confirmPortalMember', () => confirm(event)).pipe(
+    // Only `true` lets them in: what an app's JavaScript hands back may be anything.
+    Effect.map((said) => onlyTrue.safeParse(said).success),
+    Effect.catchCauseIf(
+      (cause) => !Cause.hasInterruptsOnly(cause),
+      (cause) =>
+        Effect.as(
+          Effect.logWarning(
+            `[portals] ${member.portal}: confirmPortalMember refused sign-in ${member.userId}`,
+            Cause.pretty(cause),
+          ),
+          false,
+        ),
+    ),
+  )
 })
 
 /**

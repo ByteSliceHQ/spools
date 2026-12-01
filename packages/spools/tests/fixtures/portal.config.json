@@ -20,11 +20,13 @@
           "required": true
         },
         "login": {
-          "type": "text"
+          "type": "text",
+          "readonly": true
         },
         "active": {
           "type": "boolean",
-          "default": true
+          "default": true,
+          "readonly": true
         },
         "phone": {
           "type": "phone"

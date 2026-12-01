@@ -45,5 +45,11 @@ What an app ported onto modules and portals had to work around, closed in the fr
 - **`parentLock` on an object**: once the record a relation points at meets `when`, records
   pointing at it are not added, changed, moved or deleted, checked with the parent held.
   **`beforeDelete`** hook: throw to refuse a delete.
+- **A portal roster's `login` and `active` are the server's to write.** The config must mark them
+  `readonly` (gen and start-up refuse otherwise), and they are treated so whatever it says: no
+  teammate, role, import or assistant tool writes them. **Breaking for configs with portals:** add
+  `"readonly": true` to those fields. A member can also be confirmed by a provider claim
+  (`members.claim`, from `AuthUser.claims`; Clerk's public metadata) naming their roster record,
+  and by a `confirmPortalMember` hook; anything else is 403.
 - **`spools gen` warns of untrusted fields beside an unmarked title.** A title made from them
   should be marked `untrusted` too, and then comes wrapped wherever the tool API shows it.

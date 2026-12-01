@@ -1,7 +1,7 @@
 import { createPublicKey } from 'node:crypto'
 
 import { auth, clerkClient, clerkMiddleware } from '@clerk/tanstack-react-start/server'
-import { Effect, Layer, Option, Schema } from 'effect'
+import { Effect, Layer, Option, Predicate, Schema } from 'effect'
 import { z } from 'zod'
 
 import { isProvider, PROVIDERS, splitScopes } from '../../../crm/mailbox'
@@ -36,6 +36,8 @@ export type ClerkUser = {
   externalAccounts?:
     | { provider: string; emailAddress: string; approvedScopes?: string | null }[]
     | null
+  /** Set by the business, never the user: read as claims (`claimsFromMetadata`). */
+  publicMetadata?: PublicMetadata | undefined
 }
 
 /**
@@ -71,7 +73,21 @@ export function toAuthUser(u: ClerkUser, testAddresses = false): AuthUser {
       email: a.emailAddress,
       scopes: splitScopes(a.approvedScopes),
     })),
+    // Public metadata is set by the business (the dashboard, the backend API), never by the user.
+    claims: claimsFromMetadata(u.publicMetadata),
   }
+}
+
+/** Public metadata as Clerk hands it: an object of anything, or nothing. */
+const metadataEntries = z.record(z.string(), z.unknown()).catch({})
+
+/** A user's public metadata as claims: its text values, by key. Anything else there is left out. Pure. */
+export function claimsFromMetadata(metadata: PublicMetadata | undefined): Record<string, string> {
+  return Object.fromEntries(
+    Object.entries(metadataEntries.parse(metadata ?? {})).filter(
+      (entry): entry is [string, string] => Predicate.isString(entry[1]),
+    ),
+  )
 }
 
 /** The HTTP status of an error Clerk answered with; anything else (a network failure) has none. */

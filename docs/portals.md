@@ -141,6 +141,25 @@ field. A sign-in is let in only when exactly one roster record holds it, and tha
 active. Fields have no uniqueness rule, so two records with the same login can be saved: the
 server then refuses that person, and says so in the log, until one of them is changed.
 
+The roster's `login` field (and `active`, when the portal names one) says who a sign-in is, so it
+is the server's own code's to write: mark both `"readonly": true` (`spools gen` and start-up refuse
+a portal whose roster fields aren't), and the server treats them as readonly whatever the config
+says. No teammate's form, role, CSV import or the assistant's tools set them; your own code does,
+with `writeKeptFields` or an action that writes as the server. A link made in the provider is
+then the business's word, not a typed field anyone with edit access could change.
+
+Two checks run once the roster record is found, before anything of the request runs:
+
+- **`members.claim`**: the name of a claim the sign-in provider holds about the login, set by the
+  business and never by the person (Clerk: a text value of the user's public metadata, such as
+  `"crewId"`). It must be the roster record's id, or the request is 403 and the log says why. The
+  provider then says which record a login is, as well as the roster saying which login a record
+  is. A provider whose adapter says no claims (`AuthUser.claims`) refuses every member while it is
+  set.
+- **`confirmPortalMember`**, a hook of your app's or a module's: handed `{ portal, member,
+  claims }`, it lets the member in only by returning `true`. Anything else, or a throw, is 403.
+  Every module's and the app's must say `true`.
+
 ### 3. Name the front end's origin
 
 Set `PORTAL_<KEY>_ORIGINS` to the origins of the portal's front end, comma-separated:

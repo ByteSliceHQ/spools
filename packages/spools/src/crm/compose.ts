@@ -452,6 +452,31 @@ function chain<E extends { values: Values }>(
 }
 
 /**
+ * Hooks that must all say `true`, one after the other: the first that says anything else (or
+ * throws) decides, and the ones after it don't run.
+ */
+function every<E>(
+  hooks: readonly ((event: E) => Promise<boolean> | boolean)[],
+): ((event: E) => Promise<boolean>) | undefined {
+  if (hooks.length === 0) {
+    return undefined
+  }
+
+  return async (event) => {
+    for (const hook of hooks) {
+      // Only `true` lets it through: what an app's JavaScript hands back may be anything.
+      const said: unknown = await hook(event)
+
+      if (said !== true) {
+        return false
+      }
+    }
+
+    return true
+  }
+}
+
+/**
  * `beforeDelete` hooks, one after the other: a throw refuses the delete, and
  * the hooks after it don't run.
  */
@@ -513,6 +538,7 @@ function composeHooks(parts: readonly Extensions[]): Hooks | undefined {
     beforeUpdate: chain<Parameters<BeforeUpdate>[0]>(of('beforeUpdate')),
     afterUpdate: all(of('afterUpdate')),
     beforeDelete: each(of('beforeDelete')),
+    confirmPortalMember: every(of('confirmPortalMember')),
     afterDelete: all(of('afterDelete')),
   }
 

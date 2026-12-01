@@ -7,7 +7,12 @@ import { Clock, Context, Deferred, Effect, Exit, Layer } from 'effect'
  */
 
 /** A person the sign-in provider still knows, as a portal reads them. */
-export type Identity = { readonly email: string | null; readonly roles: readonly string[] }
+export type Identity = {
+  readonly email: string | null
+  readonly roles: readonly string[]
+  /** What the provider holds about the login that only the business sets (`AuthUser.claims`). */
+  readonly claims: Readonly<Record<string, string>>
+}
 
 /** How long an identity is kept, a failed lookup, and how many are kept at most. */
 export const IDENTITY_TTL_MS = 60_000

@@ -38,8 +38,8 @@ export const crewDesk = defineModule({
         titleField: 'name',
         fields: {
           name: { type: 'text', required: true },
-          login: { type: 'text' },
-          active: { type: 'boolean' },
+          login: { type: 'text', readonly: true },
+          active: { type: 'boolean', readonly: true },
           phone: { type: 'phone' },
         },
         views: [{ id: 'all', label: 'All', type: 'table', columns: ['name'] }],

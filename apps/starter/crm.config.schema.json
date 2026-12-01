@@ -4661,6 +4661,11 @@
               "name": {
                 "type": "string",
                 "pattern": "^[a-z][a-zA-Z0-9]*$"
+              },
+              "claim": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 100
               }
             },
             "required": [
