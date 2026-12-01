@@ -376,7 +376,7 @@ own sign-in token, through a front end of yours. What the code enforces:
 
 | A portal member                                                                                             | Enforced by                                                                                                                                                                              |
 | ----------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Gets in only with a token issued to the portal's front end, holding its role, as one active roster record   | `portalRoute` (`runtime/boundary.ts`, `server/portals.ts`), before any of your code. Production with no `PORTAL_<KEY>_ORIGINS` refuses every request                                     |
+| Gets in only with a token issued to the portal's front end, holding its role, as one active roster record   | `portalRoute` (`runtime/boundary.ts`, `server/portals.ts`), before any of your code. With no `PORTAL_<KEY>_ORIGINS` every request is refused but in development and tests                |
 | Reaches only the records its portal's `rows` ties to them (or every record where it says `"all"`)           | The store's portal guard narrows every read, count, change and hold; `service.ts` and `records.ts` check a change and a new record; uploads, links and change signals ask the same guard |
 | Reads only the fields the portal names, and only of the objects it names                                    | The store's portal guard (`store/portal.ts`), under every read: records.ts, your hooks through `@swirls/spools/extensions`, and Effect code that reaches the store itself                |
 | Learns nothing about a field it doesn't read by asking around it                                            | The same guard refuses a condition, a sort, a search or a count on an unread field                                                                                                       |
@@ -400,9 +400,17 @@ What to know:
   `storeRateLimits()`: N instances allow up to N times each limit, and someone whose role or
   account is taken away keeps it on an instance for up to a minute. The roster record is read
   on every request, so unlinking or deactivating a member takes effect at once, everywhere.
-- **The failed-check limit is per address**, and without `TRUST_PROXY` every request counts as
-  one address. A front end that calls from its own server is one address either way: the limit
-  then caps bad tokens coming through it as a whole.
+- **The failed-check limit is per address**, and without `TRUST_PROXY` there is no address:
+  then only bad tokens are counted, all together, and a valid token is never held back by
+  them, so nobody can lock members out by sending bad tokens. A front end that calls from its
+  own server is one address either way: the limit then caps bad tokens coming through it as a
+  whole. Set `TRUST_PROXY` ([Deployment](deployment.md#portals)); a production server with
+  portals says once at start-up when it isn't.
+- **Origins fail closed.** `PORTAL_<KEY>_ORIGINS` unset refuses every request on any server
+  that doesn't say it is a developer's or a test's (`NODE_ENV=development` or `test`), so a
+  production server started without `NODE_ENV=production` refuses too. The development sign-in
+  (`devAuth`) is refused only with `NODE_ENV=production`: it announces itself on every start,
+  and a portal's unset origins would not.
 - **Two roster records with one login** are refused until one is changed; nothing in the
   database stops it being saved.
 - **Idempotent answers** are kept a week, sealed by the vault when there is one. Without a vault

@@ -110,8 +110,11 @@ server then refuses that person, and says so in the log, until one of them is ch
 Set `PORTAL_<KEY>_ORIGINS` to the origins of the portal's front end, comma-separated:
 `PORTAL_CREW_ORIGINS=https://crew.example.com`. A token is taken only when it was issued to one
 of them (its `azp`), so a teammate's token from the CRM itself, or one from any other front end
-of your sign-in provider, proves nothing. In production it must be set: without it every
-request is refused, and the log says so once. In development, unset takes any.
+of your sign-in provider, proves nothing. It must be set: without it every request is refused,
+and the log says so once. Only a server that says it is a developer's or a test's
+(`NODE_ENV=development` or `test`, and no `VERCEL_ENV` but `development`) takes any front end
+while it is unset, so forgetting `NODE_ENV=production` doesn't open it. Set `TRUST_PROXY` too
+([Deployment](deployment.md#portals)).
 
 ### 4. Write the endpoints
 
@@ -152,11 +155,14 @@ directory knows (who are never on the team list) a token their front end sends. 
 
 In order, each before the next, and all before your code:
 
-1. **Origins.** Production without `PORTAL_<KEY>_ORIGINS` refuses (401).
+1. **Origins.** Unset `PORTAL_<KEY>_ORIGINS` refuses (401), but in development and tests.
 2. **The address.** One that has failed `failuresPerMinute` checks in the last minute is refused
    without looking at its token (429). Which address a request is from comes from
-   `X-Forwarded-For`, trusting as many proxies as `TRUST_PROXY` says; without it every request
-   counts as one address, which for a front end calling from its server is that server.
+   `X-Forwarded-For`, trusting as many proxies as `TRUST_PROXY` says. Without it there is no
+   address to go by: the token is looked at first, a good one goes on, and bad ones from every
+   caller are counted together and refused with 429 once there are too many. So nobody sending
+   bad tokens locks members out, and a server in production says once at start-up that
+   `TRUST_PROXY` is unset.
 3. **The token.** `Authorization: Bearer <token>`, checked by the auth adapter for the portal's
    origins (401, counted against the address). A session cookie sent alongside counts for
    nothing: the adapter is never asked for one.

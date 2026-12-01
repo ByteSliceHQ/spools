@@ -16,7 +16,8 @@ part of the CRM's records through a front end of your own, with their own sign-i
   members write.
 - **`portalRoute`** (from `@swirls/spools/handlers`, and as an Effect in
   `runtime/boundary.ts`) checks, before your code: the portal's front-end origins
-  (`PORTAL_<KEY>_ORIGINS`; production refuses every request without them), failed checks per
+  (`PORTAL_<KEY>_ORIGINS`; without them every request is refused unless `NODE_ENV` is
+  `development` or `test`), failed checks per
   address, the bearer token, the member's rate limit, their account and role, and their roster
   record. Refusals are `{ error }` with 401, 403 or 429 and nothing else. A session cookie
   counts for nothing.

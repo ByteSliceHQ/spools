@@ -3,8 +3,10 @@ import { beforeEach, expect, test } from 'bun:test'
 import { Effect } from 'effect'
 
 import { portalRoute as promisedPortalRoute } from '../../src/server/handlers'
+import { reportPortalAddresses } from '../../src/server/portals'
 import { CurrentAccess, CurrentPerson, CurrentPortal } from '../../src/server/runtime/access'
 import { portalRoute } from '../../src/server/runtime/boundary'
+import { run } from '../../src/testing/run'
 import { describe } from './portal-keys'
 import {
   CREW_APP,
@@ -174,7 +176,27 @@ describe('refusals', () => {
   })
 
   test('an address that fails too many checks is refused before its token is looked at', async () => {
+    setEnv('TRUST_PROXY', '1')
+    const from = { 'x-forwarded-for': '203.0.113.9' }
+
     // The fixture allows 5 failed checks a minute from one address.
+    for (let i = 0; i < 5; i++) {
+      await refused(
+        await call(crewRequest('/x', { token: 'tok-forged-0001', headers: from })),
+        401,
+        'unauthorized',
+      )
+    }
+
+    const cooling = await call(crewRequest('/x', { token: tokens.cara, headers: from }))
+    expect(cooling.status).toBe(429)
+    expect(Number(cooling.headers.get('retry-after'))).toBeGreaterThan(0)
+    expect(await cooling.json()).toEqual({ error: 'rate_limited' })
+    expect(ran).toBe(0)
+  })
+
+  test('with no address to go by, bad tokens are held back and good ones are not', async () => {
+    // TRUST_PROXY unset: every caller is the same unknown address.
     for (let i = 0; i < 5; i++) {
       await refused(
         await call(crewRequest('/x', { token: 'tok-forged-0001' })),
@@ -183,11 +205,63 @@ describe('refusals', () => {
       )
     }
 
-    const cooling = await call(crewRequest('/x', { token: tokens.cara }))
-    expect(cooling.status).toBe(429)
-    expect(Number(cooling.headers.get('retry-after'))).toBeGreaterThan(0)
-    expect(await cooling.json()).toEqual({ error: 'rate_limited' })
-    expect(ran).toBe(0)
+    const forged = await call(crewRequest('/x', { token: 'tok-forged-0002' }))
+    expect(forged.status).toBe(429)
+    expect(await forged.json()).toEqual({ error: 'rate_limited' })
+
+    // Nobody sending bad tokens locks a member out.
+    expect((await call(crewRequest('/x', { token: tokens.cara }))).status).toBe(200)
+    expect((await call(crewRequest('/x', { token: tokens.eve }))).status).toBe(200)
+  })
+
+  test('origins left unset are taken only by a server that says it is a developer’s or a test’s', async () => {
+    setEnv('PORTAL_CREW_ORIGINS', undefined)
+
+    for (const nodeEnv of [undefined, 'staging', 'production']) {
+      setEnv('NODE_ENV', nodeEnv)
+      await refused(await call(crewRequest('/x', { token: tokens.cara })), 401, 'unauthorized')
+    }
+
+    setEnv('NODE_ENV', 'test')
+    setEnv('VERCEL_ENV', 'preview')
+    await refused(await call(crewRequest('/x', { token: tokens.cara })), 401, 'unauthorized')
+
+    setEnv('VERCEL_ENV', undefined)
+
+    for (const nodeEnv of ['development', 'test']) {
+      setEnv('NODE_ENV', nodeEnv)
+      expect((await call(crewRequest('/x', { token: tokens.cara }))).status).toBe(200)
+    }
+  })
+
+  test('a server that can’t tell portal callers apart says so once it starts', async () => {
+    const said = async () => {
+      const logged: string[] = []
+      const original = console.warn
+      const originalLog = console.log
+
+      console.warn = (...args: unknown[]) => {
+        logged.push(args.map(String).join(' '))
+      }
+
+      console.log = console.warn
+
+      try {
+        await run(reportPortalAddresses())
+      } finally {
+        console.warn = original
+        console.log = originalLog
+      }
+
+      return logged.filter((line) => line.includes('TRUST_PROXY')).length
+    }
+
+    setEnv('NODE_ENV', 'production')
+    setEnv('TRUST_PROXY', undefined)
+    expect(await said()).toBe(1)
+
+    setEnv('TRUST_PROXY', '1')
+    expect(await said()).toBe(0)
   })
 
   test('addresses are told apart when TRUST_PROXY says how many proxies to trust', async () => {

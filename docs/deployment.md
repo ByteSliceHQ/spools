@@ -131,6 +131,22 @@ call these instead, with `CRON_SECRET` as a bearer token:
 
 Files need [a bucket or FlashDrive](files.md), because `localBlobs()` needs a disk that lasts.
 
+## Portals
+
+A Spool with [portals](portals.md) needs two settings wherever it runs:
+
+- **`PORTAL_<KEY>_ORIGINS`**, the origins of each portal's front end. Unset, every request to
+  the portal is refused, unless the server says it is a developer's or a test's
+  (`NODE_ENV=development` or `test`, and no `VERCEL_ENV` other than `development`). A staging
+  server, a preview deployment and a build run with no `NODE_ENV` refuse too.
+- **`TRUST_PROXY`**, so callers' addresses are told apart for the failed-check limit. On
+  Vercel set `TRUST_PROXY=1`: its edge is the one proxy, and it sets `X-Forwarded-For`. Behind
+  one reverse proxy (nginx, Caddy, a load balancer) that appends the caller's address to
+  `X-Forwarded-For`, set it to `1`; behind a CDN and then a load balancer, `2`. Never set it
+  higher than the proxies you have: a caller could then name any address they like. Without it
+  every caller is one address. A valid token is never held back by that count, but bad tokens
+  from anywhere are limited together, and a server in production says so once when it starts.
+
 ## 5. Swirls
 
 Deploy `swirls/` and set its secrets (see [Swirls](swirls.md)), with
@@ -141,6 +157,7 @@ Deploy `swirls/` and set its secrets (see [Swirls](swirls.md)), with
 - [ ] `bun run db:migrate` (or `bun run db:harden`) has run, so RLS is on and the Supabase API roles have no access
 - [ ] Supabase → Settings → API → Exposed schemas doesn't include `public`
 - [ ] `TRUST_PROXY` matches the number of proxies in front of the app
+- [ ] With portals: `PORTAL_<KEY>_ORIGINS` set for each portal
 - [ ] `access` in `crm.config.json` lists your domain or emails
 - [ ] Sign-ups restricted at your auth provider
 - [ ] `APP_SECRET` and `SWIRLS_APP_TOKEN` are 32+ random characters, unique per environment
