@@ -214,9 +214,28 @@ const appendOnlyMessage = (obj: CrmObject) =>
 const immutableMessage = (label: string) =>
   `${label} stays as it was first written and can't be changed.`
 
-function lockMessage(obj: CrmObject): string {
+/**
+ * The columns a portal member reads of an object, when a refusal is worded
+ * for one: a message then names no field and no value outside them, and a
+ * value they sent is never compared with a stored one they can't read (it
+ * would tell them whether they guessed it). Null for everyone else.
+ */
+export type Readable = ReadonlySet<string> | null
+
+/** Whether a field's value may be named, or compared with what is stored, for whoever the refusal is for. */
+const known = (obj: CrmObject, readable: Readable, field: string) =>
+  readable === null || readable.has(valueKey(obj, field))
+
+function lockMessage(obj: CrmObject, readable: Readable = null): string {
   if (obj.lock?.message) {
     return obj.lock.message
+  }
+
+  const named = [...conditionList(obj.lock?.when).map((c) => c.field), ...(obj.lock?.except ?? [])]
+
+  // A lock whose condition or exceptions are fields the member can't read is described to them in no detail.
+  if (!named.every((field) => known(obj, readable, field))) {
+    return `This ${obj.label.toLowerCase()} is locked: it can no longer be changed here.`
   }
 
   const except = (obj.lock?.except ?? []).map((key) => fieldLabel(key, obj.fields[key]))
@@ -238,6 +257,7 @@ export function changeRefusal(
   objectKey: string,
   previous: CrmRecord,
   values: RecordValues,
+  readable: Readable = null,
 ): Invalid | null {
   const obj = getObject(objectKey)
   const locked = isLocked(obj, previous)
@@ -246,7 +266,8 @@ export function changeRefusal(
   for (const [key, value] of Object.entries(rowOf(values))) {
     const of = fieldOfKey(obj, key)
 
-    if (!of || of.links || sameValue(value, previous[key])) {
+    // A value the record already holds is no change, but only for someone who reads what it holds.
+    if (!of || of.links || (known(obj, readable, of.field) && sameValue(value, previous[key]))) {
       continue
     }
 
@@ -259,7 +280,7 @@ export function changeRefusal(
     }
 
     if (locked && !except.has(of.field)) {
-      return new Invalid({ message: lockMessage(obj) })
+      return new Invalid({ message: lockMessage(obj, readable) })
     }
   }
 
@@ -295,6 +316,7 @@ export function readonlyRefusal(
   objectKey: string,
   values: RecordInput,
   previous?: CrmRecord,
+  readable: Readable = null,
 ): Invalid | null {
   const obj = getObject(objectKey)
 
@@ -303,6 +325,12 @@ export function readonlyRefusal(
 
     if (!of || obj.fields[of.field]?.readonly !== true) {
       continue
+    }
+
+    // Someone who can't read what the record holds is refused any value: no comparison to learn from.
+    if (previous && !known(obj, readable, of.field)) {
+      const label = fieldLabel(of.field, obj.fields[of.field])
+      return new Invalid({ message: `${label} is kept by the CRM itself and can't be set here.` })
     }
 
     let changes: boolean

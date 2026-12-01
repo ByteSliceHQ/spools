@@ -64,6 +64,18 @@ export const CurrentPortal = Context.Reference<PortalMember | null>('spools/acce
 })
 
 /**
+ * The portal member a write is being made for while the framework's own
+ * bookkeeping for it runs with the portal's guard lifted (`portalBookkeeping`
+ * in src/server/scopes.ts sets it; `asSystem` clears it). Nothing it reads is
+ * held to the portal: it says whose words a refusal is for, so that a message
+ * never names a field or a value the member can't read, and a value is never
+ * compared with a stored one they can't read (src/server/record-rules.ts).
+ */
+export const PortalWriter = Context.Reference<PortalMember | null>('spools/access/portal-writer', {
+  defaultValue: () => null,
+})
+
+/**
  * An app's own code (a hook, a handler, a run target) is plain promises: it
  * calls back in through `@swirls/spools/extensions`, which starts a new program
  * that knows nothing of the one that called the hook. So the access is carried

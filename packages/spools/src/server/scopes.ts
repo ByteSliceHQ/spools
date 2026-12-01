@@ -24,6 +24,7 @@ import {
   CurrentPerson,
   CurrentPortal,
   CurrentRecord,
+  PortalWriter,
 } from './runtime/access'
 import * as config from './runtime/config'
 import {
@@ -391,7 +392,12 @@ export const withAccess =
  * place a portal route reaches past what its members may.
  */
 export const asSystem = <A, E, R>(program: Effect.Effect<A, E, R>): Effect.Effect<A, E, R> =>
-  withAccess(SYSTEM_ACCESS)(Effect.provideService(program, CurrentPortal, null))
+  withAccess(SYSTEM_ACCESS)(
+    program.pipe(
+      Effect.provideService(CurrentPortal, null),
+      Effect.provideService(PortalWriter, null),
+    ),
+  )
 
 /**
  * The framework's own bookkeeping inside a portal member's request: the line
@@ -405,7 +411,14 @@ export const asSystem = <A, E, R>(program: Effect.Effect<A, E, R>): Effect.Effec
  */
 export const portalBookkeeping = <A, E, R>(
   program: Effect.Effect<A, E, R>,
-): Effect.Effect<A, E, R> => Effect.provideService(program, CurrentPortal, null)
+): Effect.Effect<A, E, R> =>
+  Effect.flatMap(Effect.all([CurrentPortal, PortalWriter]), ([member, writer]) =>
+    program.pipe(
+      Effect.provideService(CurrentPortal, null),
+      // Whose bookkeeping it is stays known: a refusal is still worded for them (PortalWriter).
+      Effect.provideService(PortalWriter, member ?? writer),
+    ),
+  )
 
 /** What a person may reach, working in `wanted`: from what `Scopes` says they hold and the config's roles. */
 export const accessOf = Effect.fn('scopes.accessOf')(function* (

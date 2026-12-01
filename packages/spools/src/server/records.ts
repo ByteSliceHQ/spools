@@ -23,6 +23,7 @@ import {
 import { countKey, idsKey, inverseOf, LINKS_READ } from '../crm/links'
 import { fieldLabel } from '../crm/naming'
 import { reconcileDependents, touchesDependents } from '../crm/options'
+import { portalColumns } from '../crm/portals'
 import { compileFilters, containsText } from './filter-query'
 import { hiddenObjects, mustEdit, mustSee } from './object-access'
 import {
@@ -38,10 +39,11 @@ import {
   frozenLinks,
   frozenMessage,
   mustBeUnique,
+  type Readable,
   rowOf,
   rulesNeedPrevious,
 } from './record-rules'
-import { CurrentPortal } from './runtime/access'
+import { CurrentPortal, PortalWriter } from './runtime/access'
 import { Invalid } from './runtime/errors'
 import { asSystem, portalBookkeeping } from './scopes'
 import { touchHanging, touchRecord } from './signals'
@@ -948,17 +950,37 @@ function withDependents(
   obj: CrmObject,
   input: RecordValues,
   previous?: CrmRecord,
+  readable: Readable = null,
 ): Effect.Effect<RecordValues, Invalid> {
   // Values are only compared and copied there, so a stored record and checked input mix.
   const { values, issues } = reconcileDependents<unknown>(obj.fields, input, previous)
+
+  // A portal member is not told what a field they can't read holds, nor its name.
+  const worded = issues.map((issue) => {
+    const field = obj.fields[issue.field]
+    const control = field?.type === 'select' ? field.dependsOn : undefined
+    const hidden = readable !== null && control !== undefined && !readable.has(control)
+
+    return {
+      path: [issue.field],
+      message: hidden
+        ? `That ${fieldLabel(issue.field, field).toLowerCase()} can't be set here`
+        : issue.message,
+    }
+  })
+
   return issues.length > 0
-    ? Effect.fail(
-        new Invalid({
-          message: issuesMessage(issues.map((i) => ({ path: [i.field], message: i.message }))),
-        }),
-      )
+    ? Effect.fail(new Invalid({ message: issuesMessage(worded) }))
     : Effect.succeed(values)
 }
+
+/** The columns the portal member a write is for reads of an object, or null for anyone else (record-rules.ts `Readable`). */
+const readableFor = (objectKey: string): Effect.Effect<Readable> =>
+  Effect.map(PortalWriter, (writer) =>
+    writer
+      ? (portalColumns(crmConfig(), writer.portal, objectKey)?.read ?? new Set<string>())
+      : null,
+  )
 
 /**
  * Create a record. For a portal member, only the fields their portal's
@@ -1011,7 +1033,7 @@ const createChecked = Effect.fn('records.createChecked')(function* (
   }
 
   const { values: columns, changes } = splitLinks(objectKey, input)
-  const values = yield* withDependents(obj, columns)
+  const values = yield* withDependents(obj, columns, undefined, yield* readableFor(objectKey))
   const store = yield* Store
 
   // The object's uniqueness rules (src/crm/rules.ts), said first in staff's words. Two writes that
@@ -1113,13 +1135,15 @@ const changeChecked = Effect.fn('records.changeChecked')(function* (
       return null
     }
 
+    const readable = yield* readableFor(objectKey)
+
     if (previous && dependents) {
-      input = yield* withDependents(obj, input, previous)
+      input = yield* withDependents(obj, input, previous, readable)
     }
 
     // The object's record rules (src/crm/rules.ts): what may change, and what must stay unique.
     if (previous && ruled) {
-      const refused = changeRefusal(objectKey, previous, input)
+      const refused = changeRefusal(objectKey, previous, input, readable)
 
       if (refused) {
         return yield* refused

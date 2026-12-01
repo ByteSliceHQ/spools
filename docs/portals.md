@@ -228,7 +228,11 @@ timeline line, reading the record back for your hooks, a record's folder for an 
   their writes as for a teammate's: an `immutable` field keeps what it was made with, a
   `readonly` field is refused from them even when the portal names it in `create` or `update`
   (your hook's values and `asSystem` may still set it), a `lock` and `appendOnly` refuse their
-  changes, and an `audit` trail names them. A refusal is `invalid` with its words.
+  changes, and an `audit` trail names them. A refusal is `invalid` with its words, which never
+  name a field or a value the member can't read: a lock whose condition is about such a field
+  says only that the record is locked, and a choice a field they can't read rules out says only
+  that it can't be set. A value they send for an `immutable` or `readonly` field they can't read
+  is refused even when it is what the record holds, so nobody learns a value by guessing it.
 - **A uniqueness rule's refusal is 409.** `{ "error": "conflict", "rule": "oneOpenVisit",
   "message": "You are already checked in on this job." }`: the rule's name and the config's
   message (or one made from field labels), never a table's, a column's or the database's words,

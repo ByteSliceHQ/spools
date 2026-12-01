@@ -2,6 +2,7 @@ import { Clock, Effect } from 'effect'
 
 import type { Actor, Hooks } from '../crm/extensions'
 import { fieldLabel } from '../crm/naming'
+import { portalColumns } from '../crm/portals'
 import { deniedBeside } from '../crm/roles'
 import { isUntrustedField } from '../crm/rules'
 import { fireAutomations } from './actions'
@@ -367,8 +368,13 @@ export const updateRecord = Effect.fn('service.updateRecord')(function* (
 
   yield* mustWrite(objectKey, before, values)
 
-  // As on create: a `readonly` field is the server's own. A value the record already holds is no change.
-  const refused = actor === null ? null : readonlyRefusal(objectKey, values, before)
+  // As on create: a `readonly` field is the server's own. A value the record already holds is no
+  // change, for someone who reads what it holds: a portal member is not let compare one they can't.
+  const readable = member
+    ? (portalColumns(crmConfig(), member.portal, objectKey)?.read ?? new Set<string>())
+    : null
+
+  const refused = actor === null ? null : readonlyRefusal(objectKey, values, before, readable)
 
   if (refused) {
     return yield* refused
