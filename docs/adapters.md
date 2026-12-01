@@ -66,7 +66,31 @@ Three things to know before changing one on a Spool with data in it:
   the auth provider's. A new provider means new ids: owners and "created by" will not
   match until they are mapped over.
 - **Vault.** A vault can only open what it sealed. Change it and people reconnect their
-  accounts on the Integrations page.
+  accounts on the Integrations page, and what your app sealed with `sealText` must be sealed
+  again.
+
+### Your app's own secrets
+
+The vault also seals text your app stores (a gate code, a site's alarm number), through
+`@swirls/spools/extensions`:
+
+```ts
+import { openText, sealText, vaultProblem } from '@swirls/spools/extensions'
+
+const owner = `propertyRecords:${record.id}:gateCode`
+const sealed = await sealText(gateCode, owner) // store `sealed`, never `gateCode`
+const back = await openText(sealed, owner)
+```
+
+- **Owner.** Name where the value is kept (1 to 500 characters): it is sealed with the text, and
+  opening it for any other owner is refused, so a value copied onto another row doesn't open
+  there. An app's owners are kept apart from the framework's (sealed as `app:<owner>`): no app
+  value opens as a teammate's tokens or a kept answer, nor the other way round.
+- **Never in the clear.** Without a vault `sealText` fails, and `vaultProblem()` says why.
+  `openText` takes only what `sealText` sealed for that owner: text stored in the clear, or a value
+  sealed for another owner, is refused.
+- **Portals.** Not open to a portal member's request but through `asSystem`, like the rest of what
+  reaches no record.
 - **Files.** Each record remembers which store its folder is in, so it gets a new,
   empty folder in the new store. Nothing is copied.
 

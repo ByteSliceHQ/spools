@@ -4,6 +4,7 @@ import type { ModuleTable } from '../crm/modules'
 import { SYSTEM_ACCESS } from '../crm/scopes'
 import type { RunContext, RunResult } from './actions'
 import * as actions from './actions'
+import * as appVault from './app-vault'
 import * as files from './files'
 import * as integrations from './integrations'
 import * as portals from './portals'
@@ -483,6 +484,25 @@ export const portalFileLink = (file: {
   folder: string
   fileId: string
 }) => runServer(bound('portalFileLink', 'free', portals.portalFileLink(file)))
+
+// ── The vault, for an app's own secrets (src/server/app-vault.ts) ──────────
+
+/**
+ * Seal text for `owner` (a name for where it is kept, such as
+ * `propertyRecords:<id>:gateCode`) before storing it. Refused without a vault:
+ * nothing is ever stored in the clear. Not open to a portal member's request
+ * but through `asSystem`.
+ */
+export const sealText = (text: string, owner: string): Promise<string> =>
+  runServer(bound('sealText', 'free', appVault.sealText(text, owner)))
+
+/** The text `sealText` sealed for the same `owner`. Text in the clear, or sealed for another owner, is refused. */
+export const openText = (sealed: string, owner: string): Promise<string> =>
+  runServer(bound('openText', 'free', appVault.openText(sealed, owner)))
+
+/** Why the vault can't seal, or null when it can. */
+export const vaultProblem = (): Promise<string | null> =>
+  runServer(bound('vaultProblem', 'free', appVault.vaultProblem))
 
 export type { PortalFile, PortalFileBytes, PortalFolderFiles } from './portals'
 export { PORTAL_READ_MAX_BYTES } from './portals'

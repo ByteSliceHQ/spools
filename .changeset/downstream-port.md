@@ -33,3 +33,6 @@ What an app ported onto modules and portals had to work around, closed in the fr
   file is now asked where it is whatever the scopes.
 - **`portalRoute(..., { idempotency: false })`**: a route that must not be replayed runs every
   request and gets its `Idempotency-Key` header as sent. (`keepFor` per route was already there.)
+- **A public vault for an app's own secrets**: `sealText`, `openText` and `vaultProblem` in
+  `@swirls/spools/extensions`, sealed for an owner the app names and kept apart from the
+  framework's; never in the clear.

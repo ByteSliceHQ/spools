@@ -200,6 +200,9 @@ const READS: Record<string, Probe> = {
 
 /** Refused in a portal member's request: they reach what no portal names. */
 const REFUSED: Record<string, Probe> = {
+  sealText: () => api.sealText('x', 'jobs:1'),
+  openText: () => api.openText('x', 'jobs:1'),
+  vaultProblem: () => api.vaultProblem(),
   listActivities: () => api.listActivities('jobs', ids.job),
   addActivity: () =>
     api.addActivity({ objectKey: 'jobs', recordId: ids.job, kind: 'note', summary: 'x' }),
