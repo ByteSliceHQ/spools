@@ -1,11 +1,13 @@
 import { beforeEach, expect, test } from 'bun:test'
 
-import { Effect } from 'effect'
+import { Effect, Layer } from 'effect'
 
 import { portalRoute as promisedPortalRoute } from '../../src/server/handlers'
 import { reportPortalAddresses } from '../../src/server/portals'
 import { CurrentAccess, CurrentPerson, CurrentPortal } from '../../src/server/runtime/access'
 import { portalRoute } from '../../src/server/runtime/boundary'
+import { Tokens } from '../../src/server/runtime/tokens'
+import { spool } from '../../src/server/spool'
 import { run } from '../../src/testing/run'
 import { describe } from './portal-keys'
 import {
@@ -195,9 +197,10 @@ describe('refusals', () => {
     expect(ran).toBe(0)
   })
 
-  test('with no address to go by, bad tokens are held back and good ones are not', async () => {
-    // TRUST_PROXY unset: every caller is the same unknown address.
-    for (let i = 0; i < 5; i++) {
+  test('with no address to go by, a bad token is 401 however many came before, and good ones go on', async () => {
+    // TRUST_PROXY unset: every caller is the same unknown address. The fixture allows 5 failed
+    // checks a minute from one address, which is no caller here.
+    for (let i = 0; i < 12; i++) {
       await refused(
         await call(crewRequest('/x', { token: 'tok-forged-0001' })),
         401,
@@ -205,13 +208,47 @@ describe('refusals', () => {
       )
     }
 
-    const forged = await call(crewRequest('/x', { token: 'tok-forged-0002' }))
-    expect(forged.status).toBe(429)
-    expect(await forged.json()).toEqual({ error: 'rate_limited' })
-
-    // Nobody sending bad tokens locks a member out.
+    // Nobody sending bad tokens locks a member out, nor gets a refreshing front end 429.
     expect((await call(crewRequest('/x', { token: tokens.cara }))).status).toBe(200)
     expect((await call(crewRequest('/x', { token: tokens.eve }))).status).toBe(200)
+  })
+
+  test('with no address to go by, the portal checks at most so many tokens a minute, and none past it', async () => {
+    let checked = 0
+
+    const counting = Layer.succeed(
+      Tokens,
+      Tokens.of({
+        verify: (token) =>
+          Effect.sync(() => {
+            checked++
+            return token === tokens.cara ? users.cara.id : null
+          }),
+      }),
+    )
+
+    await installWorld({ tokens: counting })
+    const limits = spool().config.portals?.['crew']?.limits
+
+    if (!limits) {
+      throw new Error('the fixture has a crew portal')
+    }
+
+    const was = limits.verificationsPerMinute
+    limits.verificationsPerMinute = 8
+
+    try {
+      const statuses = []
+
+      for (let i = 0; i < 12; i++) {
+        statuses.push((await call(crewRequest('/x', { token: `tok-flood-${i}` }))).status)
+      }
+
+      expect(statuses).toEqual([...Array(8).fill(401), ...Array(4).fill(429)])
+      expect(checked).toBe(8)
+    } finally {
+      limits.verificationsPerMinute = was
+    }
   })
 
   test('origins left unset are taken only by a server that says it is a developer’s or a test’s', async () => {

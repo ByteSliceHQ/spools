@@ -12,6 +12,7 @@ import { policies, withPolicy } from '../../../server/runtime/policies'
 import { Tokens } from '../../../server/runtime/tokens'
 import { Scopes } from '../../../server/scopes'
 import { spool } from '../../../server/spool'
+import { keyring, kidOf } from './keyring'
 
 /**
  * Sign-in with Clerk (https://clerk.com). The only server code that uses the
@@ -449,16 +450,33 @@ const rolesAtClerk = (from: NonNullable<ClerkOptions['roles']>) =>
  * front-end origins (its `azp`). It is checked on a request that carries
  * nothing but the bearer header, so a CRM session cookie sent alongside counts
  * for nothing. `CLERK_JWT_KEY`, when set, lets Clerk's SDK check it without
- * fetching Clerk's keys. A token Clerk refuses, or a Clerk that can't be
- * asked, proves nothing: the caller is told no more than a bad token tells
- * them, and the log says why.
+ * fetching Clerk's keys. Without it, a token whose key id isn't one of the
+ * instance's keys (keyring.ts: fetched at most once a minute) is refused
+ * before the SDK is asked, so made-up tokens never make this server call
+ * Clerk. A token Clerk refuses, or a Clerk that can't be asked, proves
+ * nothing: the caller is told no more than a bad token tells them, and the
+ * log says why.
  */
+const signingKeys = keyring(async () => {
+  const { keys } = await clerkClient().jwks.getJwks()
+  return (keys ?? []).flatMap((jwk) => (jwk.kid ? [jwk.kid] : []))
+})
+
 const tokens = Layer.succeed(
   Tokens,
   Tokens.of({
     verify: (token, { authorizedParties }) =>
       Effect.tryPromise({
         try: async () => {
+          // With the instance's public key set, the SDK checks offline: nothing to guard.
+          if (!process.env['CLERK_JWT_KEY']) {
+            const kid = kidOf(token)
+
+            if (kid === null || !(await signingKeys.knows(kid))) {
+              return null
+            }
+          }
+
           const alone = new Request('https://portal.invalid/', {
             headers: { authorization: `Bearer ${token}` },
           })

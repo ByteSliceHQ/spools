@@ -8,6 +8,15 @@ import { Context, Effect, Layer, Predicate } from 'effect'
  *
  * Optional: an adapter that can't check a token soundly has none, and a Spool
  * with `portals` in its config then refuses to start (spool.ts).
+ *
+ * Its cost must be bounded whatever a stranger sends: `verify` is called for
+ * every bearer token that reaches a portal route, made-up ones included. It
+ * checks locally (a signature against keys it holds) or against what it has
+ * cached, and never calls out per token: a lookup a token can trigger (a key
+ * id it hasn't seen) happens at most once in a while, shared by every caller
+ * (the Clerk adapter's keyring). The framework also caps how many tokens a
+ * portal checks a minute for callers it can't tell apart
+ * (`limits.verificationsPerMinute`).
  */
 
 export type VerifyOptions = {

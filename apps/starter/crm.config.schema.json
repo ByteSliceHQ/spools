@@ -2843,6 +2843,12 @@
                 "minimum": 1,
                 "maximum": 100000
               },
+              "verificationsPerMinute": {
+                "default": 6000,
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 1000000
+              },
               "uploadsPerDay": {
                 "default": 200,
                 "type": "integer",

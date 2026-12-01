@@ -406,8 +406,12 @@ What to know:
   account is taken away keeps it on an instance for up to a minute. The roster record is read
   on every request, so unlinking or deactivating a member takes effect at once, everywhere.
 - **The failed-check limit is per address**, and without `TRUST_PROXY` there is no address:
-  then only bad tokens are counted, all together, and a valid token is never held back by
-  them, so nobody can lock members out by sending bad tokens. A front end that calls from its
+  then a bad token is simply 401, a valid token is never held back, so nobody can lock members
+  out by sending bad tokens, and the cost of checking tokens is bounded by
+  `limits.verificationsPerMinute` (all callers together) and by the token check itself, which
+  never calls out per token: `clerk()` refuses a token whose key id isn't one of the
+  instance's keys before asking Clerk, and fetches the keys at most once a minute (or never,
+  with `CLERK_JWT_KEY`). A front end that calls from its
   own server is one address either way: the limit then caps bad tokens coming through it as a
   whole. Set `TRUST_PROXY` ([Deployment](deployment.md#portals)); a production server with
   portals says once at start-up when it isn't.

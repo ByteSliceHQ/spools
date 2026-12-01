@@ -249,10 +249,12 @@ export const portalCaller = Effect.fn('portals.caller')(function* (
   const failBucket = `portal:${portalKey}:failures`
   const cool = limits.wait(failBucket, address, failures)
 
-  // A known address that has failed too often is refused before its token is looked at. With no
-  // address to go by, every caller would share one count, and anyone sending bad tokens would
-  // lock every member out: the token is looked at first, a good one goes on, and only bad ones
-  // are counted and held back.
+  // A known address that has failed too often is refused before its token is looked at, and its
+  // bad tokens are counted against it. With no address to go by there is no caller to hold back:
+  // one shared count would let anyone sending bad tokens lock every member out, so a bad token is
+  // simply 401 (a front end that refreshes on 401 gets a fresh one), and what bounds the cost of
+  // checking tokens is a cap on how many this portal checks a minute for callers it can't tell
+  // apart (`limits.verificationsPerMinute`), counted before any is checked.
   const known = address !== UNKNOWN_ADDRESS
 
   if (known) {
@@ -263,15 +265,12 @@ export const portalCaller = Effect.fn('portals.caller')(function* (
     }
   }
 
-  /** A token that proved nothing: counted against its address, and refused. */
+  /** A token that proved nothing: counted against a known address, and refused. */
   const failed = Effect.gen(function* () {
-    const cooling = known ? 0 : yield* cool
-
-    if (cooling > 0) {
-      return coolingFor(cooling)
+    if (known) {
+      yield* limits.record(failBucket, address, failures)
     }
 
-    yield* limits.record(failBucket, address, failures)
     return refused({ status: 401, code: 'unauthorized' })
   })
 
@@ -279,6 +278,17 @@ export const portalCaller = Effect.fn('portals.caller')(function* (
 
   if (!token) {
     return yield* failed
+  }
+
+  if (!known) {
+    const checked = yield* limits.consume(`portal:${portalKey}:verifications`, UNKNOWN_ADDRESS, 1, {
+      max: portal.limits.verificationsPerMinute,
+      windowMs: MINUTE,
+    })
+
+    if (!checked.allowed) {
+      return coolingFor(checked.retryAfter)
+    }
   }
 
   const userId = yield* (yield* Tokens).verify(token, {
