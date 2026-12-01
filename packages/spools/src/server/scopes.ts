@@ -18,7 +18,13 @@ import {
   SYSTEM_ACCESS,
 } from '../crm/scopes'
 import type { RecordInput } from './records'
-import { type BoundRecord, CurrentAccess, CurrentPerson, CurrentRecord } from './runtime/access'
+import {
+  type BoundRecord,
+  CurrentAccess,
+  CurrentPerson,
+  CurrentPortal,
+  CurrentRecord,
+} from './runtime/access'
 import * as config from './runtime/config'
 import {
   type AuthError,
@@ -378,8 +384,28 @@ export const withAccess =
  * nobody is signed in for (finding the sequence emails that are due, a
  * backfill, a seed script). Each use is a place where scopes don't apply, so
  * there should be few, and each should say why.
+ *
+ * Inside a portal member's request it lifts the portal's field allowlist too
+ * (store/portal.ts): the server's own work is not the member's. It is the one
+ * escape an app's portal route uses, so a search for `asSystem` finds every
+ * place a portal route reaches past what its members may.
  */
-export const asSystem = withAccess(SYSTEM_ACCESS)
+export const asSystem = <A, E, R>(program: Effect.Effect<A, E, R>): Effect.Effect<A, E, R> =>
+  withAccess(SYSTEM_ACCESS)(Effect.provideService(program, CurrentPortal, null))
+
+/**
+ * The framework's own bookkeeping inside a portal member's request: the line
+ * on the timeline that says the member changed a record, the record read back
+ * before a change and handed to the app's hooks, a record's folder found for
+ * an upload. It lifts the portal's field allowlist (store/portal.ts) and
+ * nothing else: unlike `asSystem` it keeps the member's own access, so record
+ * scopes still hold for it. A sibling of `asSystem`, not the same function,
+ * because bookkeeping done for a member must never reach a scope the member
+ * doesn't hold. Never hand what it reads to the member unprojected.
+ */
+export const portalBookkeeping = <A, E, R>(
+  program: Effect.Effect<A, E, R>,
+): Effect.Effect<A, E, R> => Effect.provideService(program, CurrentPortal, null)
 
 /** What a person may reach, working in `wanted`: from what `Scopes` says they hold and the config's roles. */
 export const accessOf = Effect.fn('scopes.accessOf')(function* (

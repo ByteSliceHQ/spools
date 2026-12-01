@@ -5,10 +5,11 @@ import type { RunContext, RunResult } from './actions'
 import * as actions from './actions'
 import * as files from './files'
 import * as integrations from './integrations'
+import * as portals from './portals'
 import * as records from './records'
-import { carriedPerson, carrying, CurrentRecord } from './runtime/access'
+import { carriedPerson, carrying, CurrentPortal, CurrentRecord } from './runtime/access'
 import { type AppServices, filesProblems, runServer } from './runtime/app'
-import { Invalid } from './runtime/errors'
+import { Invalid, portalRefused, type ScopeRefused } from './runtime/errors'
 import * as service from './service'
 import { Users } from './users'
 import * as workspace from './workspace'
@@ -40,8 +41,9 @@ export type { CrmUser } from './users'
  *   await asSystem(() => createRecord('contacts', { name: 'Ada', branch: 'north' }, null))
  */
 export const asSystem = <A>(work: () => Promise<A>): Promise<A> =>
-  // The system is bound to no record: saying so lifts a grant's one record with its scope.
-  carrying(SYSTEM_ACCESS, work, carriedPerson(), null)
+  // The system is bound to no record: saying so lifts a grant's one record with its scope, and a
+  // portal member's fields. Inside a portal route it is the one way to reach past them.
+  carrying(SYSTEM_ACCESS, work, carriedPerson(), null, null)
 
 /**
  * What a function here is about, for work that is bound to one record. A
@@ -71,12 +73,37 @@ type About =
   | 'others'
   | { objectKey: string | null | undefined; recordId: string | null | undefined }
 
+/**
+ * What a portal member's request may reach of these functions (docs/portals.md):
+ * records, through the portal's fields (store/portal.ts). The rest reach
+ * the team, credentials, the timeline, tasks, notes, folders or actions, which
+ * are no portal's, and are refused until the code says `asSystem`.
+ */
+const OPEN_TO_PORTALS = new Set([
+  'getRecord',
+  'listRecords',
+  'countMatching',
+  'createRecord',
+  'updateRecord',
+  'startPortalUpload',
+  'finishPortalUpload',
+  'portalFileLink',
+])
+
 const bound = <A, E>(
   name: string,
   about: About,
   program: Effect.Effect<A, E, AppServices>,
-): Effect.Effect<A, E | Invalid, AppServices> =>
+): Effect.Effect<A, E | Invalid | ScopeRefused, AppServices> =>
   Effect.gen(function* () {
+    const member = yield* CurrentPortal
+
+    if (member && !OPEN_TO_PORTALS.has(name)) {
+      return yield* portalRefused(
+        `${name} is not open to a portal member's request (the portal "${member.portal}"). Code that must reach it says so with asSystem(...).`,
+      )
+    }
+
     const record = yield* CurrentRecord
 
     const within =
@@ -285,3 +312,35 @@ export const deleteTask = promised(
 
 export const listNotes = promised('listNotes', () => workspace.listNotes, named)
 export const createNote = promised('createNote', () => workspace.createNote, named)
+
+// ── Portals (docs/portals.md) ────────────────────────────────────────────────
+
+export type { PortalUpload, PortalUploadRules, PortalUploadTicket } from './portals'
+
+/**
+ * Reserves an upload by the portal member a route is running for, into one
+ * folder of a record's folder that their portal names, of a type the route
+ * accepts and no larger than it takes. The member's device then PUTs the bytes
+ * to `url` with `headers`, and the route calls `finishPortalUpload`.
+ */
+export const startPortalUpload = (
+  upload: portals.PortalUpload,
+  rules: portals.PortalUploadRules,
+): Promise<portals.PortalUploadTicket> =>
+  runServer(bound('startPortalUpload', 'free', portals.startPortalUpload(upload, rules)))
+
+/** Confirms a portal member's own upload. Null while the store is still working on it: ask again. */
+export const finishPortalUpload = (uploadId: string) =>
+  runServer(bound('finishPortalUpload', 'free', portals.finishPortalUpload(uploadId)))
+
+/**
+ * A link to one file for the portal member a route is running for: a file in
+ * a folder of a record's folder their portal names, on a record they read.
+ * Members are never handed a store link but through this.
+ */
+export const portalFileLink = (file: {
+  objectKey: string
+  recordId: string
+  folder: string
+  fileId: string
+}) => runServer(bound('portalFileLink', 'free', portals.portalFileLink(file)))

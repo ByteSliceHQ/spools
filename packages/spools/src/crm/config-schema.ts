@@ -9,6 +9,7 @@ import { ownerFields } from './home'
 import { inverseOf, linkEnds, linksTableName, reservedBy } from './links'
 import { DELIVERIES, type TagKind, TAGS } from './marketing'
 import { modelName, tableName } from './naming'
+import { portalIssues, portalsSchema } from './portals'
 import { durationPattern, fieldPath, fieldPathPattern, placeholderPattern } from './sequences'
 
 export { type CrmField, fieldSchema } from './field-types'
@@ -540,8 +541,19 @@ export const crmConfigSchema = z
           .optional(),
       })
       .optional(),
+    /**
+     * Portals: people who are not teammates (crews, clients, vendors) reaching
+     * the fields named here through a front end of their own. Deny by default.
+     * See docs/portals.md.
+     */
+    portals: portalsSchema.optional(),
   })
   .superRefine((cfg, ctx) => {
+    // Portals: every object and field they name exists, and nothing sensitive is let out by accident.
+    for (const issue of portalIssues(cfg)) {
+      ctx.addIssue({ code: 'custom', path: issue.path, message: issue.message })
+    }
+
     const objectKeys = new Set(Object.keys(cfg.objects))
 
     // The CRM is served from the site root, so an object's key is its first path

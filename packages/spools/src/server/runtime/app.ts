@@ -11,9 +11,11 @@ import { Users } from '../users'
 import {
   carriedAccess,
   carriedPerson,
+  carriedPortal,
   carriedRecord,
   CurrentAccess,
   CurrentPerson,
+  CurrentPortal,
   CurrentRecord,
 } from './access'
 import { Agents } from './agents'
@@ -22,7 +24,10 @@ import { Email } from './email'
 import { DatabaseError } from './errors'
 import { FileStore } from './files'
 import { type Fetch, httpLayer } from './http'
+import { PortalMemory } from './portal-memory'
+import { RateLimiter } from './rate-limit'
 import type { CurrentRequest } from './request'
+import { Tokens } from './tokens'
 import { Vault } from './vault'
 
 /** Who holds which role: the app's own resolver, else the auth adapter's, else the Team page's table. */
@@ -58,9 +63,15 @@ export function appLayer(
     marketing?: Layer.Layer<MarketingSource>
     scopes?: Layer.Layer<Scopes>
     roles?: Layer.Layer<Roles>
+    tokens?: Layer.Layer<Tokens>
+    rateLimits?: Layer.Layer<RateLimiter>
   } = {},
 ) {
   return Layer.mergeAll(
+    // Portals: the auth adapter's token check, where rate limits are counted, and what is kept in memory.
+    swap.tokens ?? spool().auth.tokens ?? Tokens.none,
+    swap.rateLimits ?? spool().rateLimits?.layer ?? RateLimiter.memory,
+    PortalMemory.layer,
     swap.files ?? spool().files?.layer ?? FileStore.none,
     swap.vault ?? spool().vault?.layer ?? Vault.none,
     swap.signIns ?? SignIns.layer,
@@ -155,13 +166,16 @@ export function runServer<A, E>(program: Effect.Effect<A, E, AppServices>): Prom
   // Called from an app's hook, this works with the access of whoever called the hook (access.ts).
   // Called from anywhere else, nobody has said, and a scoped table refuses until the program does.
   const access = carriedAccess()
+  // Called for a portal member, it keeps to what their portal lets them reach (store/portal.ts).
+  const portal = carriedPortal()
   return runtime().runPromise(
-    access
+    access || portal
       ? program.pipe(
           Effect.provideService(CurrentAccess, access),
           Effect.provideService(CurrentPerson, carriedPerson()),
           // A grant made for one record binds what its work does to that record, here too.
           Effect.provideService(CurrentRecord, carriedRecord()),
+          Effect.provideService(CurrentPortal, portal),
         )
       : program,
   )

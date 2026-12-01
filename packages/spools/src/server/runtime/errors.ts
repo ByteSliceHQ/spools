@@ -1,6 +1,6 @@
 import { Effect, Predicate, Schema } from 'effect'
 
-import { carrying, CurrentAccess, CurrentPerson, CurrentRecord } from './access'
+import { carrying, CurrentAccess, CurrentPerson, CurrentPortal, CurrentRecord } from './access'
 
 /**
  * The failures staff can see. Each one's `message` is written for the person
@@ -62,7 +62,17 @@ export class DatabaseError extends Schema.TaggedError<DatabaseError>()('Database
  */
 export class ScopeRefused extends Schema.TaggedError<ScopeRefused>()('ScopeRefused', {
   message: Schema.String,
+  /**
+   * True when it was a portal's field allowlist that refused (src/server/store/portal.ts):
+   * a portal member's program reached a field, an object or a table its portal
+   * doesn't name. The message is for whoever writes the portal's routes; the
+   * member is answered 403 `forbidden` and told nothing more (boundary.ts).
+   */
+  portal: Schema.optional(Schema.Boolean),
 }) {}
+
+/** A refusal by a portal's field allowlist (`ScopeRefused` with `portal`). */
+export const portalRefused = (message: string) => new ScopeRefused({ message, portal: true })
 
 /**
  * The auth provider (Clerk, the app's own sign-in) refused or failed. Staff see
@@ -150,10 +160,10 @@ export const fromHook = <A>(
   // done with the access of whoever called it, about the one record a grant bound that access
   // to, and nothing more (access.ts).
   Effect.flatMap(
-    Effect.all([CurrentAccess, CurrentPerson, CurrentRecord]),
-    ([access, person, record]) =>
+    Effect.all([CurrentAccess, CurrentPerson, CurrentRecord, CurrentPortal]),
+    ([access, person, record, portal]) =>
       Effect.tryPromise({
-        try: async (): Promise<Awaited<A>> => await carrying(access, call, person, record),
+        try: async (): Promise<Awaited<A>> => await carrying(access, call, person, record, portal),
         catch: (cause) => new ExtensionError({ hook, cause }),
       }),
   )

@@ -1,8 +1,8 @@
 import type { Duration } from 'effect'
 
 import * as boundary from './runtime/boundary'
-import type { RouteInput } from './runtime/boundary'
-import { fromHook, type Unauthorized } from './runtime/errors'
+import type { PortalInput, PortalRouteOptions, RouteInput } from './runtime/boundary'
+import { fromHook } from './runtime/errors'
 import type { CrmUser } from './users'
 
 /**
@@ -21,7 +21,8 @@ import type { CrmUser } from './users'
  * The lint rules a new Spool comes with refuse a handler that goes without one.
  */
 
-export type { CrmUser, RouteInput }
+export type { CrmUser, PortalInput, PortalRouteOptions, RouteInput }
+export type { PortalMember } from './runtime/access'
 
 /** A server function for signed-in teammates. */
 export const crmHandler = <I, A>(
@@ -41,12 +42,38 @@ export const publicHandler = <I, A>(
   answer: (input: { data: I }) => A | PromiseLike<A>,
 ) => boundary.publicHandler(name, (input: { data: I }) => fromHook(name, () => answer(input)))
 
-/** An endpoint for signed-in teammates. */
+/** An endpoint for signed-in teammates. With `idempotency`, a write sent with an `Idempotency-Key` runs once. */
 export const apiRoute = <P>(
   name: string,
   answer: (input: RouteInput<P>) => Response | PromiseLike<Response>,
-  options?: { signedOut?: (error: Unauthorized) => Response },
+  options?: Parameters<typeof boundary.apiRoute>[2],
 ) => boundary.apiRoute(name, (input: RouteInput<P>) => fromHook(name, () => answer(input)), options)
+
+/**
+ * An endpoint for a portal's members (docs/portals.md): people who are not
+ * teammates, calling through the portal's own front end with their own
+ * sign-in token. Who they are is checked before your code runs, and what your
+ * code reads and writes through `@swirls/spools/extensions` while it runs is
+ * held to the portal's fields in crm.config.json. Reach further only with
+ * `asSystem`.
+ *
+ *   export const Route = createFileRoute('/api/crew/jobs')({
+ *     server: { handlers: { GET: portalRoute('crew', 'crew.jobs', async ({ member }) =>
+ *       Response.json(await listRecords({ objectKey: 'jobs', where: { crew: member.id } }))) } },
+ *   })
+ */
+export const portalRoute = <P>(
+  portal: string,
+  name: string,
+  answer: (input: PortalInput<P>) => Response | PromiseLike<Response>,
+  options?: PortalRouteOptions,
+) =>
+  boundary.portalRoute(
+    portal,
+    name,
+    (input: PortalInput<P>) => fromHook(name, () => answer(input)),
+    options,
+  )
 
 /**
  * An endpoint that proves who is calling some other way than the session: check

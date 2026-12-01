@@ -19,3 +19,6 @@ export {
   testRuntime,
   withEnv,
 } from './run'
+/** Stand-ins for portals: tokens a test hands out (`Tokens.layerTest`) and rate limits in memory (`RateLimiter.layerTest`), for `installStandIns({ tokens, rateLimits })`. */
+export { RateLimiter } from '../server/runtime/rate-limit'
+export { Tokens } from '../server/runtime/tokens'

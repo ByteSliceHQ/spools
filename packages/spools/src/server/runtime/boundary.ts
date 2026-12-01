@@ -2,6 +2,9 @@ import { getRequest, setResponseHeader, setResponseStatus } from '@tanstack/reac
 import { Cause, Duration, Effect, Exit, type ManagedRuntime, Option } from 'effect'
 
 import { grantNow } from '../../crm/scopes'
+import { idempotencyKey, replayable } from '../idempotency'
+import { portalActorId } from '../portal-access'
+import { asPortalMember, type Bucket, portalCaller, type Refusal } from '../portals'
 import {
   accessOf,
   asUser,
@@ -14,12 +17,21 @@ import {
 } from '../scopes'
 import { spool } from '../spool'
 import { type CrmUser, Users } from '../users'
+import type { PortalMember } from './access'
 import { type AppServices, CurrentRequest, runtime, type Services } from './app'
 import type { Session } from './auth'
 import { bearerMatches } from './bearer'
 import * as config from './config'
 import { cronSecret, reveal } from './config'
-import { Invalid, type StaffError, Unauthorized } from './errors'
+import {
+  FilesError,
+  Invalid,
+  NotFound,
+  ScopeRefused,
+  type StaffError,
+  Timeout,
+  Unauthorized,
+} from './errors'
 
 /**
  * Where TanStack Start hands a request to an Effect program, and gets back
@@ -259,7 +271,15 @@ export type RouteInput<P> = { request: Request; params: P; user: CrmUser }
 export function apiRoute<P, E extends StaffError>(
   name: string,
   program: (input: RouteInput<P>) => Program<Response, E>,
-  options: { signedOut?: (error: Unauthorized) => Response } = {},
+  options: {
+    signedOut?: (error: Unauthorized) => Response
+    /**
+     * Run a write sent with an `Idempotency-Key` once per key, and give its
+     * first answer again to repeats (src/server/idempotency.ts). The body is
+     * read first, up to `bodyLimit` bytes (1 MB unless it says).
+     */
+    idempotency?: { keepFor?: Duration.Input; bodyLimit?: number }
+  } = {},
 ): (ctx: { request: Request; params: P }) => Promise<Response> {
   return async ({ request, params }) => {
     const session = await sessionOf(request)
@@ -269,7 +289,16 @@ export function apiRoute<P, E extends StaffError>(
       { headers: request.headers, signal: request.signal, session },
       signedIn(session?.userId).pipe(
         Effect.flatMap((user) =>
-          asUser(user, wanted(session, request.headers))(program({ request, params, user })),
+          asUser(
+            user,
+            wanted(session, request.headers),
+          )(
+            options.idempotency
+              ? once(`staff:${user.id}`, request, options.idempotency, (read) =>
+                  program({ request: read, params, user }),
+                )
+              : program({ request, params, user }),
+          ),
         ),
         Effect.catch((error: StaffError) =>
           Effect.succeed(
@@ -300,6 +329,256 @@ export function publicRoute<E extends StaffError>(
       { headers: request.headers, signal: request.signal, session: null },
       forStrangers(name, program(request)).pipe(
         Effect.catch((error: StaffError) => Effect.succeed(failureResponse(error))),
+      ),
+    )
+}
+
+/** A request body larger than a route takes, by default (1 MB). */
+const BODY_LIMIT = 1_000_000
+
+/**
+ * A request's body as text, read a chunk at a time and given up on as soon as
+ * it passes `limit` bytes, whatever its length header said. Null when too large.
+ */
+const readBody = (request: Request, limit: number) =>
+  Effect.tryPromise({
+    try: async (): Promise<string | null> => {
+      const declared = Number(request.headers.get('content-length') ?? '0')
+
+      if (Number.isFinite(declared) && declared > limit) {
+        return null
+      }
+
+      if (!request.body) {
+        return ''
+      }
+
+      const reader = request.body.getReader()
+      const chunks: Uint8Array[] = []
+      let size = 0
+
+      for (;;) {
+        const { done, value } = await reader.read()
+
+        if (done) {
+          break
+        }
+
+        size += value.byteLength
+
+        if (size > limit) {
+          await reader.cancel().catch(() => undefined)
+          return null
+        }
+
+        chunks.push(value)
+      }
+
+      return new TextDecoder().decode(Buffer.concat(chunks))
+    },
+    catch: () => new Invalid({ message: 'The request body could not be read' }),
+  })
+
+/** Whether a request may change something: anything but a read. */
+const isWrite = (request: Request) => request.method !== 'GET' && request.method !== 'HEAD'
+
+/** What a refusal or a failure says to a caller who is not staff: a code, and for `invalid` the words. */
+type Coded = { readonly error: string; readonly message?: string }
+
+/** A JSON answer nothing on the way may keep. */
+const noStore = (body: Coded, status: number, retryAfter?: number) => {
+  const headers = new Headers({ 'Cache-Control': 'no-store' })
+
+  if (retryAfter !== undefined) {
+    headers.set('Retry-After', String(retryAfter))
+  }
+
+  return Response.json(body, { status, headers })
+}
+
+/**
+ * Runs a write once per `Idempotency-Key` for `caller` (src/server/idempotency.ts):
+ * its body is read here, bounded, and the program is handed a request that
+ * carries it again. A read, or a write without a key, simply runs.
+ */
+const once = <E, R>(
+  caller: string,
+  request: Request,
+  options: { keepFor?: Duration.Input; bodyLimit?: number },
+  program: (request: Request, body: string) => Effect.Effect<Response, E, R>,
+): Effect.Effect<Response, E | Invalid | StaffError, R | Services> =>
+  Effect.gen(function* () {
+    if (!isWrite(request)) {
+      return yield* program(request, '')
+    }
+
+    const body = yield* readBody(request, options.bodyLimit ?? BODY_LIMIT)
+
+    if (body === null) {
+      return noStore({ error: 'too_large' }, 413)
+    }
+
+    const again = new Request(request.url, {
+      method: request.method,
+      headers: request.headers,
+      body,
+      signal: request.signal,
+    })
+
+    const read = idempotencyKey(request.headers)
+
+    if (read === 'invalid') {
+      return noStore({ error: 'invalid_idempotency_key' }, 400)
+    }
+
+    const endpoint = `${request.method} ${new URL(request.url).pathname}`
+
+    return yield* read === 'none'
+      ? program(again, body)
+      : replayable({ caller, endpoint, key: read.key, body }, program(again, body), {
+          keepFor: options.keepFor,
+        })
+  })
+
+/**
+ * What a portal route's program is handed: the request (its body already
+ * read, and carried again), the route's params, the member it is for, and the
+ * body as text.
+ */
+export type PortalInput<P> = {
+  request: Request
+  params: P
+  member: PortalMember
+  /** The request's body as text: empty for a read. */
+  body: string
+}
+
+export type PortalRouteOptions = {
+  /** Which per-member limit the route counts against: `sync` for routes an offline queue floods. */
+  bucket?: Bucket
+  /** The largest body the route takes, in bytes (1 MB unless it says). Larger is 413 `too_large`. */
+  bodyLimit?: number
+  /** How long the answer to an `Idempotency-Key` is given again (a week unless it says). */
+  keepFor?: Duration.Input
+}
+
+/** A program's failure, as a portal member is told it: a code, and for `invalid` the words. */
+function portalFailure(name: string, error: StaffError): Response {
+  // The app's promise code threw: what it threw decides, when it is one of these.
+  const cause = error._tag === 'ExtensionError' ? error.cause : null
+
+  const said =
+    cause instanceof Invalid ||
+    cause instanceof NotFound ||
+    cause instanceof ScopeRefused ||
+    cause instanceof FilesError ||
+    cause instanceof Timeout
+      ? cause
+      : error
+
+  if (said._tag === 'Invalid') {
+    return noStore({ error: 'invalid', message: said.message }, 400)
+  }
+
+  if (said._tag === 'NotFound') {
+    return noStore({ error: 'not_found' }, 404)
+  }
+
+  console.warn(`[server] ${name} refused a portal member: ${said._tag}: ${said.message}`)
+
+  if (said._tag === 'ScopeRefused') {
+    // Past the portal's fields is forbidden; a record out of reach is not there.
+    return said.portal ? noStore({ error: 'forbidden' }, 403) : noStore({ error: 'not_found' }, 404)
+  }
+
+  if (said._tag === 'FilesError') {
+    // A file that is not there is not found; anything else about the store is its being unavailable.
+    return said.status === 404
+      ? noStore({ error: 'not_found' }, 404)
+      : noStore({ error: 'unavailable' }, 503)
+  }
+
+  if (said._tag === 'Timeout') {
+    return noStore({ error: 'unavailable' }, 503)
+  }
+
+  return noStore({ error: 'server_error' }, 500)
+}
+
+/** A refusal at the door, as the member is told it: the code, and when to try again. */
+const refusalResponse = (refusal: Refusal) =>
+  noStore({ error: refusal.code }, refusal.status, refusal.retryAfter)
+
+/** Every answer to a portal member says it is theirs alone: nothing on the way keeps it. */
+const kept = (response: Response): Response => {
+  if (response.headers.has('Cache-Control')) {
+    return response
+  }
+
+  const answer = new Response(response.body, response)
+  answer.headers.set('Cache-Control', 'no-store')
+  return answer
+}
+
+/**
+ * A route for a portal's members (docs/portals.md): people who are not
+ * teammates, signed in at the auth provider, calling through the portal's own
+ * front end with their own token as `Authorization: Bearer <token>`. Before
+ * any of the route's code, in order: the portal's origins, the address's
+ * failed checks, the token, the member's rate limit, their account and role,
+ * and their roster record (src/server/portals.ts). A refusal is JSON
+ * `{ error }` with 401, 403 or 429 (and `Retry-After`) and says nothing else.
+ *
+ * The program then runs as the member: every store call is held to the
+ * portal's fields (store/portal.ts), with their access in a Spool with record
+ * scopes, and a write sent with an `Idempotency-Key` runs once. What it fails
+ * with is a code too (`invalid` with its words, `not_found`, `forbidden`,
+ * `unavailable`, `server_error`): the database's words, and a refusal's, go
+ * to the log and never to the member. Every answer is `Cache-Control: no-store`.
+ */
+export function portalRoute<P, E extends StaffError>(
+  portalKey: string,
+  name: string,
+  program: (input: PortalInput<P>) => Program<Response, E>,
+  options: PortalRouteOptions = {},
+): (ctx: { request: Request; params: P }) => Promise<Response> {
+  return ({ request, params }) =>
+    serve(
+      runtime(),
+      name,
+      // A session cookie sent alongside counts for nothing: the auth adapter is never asked for one.
+      { headers: request.headers, signal: request.signal, session: null },
+      Effect.gen(function* () {
+        const caller = yield* portalCaller(portalKey, request.headers, options.bucket ?? 'general')
+
+        if ('refused' in caller) {
+          return refusalResponse(caller.refused)
+        }
+
+        const { member, scope } = caller
+
+        const answer = yield* asPortalMember(
+          member,
+          scope,
+        )(
+          once(portalActorId(member), request, options, (read, body) =>
+            program({ request: read, params, member, body }),
+          ),
+        )
+
+        return kept(answer)
+      }).pipe(
+        Effect.catch((error: StaffError) => Effect.succeed(portalFailure(name, error))),
+        // A bug is the server's: logged in full, and answered as one, never as a page of HTML.
+        Effect.catchCause((cause) => {
+          if (Cause.hasInterruptsOnly(cause)) {
+            return Effect.failCause(cause)
+          }
+
+          const ref = reference()
+          console.error(`[server] ${name} failed (reference ${ref})\n${Cause.pretty(cause)}`)
+          return Effect.succeed(noStore({ error: 'server_error' }, 500))
+        }),
       ),
     )
 }

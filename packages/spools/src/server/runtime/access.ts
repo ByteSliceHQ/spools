@@ -40,6 +40,30 @@ export const CurrentRecord = Context.Reference<BoundRecord | null>('spools/acces
 })
 
 /**
+ * A portal member a program is running for (docs/portals.md): someone who is
+ * not a teammate, let in by `portalRoute` (boundary.ts) as one record of the
+ * portal's roster. While it is set, every store call is held to what the
+ * portal's config lets its members read and write (src/server/store/portal.ts).
+ * Null for everyone else. `asSystem` and `portalBookkeeping` (src/server/scopes.ts)
+ * lift it for the server's own work.
+ */
+export type PortalMember = {
+  /** The portal's key in crm.config.json. */
+  readonly portal: string
+  /** The roster object, and the member's record in it. */
+  readonly objectKey: string
+  readonly id: string
+  /** The sign-in provider's user id the request's token was issued to. */
+  readonly userId: string
+  /** What the timeline calls them: their roster record's name. */
+  readonly name: string
+}
+
+export const CurrentPortal = Context.Reference<PortalMember | null>('spools/access/portal', {
+  defaultValue: () => null,
+})
+
+/**
  * An app's own code (a hook, a handler, a run target) is plain promises: it
  * calls back in through `@swirls/spools/extensions`, which starts a new program
  * that knows nothing of the one that called the hook. So the access is carried
@@ -54,6 +78,8 @@ type Carried = {
   readonly access: ScopeAccess | null
   readonly person: string | null
   readonly record: BoundRecord | null
+  /** The portal member the app's code was called for, whose reach it keeps. */
+  readonly portal?: PortalMember | null
 }
 
 declare global {
@@ -72,17 +98,21 @@ export const carriedPerson = (): string | null => carrier().getStore()?.person ?
 /** The one record the app's code this is running in was called for under a grant, or null when it is bound to none. */
 export const carriedRecord = (): BoundRecord | null => carrier().getStore()?.record ?? null
 
+/** The portal member the app's code this is running in was called for, or null. */
+export const carriedPortal = (): PortalMember | null => carrier().getStore()?.portal ?? null
+
 /**
  * Calls the app's code with the caller's access, the person it is working for
  * and the record it is bound to, in reach of what it calls back into. Without
- * `person` or `record`, whoever and whatever was already carried still is.
+ * `person`, `record` or `portal`, whoever and whatever was already carried still is.
  */
 export const carrying = <A>(
   access: ScopeAccess | null,
   call: () => A,
   person: string | null = carriedPerson(),
   record: BoundRecord | null = carriedRecord(),
-): A => carrier().run({ access, person, record }, call)
+  portal: PortalMember | null = carriedPortal(),
+): A => carrier().run({ access, person, record, portal }, call)
 
 /** The access of whoever called the app's code this is running in, or null. */
 export const carriedAccess = (): ScopeAccess | null => carrier().getStore()?.access ?? null

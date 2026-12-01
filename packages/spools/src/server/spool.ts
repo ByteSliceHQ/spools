@@ -5,6 +5,7 @@ import type { AgentsAdapter } from './runtime/agents'
 import type { AuthAdapter } from './runtime/auth'
 import type { EmailAdapter } from './runtime/email'
 import type { FilesAdapter } from './runtime/files'
+import type { RateLimitAdapter } from './runtime/rate-limit'
 import type { VaultAdapter } from './runtime/vault'
 import { type ObjectTable, objectTables } from './store/objects'
 import type { StoreAdapter } from './store/store'
@@ -45,6 +46,8 @@ export type SpoolOptions = {
   vault?: VaultAdapter
   /** What runs agents and workflows. Without one, workflows are skipped and the assistant is off. */
   agents?: AgentsAdapter
+  /** Where rate limits are counted (portals). Without one, in this server's memory: per instance. */
+  rateLimits?: RateLimitAdapter
 }
 
 export type Spool = {
@@ -56,6 +59,7 @@ export type Spool = {
   readonly email: EmailAdapter | undefined
   readonly vault: VaultAdapter | undefined
   readonly agents: AgentsAdapter | undefined
+  readonly rateLimits: RateLimitAdapter | undefined
 }
 
 /** What every adapter has, whichever service it provides. */
@@ -83,6 +87,16 @@ export function defineSpool(options: SpoolOptions): Spool {
     email: options.email,
     vault: options.vault,
     agents: options.agents,
+    rateLimits: options.rateLimits,
+  }
+
+  // Portals take each member's own sign-in token, which only an adapter that can check one can do.
+  const portals = Object.keys(made.config.portals ?? {})
+
+  if (portals.length > 0 && !made.auth.tokens) {
+    throw new Error(
+      `crm.config.json has portals (${portals.join(', ')}), whose members send their own sign-in token, and the auth adapter "${made.auth.label}" can't check one. Use an auth adapter that can (clerk(), or devAuth() in development), or take "portals" out of the config.`,
+    )
   }
 
   globalThis.spoolsSpool = made
@@ -90,8 +104,16 @@ export function defineSpool(options: SpoolOptions): Spool {
 }
 
 /** The adapters a Spool uses, whatever their port. */
-export const adaptersOf = ({ auth, database, files, email, vault, agents }: Spool): AnyAdapter[] =>
-  [auth, database, files, email, vault, agents].filter((a) => a !== undefined)
+export const adaptersOf = ({
+  auth,
+  database,
+  files,
+  email,
+  vault,
+  agents,
+  rateLimits,
+}: Spool): AnyAdapter[] =>
+  [auth, database, files, email, vault, agents, rateLimits].filter((a) => a !== undefined)
 
 /** This process's Spool. */
 export function spool(): Spool {
