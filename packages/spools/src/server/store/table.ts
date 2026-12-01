@@ -61,21 +61,33 @@ export type TableScope =
       readonly personal?: boolean
     }
 
-/** A condition on one column: it holds a value, or is (or isn't) empty. */
+type ColumnValue = string | number | boolean
+
+/**
+ * A condition on one column: it holds a value, one of several, none of them
+ * (empty holds none), or is (or isn't) empty.
+ */
 export type ColumnCondition =
-  | { readonly column: string; readonly equals: string | number | boolean }
+  | { readonly column: string; readonly equals: ColumnValue }
   | { readonly column: string; readonly empty: boolean }
+  | { readonly column: string; readonly in: readonly ColumnValue[] }
+  | { readonly column: string; readonly notIn: readonly ColumnValue[] }
+
+/** A condition, or at least one of several groups of conditions that each all hold. */
+export type ColumnClause =
+  | ColumnCondition
+  | { readonly anyOf: readonly (readonly ColumnCondition[])[] }
 
 /**
  * Columns no two rows may share the values of, among the rows that meet every
- * condition of `where` (a partial unique index; all rows when it is empty). An
+ * clause of `where` (a partial unique index; all rows when it is empty). An
  * empty value never clashes. `rule` is the name a refusal is known by: an
  * object's `unique` rule in crm.config.json (src/crm/rules.ts).
  */
 export type UniqueWhere = {
   readonly rule: string
   readonly columns: readonly string[]
-  readonly where: readonly ColumnCondition[]
+  readonly where: readonly ColumnClause[]
 }
 
 export type Table<Row = unknown, Insert = unknown> = {

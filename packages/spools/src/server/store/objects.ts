@@ -2,9 +2,18 @@ import type { CrmConfig } from '../../crm/config-schema'
 import { fieldTypes } from '../../crm/field-types'
 import { inverseOf, linkEnds, linksRelation, linksTableName } from '../../crm/links'
 import { modelName, tableName } from '../../crm/naming'
-import { conditionList, ruleName, valueKey } from '../../crm/rules'
+import {
+  clauseList,
+  groupList,
+  type RuleCondition,
+  type RuleConditions,
+  ruleName,
+  valueKey,
+} from '../../crm/rules'
 import {
   type Column,
+  type ColumnClause,
+  type ColumnCondition,
   createdAt,
   date,
   id,
@@ -36,6 +45,32 @@ const capital = (s: string) => s.charAt(0).toUpperCase() + s.slice(1)
 
 /** The relation, on an object, to the records of `objectKey` that point at it through `field`. */
 export const backRelation = (objectKey: string, field: string) => `${objectKey}Via${capital(field)}`
+
+/** A rule's conditions on an object's fields, as conditions on its table's columns. */
+function columnClauses(
+  obj: CrmConfig['objects'][string],
+  where: RuleConditions | undefined,
+): ColumnClause[] {
+  const one = (c: RuleCondition): ColumnCondition => {
+    const column = valueKey(obj, c.field)
+
+    if ('equals' in c) {
+      return { column, equals: c.equals }
+    }
+
+    if ('in' in c) {
+      return { column, in: c.in }
+    }
+
+    return 'notIn' in c ? { column, notIn: c.notIn } : { column, empty: c.empty }
+  }
+
+  return clauseList(where).map((clause) =>
+    'anyOf' in clause
+      ? { anyOf: clause.anyOf.map((group) => groupList(group).map(one)) }
+      : one(clause),
+  )
+}
 
 /** The columns every object's table has. */
 const systemColumns = () => ({
@@ -150,11 +185,7 @@ function build(cfg: CrmConfig): Built {
         uniqueWhere: (obj.unique ?? []).map((rule) => ({
           rule: ruleName(rule),
           columns: rule.fields.map((field) => valueKey(obj, field)),
-          where: conditionList(rule.where).map((c) =>
-            'equals' in c
-              ? { column: valueKey(obj, c.field), equals: c.equals }
-              : { column: valueKey(obj, c.field), empty: c.empty },
-          ),
+          where: columnClauses(obj, rule.where),
         })),
         // Every read of a scoped object asks for its scope.
         indexes: scope ? [[scope.column]] : [],

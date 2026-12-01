@@ -10,8 +10,10 @@ import {
   conditionList,
   conflictMessage,
   describeConditions,
+  foldConditions,
   isEmptyValue,
   isLocked,
+  type RuleConditions,
   ruleName,
   rulesFor,
   sameValue,
@@ -22,7 +24,7 @@ import { Conflict, type DatabaseError, Invalid } from './runtime/errors'
 import { asSystem } from './scopes'
 import { crmConfig, getObject, objectTable } from './spool'
 import type { CrmRecord, CrmValue } from './store/objects'
-import { and, asc, eq, isNull, neq, notNull, type Predicate } from './store/query'
+import { and, asc, eq, isNull, neq, not, notNull, oneOf, or, type Predicate } from './store/query'
 import { Store } from './store/store'
 
 /**
@@ -34,6 +36,34 @@ import { Store } from './store/store'
 
 /** A row's values by key, as the store keys them, from a stored record or checked input. */
 type Row = Readonly<Record<string, CrmValue>>
+
+/**
+ * The rows a uniqueness rule's `where` picks out, as a store condition: the
+ * same as its partial index says (schema-sql.ts `conditionSql`), so the data
+ * layer and the database agree. Null for every row.
+ */
+const uniqueWhere = (obj: CrmObject, where: RuleConditions | undefined): Predicate | null =>
+  foldConditions<Predicate>(where, {
+    one: (c) => {
+      const column = valueKey(obj, c.field)
+
+      if ('equals' in c) {
+        return eq(column, c.equals)
+      }
+
+      if ('in' in c) {
+        return oneOf(column, c.in)
+      }
+
+      if ('notIn' in c) {
+        return or(isNull(column), not(oneOf(column, c.notIn)))
+      }
+
+      return c.empty ? isNull(column) : notNull(column)
+    },
+    all: (parts) => and(...parts),
+    any: (parts) => or(...parts),
+  })
 
 const scalar = z.union([z.string(), z.number(), z.boolean(), z.date()])
 
@@ -100,9 +130,10 @@ export const mustBeUnique = Effect.fn('rules.mustBeUnique')(function* (
       continue
     }
 
-    for (const c of conditionList(rule.where)) {
-      const column = valueKey(obj, c.field)
-      parts.push('equals' in c ? eq(column, c.equals) : c.empty ? isNull(column) : notNull(column))
+    const picked = uniqueWhere(obj, rule.where)
+
+    if (picked !== null) {
+      parts.push(picked)
     }
 
     if (id !== undefined) {
@@ -462,12 +493,11 @@ export const uniqueViolations = Effect.fn('rules.uniqueViolations')(function* (o
     for (const rule of obj.unique ?? []) {
       const columns = rule.fields.map((field) => valueKey(obj, field))
 
+      const picked = uniqueWhere(obj, rule.where)
+
       const parts: Predicate[] = [
         ...columns.map((column) => notNull(column)),
-        ...conditionList(rule.where).map((c) => {
-          const column = valueKey(obj, c.field)
-          return 'equals' in c ? eq(column, c.equals) : c.empty ? isNull(column) : notNull(column)
-        }),
+        ...(picked === null ? [] : [picked]),
       ]
 
       const groups = new Map<string, { values: Record<string, string>; ids: string[] }>()

@@ -12,3 +12,11 @@ What an app ported onto modules and portals had to work around, closed in the fr
   that declares its `Content-Length` is read whole (up to 256 KB) however busy the server is;
   only event streams, chunked bodies, oversize bodies and undeclared streams are withheld.
   `KEEP_READ_MS` is gone.
+- **Conditions take `in`, `notIn` and `anyOf` groups**, in `unique.where`, `lock.when` and a
+  portal's `rows` alike; partial unique indexes say the same in PGlite and Prisma. An existing
+  rule's index keeps its name.
+- **A portal's `rows` can say a rule to read and one to write** (`{ "read": ..., "write": ... }`;
+  a write needs both, so it never widens reading), and **`through` without `member`** reaches
+  records related to whatever the member reads of the object it leads to (one hop). A store-level
+  insert by a member through a `member` tie now also checks the rule's conditions, as the record
+  layer did.

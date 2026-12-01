@@ -9,6 +9,7 @@ import {
   auditLine,
   conditionsHold,
   conflictMessage,
+  describeConditions,
   fieldEditable,
   rulesFor,
   sameValue,
@@ -49,6 +50,95 @@ describe('the condition language', () => {
         },
       ),
     ).toBe(false)
+  })
+
+  test('one of several, none of them (empty is none), and groups any of which hold', () => {
+    const closeouts = obj('closeouts')
+    const oneOf = { field: 'status', in: ['draft', 'submitted'] } as const
+    const noneOf = { field: 'status', notIn: ['submitted'] } as const
+
+    expect(conditionsHold(closeouts, oneOf, { status: 'draft' })).toBe(true)
+    expect(conditionsHold(closeouts, oneOf, { status: null })).toBe(false)
+    expect(conditionsHold(closeouts, noneOf, { status: 'draft' })).toBe(true)
+    expect(conditionsHold(closeouts, noneOf, { status: null })).toBe(true)
+    expect(conditionsHold(closeouts, noneOf, { status: 'submitted' })).toBe(false)
+
+    // Reviewed, or submitted with a job.
+    const either = {
+      anyOf: [
+        { field: 'reviewed', equals: true },
+        [
+          { field: 'status', equals: 'submitted' },
+          { field: 'job', empty: false },
+        ],
+      ],
+    } as const
+
+    expect(conditionsHold(closeouts, either, { reviewed: true })).toBe(true)
+    expect(conditionsHold(closeouts, either, { status: 'submitted', jobId: 'j' })).toBe(true)
+    expect(conditionsHold(closeouts, either, { status: 'submitted', jobId: null })).toBe(false)
+
+    expect(conditionsHold(closeouts, [noneOf, either], { status: 'draft', reviewed: true })).toBe(
+      true,
+    )
+
+    expect(describeConditions(closeouts, [noneOf, either])).toBe(
+      'Status is none of submitted and either Reviewed is true or (Status is submitted and Job is filled in)',
+    )
+  })
+
+  test('the database says the same: one of, none of, and any of in a partial index', () => {
+    const changed = crmConfigSchema.parse({
+      ...rulesConfig,
+      objects: {
+        ...rulesConfig.objects,
+        closeouts: {
+          ...rulesConfig.objects.closeouts,
+          unique: [
+            {
+              name: 'oneOpen',
+              fields: ['job'],
+              where: [
+                { field: 'status', notIn: ['submitted'] },
+                {
+                  anyOf: [
+                    { field: 'reviewed', equals: false },
+                    { field: 'title', in: ['a', 'b'] },
+                  ],
+                },
+              ],
+            },
+          ],
+        },
+      },
+    })
+
+    const sql = schemaSql([objectTables(changed)['closeouts']!]).join('\n')
+
+    expect(sql).toContain(
+      `("job_id") WHERE ("status" IS NULL OR "status" NOT IN ('submitted')) AND ("reviewed" = false OR "title" IN ('a', 'b'))`,
+    )
+
+    expect(generatePrisma(changed).schema).toContain(
+      `where: sql\`("status" IS NULL OR "status" NOT IN ('submitted')) AND ("reviewed" = false OR "title" IN ('a', 'b'))\``,
+    )
+  })
+
+  test('the config checks every value one of several names', () => {
+    const issues = crmConfigSchema
+      .safeParse({
+        ...rulesConfig,
+        objects: {
+          ...rulesConfig.objects,
+          closeouts: {
+            ...rulesConfig.objects.closeouts,
+            lock: { when: { field: 'status', in: ['submitted', 'filed'] } },
+          },
+        },
+      })
+      .error?.issues.map((issue) => issue.message)
+
+    expect(issues).toEqual(['"filed" is not an option of status'])
   })
 
   test('values compare as a record holds them', () => {

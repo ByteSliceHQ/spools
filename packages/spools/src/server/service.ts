@@ -369,7 +369,7 @@ export const updateRecord = Effect.fn('service.updateRecord')(function* (
   // their reach (`rows`) is not there.
   yield* mustPortalWrite(objectKey, values, 'update')
 
-  if (member && !(yield* memberReaches(member, objectKey, id))) {
+  if (member && !(yield* memberReaches(member, objectKey, id, 'write'))) {
     return null
   }
 
@@ -418,7 +418,7 @@ export const updateRecord = Effect.fn('service.updateRecord')(function* (
           }
 
           // Held, and still the member's: it may have left their reach since it was read.
-          if (member && !(yield* memberReaches(member, objectKey, id))) {
+          if (member && !(yield* memberReaches(member, objectKey, id, 'write'))) {
             return null
           }
 

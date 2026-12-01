@@ -19,17 +19,37 @@ import { fieldLabel } from './naming'
  *   change leaves a line in a note field) and `untrusted` (written by people
  *   outside the team; the assistant is handed it marked as data).
  *
- * The condition language is closed and small: a field equals a value, or is
- * empty, or is not. A list means all of them.
+ * The condition language is closed and small: a field equals a value, is one
+ * of several (`in`) or none of them (`notIn`), or is empty, or is not. A list
+ * means all of them; `{ "anyOf": [...] }` means at least one of its groups
+ * (each one condition, or a list that must all hold). An `anyOf` is not
+ * nested in another, so every store says the same thing in its own terms.
  */
 
-/** One condition: a field holds a value, or is (or isn't) empty. */
-export type RuleCondition =
-  | { readonly field: string; readonly equals: string | number | boolean }
-  | { readonly field: string; readonly empty: boolean }
+/** A value a condition compares with. */
+export type RuleLiteral = string | number | boolean
 
-/** One condition, or several that must all hold. */
-export type RuleConditions = RuleCondition | readonly RuleCondition[]
+/**
+ * One condition: a field holds a value, holds one of several, holds none of
+ * them (an empty field holds none), or is (or isn't) empty.
+ */
+export type RuleCondition =
+  | { readonly field: string; readonly equals: RuleLiteral }
+  | { readonly field: string; readonly empty: boolean }
+  | { readonly field: string; readonly in: readonly RuleLiteral[] }
+  | { readonly field: string; readonly notIn: readonly RuleLiteral[] }
+
+/** Conditions that must all hold: one, or a list of them. */
+export type RuleGroup = RuleCondition | readonly RuleCondition[]
+
+/** At least one of several groups holds. */
+export type RuleAnyOf = { readonly anyOf: readonly RuleGroup[] }
+
+/** One part of a rule's conditions: a condition, or an `anyOf`. */
+export type RuleClause = RuleCondition | RuleAnyOf
+
+/** One clause, or several that must all hold. */
+export type RuleConditions = RuleClause | readonly RuleClause[]
 
 /** A uniqueness rule of an object, as the config says it. */
 export type UniqueRule = {
@@ -80,17 +100,67 @@ export type RuledObject = {
   readonly appendOnly?: boolean | undefined
 }
 
-/** The conditions as a list. */
-export const conditionList = (conditions: RuleConditions | undefined): readonly RuleCondition[] => {
+const isAnyOf = (clause: RuleClause): clause is RuleAnyOf => 'anyOf' in clause
+
+const isConditionList = (group: RuleGroup): group is readonly RuleCondition[] =>
+  Array.isArray(group)
+
+const isClauseList = (conditions: RuleConditions): conditions is readonly RuleClause[] =>
+  Array.isArray(conditions)
+
+/** A group's conditions, as a list. */
+export const groupList = (group: RuleGroup): readonly RuleCondition[] =>
+  isConditionList(group) ? group : [group]
+
+/** The clauses that must all hold, as a list. */
+export const clauseList = (conditions: RuleConditions | undefined): readonly RuleClause[] => {
   if (conditions === undefined) {
     return []
   }
 
-  return isList(conditions) ? conditions : [conditions]
+  return isClauseList(conditions) ? conditions : [conditions]
 }
 
-const isList = (conditions: RuleConditions): conditions is readonly RuleCondition[] =>
-  Array.isArray(conditions)
+/**
+ * Every single condition in the conditions, however they are grouped: for
+ * checks of the fields they name. Not what must hold: `foldConditions` is.
+ */
+export const conditionList = (conditions: RuleConditions | undefined): readonly RuleCondition[] =>
+  clauseList(conditions).flatMap((clause) =>
+    isAnyOf(clause) ? clause.anyOf.flatMap(groupList) : [clause],
+  )
+
+/**
+ * The conditions folded into one thing, the same shape in every store: every
+ * clause (`all`), an `anyOf` as at least one of its groups (`any`), each
+ * group's conditions all (`all`). Null when there are none (which hold of
+ * every row).
+ */
+export function foldConditions<T>(
+  conditions: RuleConditions | undefined,
+  fold: {
+    readonly one: (condition: RuleCondition) => T
+    readonly all: (parts: readonly T[]) => T
+    readonly any: (parts: readonly T[]) => T
+  },
+): T | null {
+  const allOf = (parts: readonly T[]): T =>
+    parts.length === 1 && parts[0] !== undefined ? parts[0] : fold.all(parts)
+
+  const clauses = clauseList(conditions)
+
+  if (clauses.length === 0) {
+    return null
+  }
+
+  return allOf(
+    clauses.map((clause) =>
+      isAnyOf(clause)
+        ? fold.any(clause.anyOf.map((group) => allOf(groupList(group).map(fold.one))))
+        : fold.one(clause),
+    ),
+  )
+}
 
 const own = <T>(record: Readonly<Record<string, T>>, key: string): T | undefined =>
   Object.hasOwn(record, key) ? record[key] : undefined
@@ -154,39 +224,78 @@ export function conditionHolds(
   row: RuleRow,
 ): boolean {
   const value = row[valueKey(obj, condition.field)]
-  return 'equals' in condition
-    ? !isEmptyValue(value) && sameValue(value, condition.equals)
-    : isEmptyValue(value) === condition.empty
+
+  const isOneOf = (values: readonly RuleLiteral[]) =>
+    !isEmptyValue(value) && values.some((one) => sameValue(value, one))
+
+  if ('equals' in condition) {
+    return isOneOf([condition.equals])
+  }
+
+  if ('in' in condition) {
+    return isOneOf(condition.in)
+  }
+
+  if ('notIn' in condition) {
+    return !isOneOf(condition.notIn)
+  }
+
+  return isEmptyValue(value) === condition.empty
 }
 
-/** Whether every condition holds of a row. No conditions hold of every row. */
+/** Whether the conditions hold of a row. No conditions hold of every row. */
 export const conditionsHold = (
   obj: Pick<RuledObject, 'fields'>,
   conditions: RuleConditions | undefined,
   row: RuleRow,
-): boolean => conditionList(conditions).every((c) => conditionHolds(obj, c, row))
+): boolean =>
+  foldConditions(conditions, {
+    one: (c) => conditionHolds(obj, c, row),
+    all: (parts) => parts.every(Boolean),
+    any: (parts) => parts.some(Boolean),
+  }) ?? true
 
 /** A field's name as staff read it, as everywhere else in the CRM. */
 const labelOf = (obj: Pick<RuledObject, 'fields'>, key: string): string =>
   fieldLabel(key, own(obj.fields, key))
 
-/** Conditions in words: "Status is Submitted and Checked out at is empty". */
+/** Conditions in words: "Status is Submitted and Checked out at is empty", "either A or (B and C)". */
 export function describeConditions(
   obj: Pick<RuledObject, 'fields'>,
   conditions: RuleConditions | undefined,
 ): string {
-  return conditionList(conditions)
-    .map((c) => {
-      const label = labelOf(obj, c.field)
+  const valueOf = (field: string, value: RuleLiteral) =>
+    own(obj.fields, field)?.options?.find((o) => o.value === value)?.label ?? String(value)
 
-      if (!('equals' in c)) {
-        return `${label} is ${c.empty ? 'empty' : 'filled in'}`
-      }
+  const values = (field: string, list: readonly RuleLiteral[]) =>
+    list.map((value) => valueOf(field, value)).join(', ')
 
-      const option = own(obj.fields, c.field)?.options?.find((o) => o.value === c.equals)
-      return `${label} is ${option?.label ?? String(c.equals)}`
-    })
-    .join(' and ')
+  const one = (c: RuleCondition): string => {
+    const label = labelOf(obj, c.field)
+
+    if ('equals' in c) {
+      return `${label} is ${valueOf(c.field, c.equals)}`
+    }
+
+    if ('in' in c) {
+      return `${label} is one of ${values(c.field, c.in)}`
+    }
+
+    if ('notIn' in c) {
+      return `${label} is none of ${values(c.field, c.notIn)}`
+    }
+
+    return `${label} is ${c.empty ? 'empty' : 'filled in'}`
+  }
+
+  return (
+    foldConditions(conditions, {
+      one,
+      all: (parts) => parts.join(' and '),
+      any: (parts) =>
+        `either ${parts.map((part) => (part.includes(' and ') ? `(${part})` : part)).join(' or ')}`,
+    }) ?? ''
+  )
 }
 
 /** A rule's name: the config's, or one made from its fields ("projectId+jobNumber"). */

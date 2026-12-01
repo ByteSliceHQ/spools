@@ -26,39 +26,79 @@ import { ruleConditions } from './rules-schema'
  * - `{ "through": "job", "member": "crew" }`: records whose relation `job`
  *   leads to a record whose `crew` is the member (a time entry of a visit of
  *   theirs);
- * - `"where"` (every condition holds) and `"unless"` (not every one does), in
- *   the record rules' condition language: `{ "member": "crew", "unless":
- *   { "field": "stage", "equals": "closed" } }`. Either may be given without
+ * - `{ "through": "job" }` (no `member`): records whose relation `job` leads
+ *   to a record the member reads of that object, whatever its own `rows`
+ *   say there (a log line of any job in their reach). One hop: the object it
+ *   leads to may not itself reach `through` without a `member`;
+ * - `"where"` (the conditions hold) and `"unless"` (they don't), in the
+ *   record rules' condition language (`equals`, `in`, `notIn`, `empty`, and
+ *   `anyOf` groups): `{ "member": "crew", "unless": { "field": "stage",
+ *   "in": ["complete", "cancelled"] } }`. Either may be given without
  *   `member`, for records that are the same for every member.
+ *
+ * One rule reaches records to read and to write alike. `{ "read": <rule>,
+ * "write": <rule> }` says each: a member writes (changes, deletes, makes) only
+ * records both rules reach, so the write rule narrows reading, never widens
+ * it.
  *
  * A record out of reach is not there for the member: not read, counted,
  * changed, held, uploaded to or linked. A record a member makes is made in
  * their reach: the member field is set to them, and refused when it names
  * anyone else.
  */
-const rowsSchema = z.union([
+const rowRuleSchema = z.union([
   z.literal('all'),
   z
     .strictObject({
       /** A relation field to the roster: on this object, or on the object `through` leads to. */
       member: ident.optional(),
-      /** A relation field of this object, leading to the object that holds `member`. */
+      /**
+       * A relation field of this object: to the object that holds `member`, or
+       * without `member`, to an object whose records the member reads.
+       */
       through: ident.optional(),
-      /** Only records meeting every condition. */
+      /** Only records the conditions hold of. */
       where: ruleConditions.optional(),
-      /** Only records not meeting every condition. */
+      /** Only records the conditions don't hold of. */
       unless: ruleConditions.optional(),
     })
-    .refine((rows) => rows.through === undefined || rows.member !== undefined, {
-      message: '"through" leads to the object whose "member" field names the member: name both',
-    })
     .refine(
-      (rows) => rows.member !== undefined || rows.where !== undefined || rows.unless !== undefined,
-      { message: 'say which records: "member", "where" or "unless", or "all" for every record' },
+      (rows) =>
+        rows.member !== undefined ||
+        rows.through !== undefined ||
+        rows.where !== undefined ||
+        rows.unless !== undefined,
+      {
+        message:
+          'say which records: "member", "through", "where" or "unless", or "all" for every record',
+      },
     ),
 ])
 
+const rowsSchema = z.union([
+  rowRuleSchema,
+  z.strictObject({
+    /** The records a member reads. */
+    read: rowRuleSchema,
+    /** Of those, the records a member writes: changes, deletes and makes. */
+    write: rowRuleSchema,
+  }),
+])
+
+/** One rule of a portal object's `rows`: every record, or the records it picks out. */
+export type PortalRowRule = z.output<typeof rowRuleSchema>
+
 export type PortalRows = z.output<typeof rowsSchema>
+
+/** A portal object's `rows` as its rule to read and its rule to write (the same rule when it says one). */
+export const rowRules = (
+  rows: PortalRows | undefined,
+): { read: PortalRowRule; write: PortalRowRule } | undefined =>
+  rows === undefined
+    ? undefined
+    : rows !== 'all' && 'read' in rows
+      ? { read: rows.read, write: rows.write }
+      : { read: rows, write: rows }
 
 /** What one portal may do with one object's records. Deny by default: a field not named is not there. */
 const portalObjectSchema = z.object({
@@ -411,6 +451,30 @@ function rowsIssues(
     return []
   }
 
+  if ('read' in rows) {
+    return [
+      ...ruleIssues(config, portal, objectKey, rows.read, (...path) => at('rows', 'read', ...path)),
+      ...ruleIssues(config, portal, objectKey, rows.write, (...path) =>
+        at('rows', 'write', ...path),
+      ),
+    ]
+  }
+
+  return ruleIssues(config, portal, objectKey, rows, (...path) => at('rows', ...path))
+}
+
+/** What is wrong with one rule of a portal object's `rows` (`rowsIssues`). */
+function ruleIssues(
+  config: ConfigLike,
+  portal: PortalConfig,
+  objectKey: string,
+  rows: PortalRowRule,
+  at: (...path: (string | number)[]) => (string | number)[],
+): Issue[] {
+  if (rows === 'all') {
+    return []
+  }
+
   const issues: Issue[] = []
   const obj = Object.hasOwn(config.objects, objectKey) ? config.objects[objectKey] : undefined
 
@@ -418,17 +482,34 @@ function rowsIssues(
 
   if (rows.through !== undefined) {
     const through = fieldOf(obj, rows.through)
+    const target = through?.type === 'relation' ? through.to : undefined
 
     holder =
-      through?.type === 'relation' && Object.hasOwn(config.objects, through.to)
-        ? config.objects[through.to]
+      target !== undefined && Object.hasOwn(config.objects, target)
+        ? config.objects[target]
         : undefined
 
     if (!holder) {
       issues.push({
-        path: at('rows', 'through'),
+        path: at('through'),
         message: `"${rows.through}" must be a relation field of ${objectKey}`,
       })
+    } else if (rows.member === undefined && target !== undefined) {
+      // Without a member, the reach is what the member reads of the object it leads to: one hop.
+      const there = Object.hasOwn(portal.objects, target) ? portal.objects[target]?.rows : undefined
+      const read = rowRules(there)?.read
+
+      if (read === undefined || portal.objects[target]?.read.length === 0) {
+        issues.push({
+          path: at('through'),
+          message: `"${rows.through}" leads to ${target}, which members of this portal don't read: name ${target} in the portal with its own "rows" and "read"`,
+        })
+      } else if (read !== 'all' && read.through !== undefined && read.member === undefined) {
+        issues.push({
+          path: at('through'),
+          message: `"${rows.through}" leads to ${target}, whose own "rows" go "through" again: a reach goes through one relation at most`,
+        })
+      }
     }
   }
 
@@ -440,7 +521,7 @@ function rowsIssues(
 
     if (member?.type !== 'relation' || member.to !== portal.members.object) {
       issues.push({
-        path: at('rows', 'member'),
+        path: at('member'),
         message: `"${rows.member}" must be a relation field to ${portal.members.object} (the portal's roster)${rows.through === undefined ? ` on ${objectKey}` : ''}`,
       })
     }
@@ -452,7 +533,7 @@ function rowsIssues(
 
       if (!field || field.type === 'relations') {
         issues.push({
-          path: at('rows', which, i),
+          path: at(which, i),
           message: `"${condition.field}" is not a field of ${objectKey} a condition can be about`,
         })
       }
@@ -510,70 +591,71 @@ function pinnedIssues(config: ConfigLike): Issue[] {
     }
   }
 
+  /** The rules (reading, writing) a portal has for an object, without `"all"`. */
+  const ruledOf = (portalKey: string, objectKey: string) => {
+    const rules = rowRules(config.portals?.[portalKey]?.objects[objectKey]?.rows)
+    return rules ? [rules.read, rules.write].filter((rule) => rule !== 'all') : []
+  }
+
   for (const [portalKey, portal] of portals) {
-    for (const [objectKey, rules] of Object.entries(portal.objects)) {
-      const rows = rules.rows
+    for (const objectKey of Object.keys(portal.objects)) {
+      // The same rule twice (one `rows` for both) pins the same fields twice: once is enough.
+      const ruled = [...new Set(ruledOf(portalKey, objectKey))]
 
-      if (rows === undefined || rows === 'all') {
-        continue
+      for (const rows of ruled) {
+        pinRule(portalKey, objectKey, rows)
       }
+    }
+  }
 
-      const tie = rows.through ?? rows.member
-      const whose = `says whose a ${objectKey} record is (the portal "${portalKey}"'s "rows")`
+  function pinRule(portalKey: string, objectKey: string, rows: Exclude<PortalRowRule, 'all'>) {
+    const tie = rows.through ?? rows.member
+    const whose = `says whose a ${objectKey} record is (the portal "${portalKey}"'s "rows")`
 
-      if (tie !== undefined) {
-        // A portal whose own rule on the object ties by the same field sets it to its own member on
-        // a new record (`ownRow`): the same roster record, so the same person's reach.
-        pin(objectKey, tie, whose, (other, mode) => {
-          const own = config.portals?.[other]?.objects[objectKey]?.rows
-
-          const sameTie =
-            own !== undefined &&
-            own !== 'all' &&
-            own.member === rows.member &&
-            own.through === rows.through
-
-          return mode === 'update' || !sameTie
-        })
-      }
-
-      const via =
-        rows.through === undefined ? undefined : config.objects[objectKey]?.fields[rows.through]
-
-      if (rows.member !== undefined && via?.type === 'relation') {
-        const target = via.to
-        const field = rows.member
-
-        pin(
-          target,
-          field,
-          `says whose the ${objectKey} records of a ${target} record are (the portal "${portalKey}"'s "rows")`,
-          (other, mode) => {
-            const own = config.portals?.[other]?.objects[target]?.rows
-
-            const setsSelf =
-              own !== undefined &&
-              own !== 'all' &&
-              own.through === undefined &&
-              own.member === field
-
-            return mode === 'update' || !setsSelf
-          },
+    if (tie !== undefined) {
+      // A portal whose own rule on the object ties by the same field sets it to its own member on
+      // a new record (`ownRow`): the same roster record, so the same person's reach.
+      pin(objectKey, tie, whose, (other, mode) => {
+        const sameTie = ruledOf(other, objectKey).some(
+          (own) => own.member === rows.member && own.through === rows.through,
         )
-      }
 
-      const shared = rows.member === undefined
+        return mode === 'update' || !sameTie
+      })
+    }
 
-      for (const condition of [...conditionList(rows.where), ...conditionList(rows.unless)]) {
-        pin(
-          objectKey,
-          condition.field,
-          shared
-            ? `decides which ${objectKey} records every member of the portal "${portalKey}" reaches, and its "rows" ties no record to a member, so one member writing it would take records out of every other member's reach`
-            : `decides which ${objectKey} records the portal "${portalKey}" reaches`,
-          (other) => other !== portalKey || shared,
-        )
-      }
+    const via =
+      rows.through === undefined ? undefined : config.objects[objectKey]?.fields[rows.through]
+
+    if (rows.member !== undefined && via?.type === 'relation') {
+      const target = via.to
+      const field = rows.member
+
+      pin(
+        target,
+        field,
+        `says whose the ${objectKey} records of a ${target} record are (the portal "${portalKey}"'s "rows")`,
+        (other, mode) => {
+          const setsSelf = ruledOf(other, target).some(
+            (own) => own.through === undefined && own.member === field,
+          )
+
+          return mode === 'update' || !setsSelf
+        },
+      )
+    }
+
+    const shared = rows.member === undefined
+
+    for (const condition of [...conditionList(rows.where), ...conditionList(rows.unless)]) {
+      pin(
+        objectKey,
+        condition.field,
+        shared
+          ? `decides which ${objectKey} records every member of the portal "${portalKey}" reaches, and its "rows" ties no record to a member, so one member writing it would take records out of every other member's reach`
+          : `decides which ${objectKey} records the portal "${portalKey}" reaches`,
+        (other) => other !== portalKey || shared,
+      )
     }
   }
 
@@ -585,15 +667,21 @@ function pinnedIssues(config: ConfigLike): Issue[] {
  * `member` (or `through`) and every field a condition is about. For the
  * server's checks of a record a member makes.
  */
-export const rowsFields = (rows: PortalRows | undefined): readonly string[] =>
-  rows === undefined || rows === 'all'
+export const rowsFields = (rows: PortalRows | undefined): readonly string[] => {
+  const rules = rowRules(rows)
+  return rules ? [...new Set([...ruleFields(rules.read), ...ruleFields(rules.write)])] : []
+}
+
+/** The fields one rule of `rows` hangs on (`rowsFields`). */
+const ruleFields = (rule: PortalRowRule): string[] =>
+  rule === 'all'
     ? []
     : [
-        ...(rows.through === undefined
-          ? rows.member === undefined
+        ...(rule.through === undefined
+          ? rule.member === undefined
             ? []
-            : [rows.member]
-          : [rows.through]),
-        ...conditionList(rows.where).map((c) => c.field),
-        ...conditionList(rows.unless).map((c) => c.field),
+            : [rule.member]
+          : [rule.through]),
+        ...conditionList(rule.where).map((c) => c.field),
+        ...conditionList(rule.unless).map((c) => c.field),
       ]

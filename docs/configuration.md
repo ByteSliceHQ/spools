@@ -395,11 +395,25 @@ database keeps uniqueness, and the pages leave out the inputs a rule refuses.
 "messages": { "appendOnly": true }
 ```
 
-**Conditions** (`where`, `lock.when`) are a small, closed language: one condition or a list
-of up to five that must all hold. `{ "field": "status", "equals": "submitted" }` compares a
-text, select, number, yes/no, relation (by the related record's id) or teammate field with a
-value. `{ "field": "checkedOutAt", "empty": true }` (or `false`) asks whether any field is
-empty. An encrypted field can't be named.
+**Conditions** (`where`, `lock.when`, a portal's `rows`) are a small, closed language: one
+condition or a list of up to five that must all hold. `{ "field": "status", "equals":
+"submitted" }` compares a text, select, number, yes/no, relation (by the related record's id) or
+teammate field with a value. `{ "field": "stage", "in": ["won", "lost"] }` holds when the field
+is one of up to twenty values, and `{ "field": "stage", "notIn": ["won", "lost"] }` when it is
+none of them (an empty field is none of them). `{ "field": "checkedOutAt", "empty": true }` (or
+`false`) asks whether any field is empty. `{ "anyOf": [ <group>, <group>, ... ] }` holds when at
+least one of two to five groups does, each one condition or a list that must all hold; it takes
+its place in a list like a condition, and holds no other `anyOf`. Every store says the same
+thing: the data layer, PGlite's and Prisma's partial unique indexes (`in` is `IN (...)`, `notIn`
+is `IS NULL OR NOT IN (...)`, `anyOf` is `OR`), and a portal's reach. An encrypted field can't
+be named.
+
+```jsonc
+"where": [
+  { "field": "stage", "notIn": ["complete", "cancelled"] },
+  { "anyOf": [{ "field": "fieldStatus", "empty": true }, { "field": "fieldStatus", "notIn": ["closed"] }] }
+]
+```
 
 | Key          | On     | What it does                                                                                                                                                                                                                                                                                                                                |
 | ------------ | ------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |

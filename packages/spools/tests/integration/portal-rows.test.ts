@@ -313,3 +313,220 @@ describe('a condition in `rows`', () => {
     }
   })
 })
+
+/** Runs `work` with the crew portal's rules for `objectKey` changed, then puts them back. */
+async function withRules<T>(
+  objectKey: string,
+  change: (rules: NonNullable<ReturnType<typeof crewRules>>) => void,
+  work: () => Promise<T>,
+): Promise<T> {
+  const rules = crewRules(objectKey)
+
+  if (!rules) {
+    throw new Error(`the fixture's crew portal names ${objectKey}`)
+  }
+
+  const was = structuredClone(rules)
+  change(rules)
+
+  try {
+    return await work()
+  } finally {
+    Object.assign(rules, was)
+
+    for (const key of Object.keys(rules)) {
+      if (!Object.hasOwn(was, key)) {
+        delete (rules as Record<string, unknown>)[key]
+      }
+    }
+  }
+}
+
+const crewRules = (objectKey: string) => spool().config.portals?.['crew']?.objects[objectKey]
+
+describe('one of several values, none of them, and any of several groups', () => {
+  test('a job none of whose stages the rule names is reached; one it names is not', async () => {
+    await withRules(
+      'jobs',
+      (rules) => {
+        rules.rows = { member: 'crew', where: { field: 'stage', notIn: ['done', 'onSite'] } }
+      },
+      async () => {
+        try {
+          expect((await asCara(() => api.getRecord('jobs', ids.job))).body.answer).toMatchObject({
+            id: ids.job,
+          })
+
+          await run(asSystem(records.updateRecord('jobs', ids.job, { stage: 'onSite' })))
+          expect((await asCara(() => api.getRecord('jobs', ids.job))).body.answer).toBeNull()
+          expect((await asCara(() => api.countMatching({ objectKey: 'jobs' }))).body.answer).toBe(0)
+        } finally {
+          await run(asSystem(records.updateRecord('jobs', ids.job, { stage: 'booked' })))
+        }
+      },
+    )
+  })
+
+  test('any of several groups: their own job, or any job done', async () => {
+    await withRules(
+      'jobs',
+      (rules) => {
+        rules.rows = {
+          anyOf: undefined,
+          where: {
+            anyOf: [
+              { field: 'crew', in: [ids.cara] },
+              { field: 'stage', in: ['done'] },
+            ],
+          },
+        } as never
+      },
+      async () => {
+        try {
+          const list = async () =>
+            (await asCara(() => api.listRecords({ objectKey: 'jobs', limit: 50 }))).body.answer
+              .map((job: { id: string }) => job.id)
+              .sort()
+
+          expect(await list()).toEqual([ids.job])
+          await run(asSystem(records.updateRecord('jobs', ids.otherJob, { stage: 'done' })))
+          expect(await list()).toEqual([ids.job, ids.otherJob].sort())
+        } finally {
+          await run(asSystem(records.updateRecord('jobs', ids.otherJob, { stage: 'booked' })))
+        }
+      },
+    )
+  })
+})
+
+describe('a rule to read and a narrower one to write', () => {
+  test('a member reads every log of their jobs, and changes or makes only their own', async () => {
+    const evesLog = (
+      await run(
+        asSystem(
+          records.createRecord(
+            'logs',
+            { note: 'Eve was here', jobId: ids.job, crewId: ids.eve },
+            'seed',
+          ),
+        ),
+      )
+    ).id
+
+    await withRules(
+      'logs',
+      (rules) => {
+        rules.rows = { read: { through: 'job', member: 'crew' }, write: { member: 'crew' } }
+        rules.update = ['note']
+      },
+      async () => {
+        const read = await asCara(() => api.getRecord('logs', evesLog))
+        expect(read.body.answer).toMatchObject({ id: evesLog, note: 'Eve was here' })
+
+        // Read, and still not theirs to change: not found, and nothing changed.
+        const changed = await asCara(() =>
+          api.updateRecord('logs', evesLog, { note: 'Cara wrote over it' }, null),
+        )
+
+        expect(changed.body.answer).toBeNull()
+
+        const raw = await asCara(() =>
+          api.runServer(records.changeRecord('logs', evesLog, { note: 'Cara again' })),
+        )
+
+        expect(raw.body.answer).toBeNull()
+        const kept = await run(asSystem(records.getRecord('logs', evesLog)))
+        expect(kept?.['note']).toBe('Eve was here')
+
+        // A new log is theirs, on a job they read.
+        const made = await asCara(() =>
+          api.createRecord('logs', { note: 'Mine', jobId: ids.job }, null),
+        )
+
+        expect(made.status).toBe(200)
+        expect(made.body.answer).toMatchObject({ note: 'Mine' })
+
+        const naming = await asCara(() =>
+          api.createRecord('logs', { note: 'As Eve', jobId: ids.job, crewId: ids.eve }, null),
+        )
+
+        expect(naming.status).not.toBe(200)
+
+        // Their own log on their job: changed.
+        const own = await asCara(() =>
+          api.updateRecord('logs', made.body.answer.id, { note: 'Mine, fixed' }, null),
+        )
+
+        expect(own.body.answer).toMatchObject({ note: 'Mine, fixed' })
+      },
+    )
+  })
+
+  test('the write rule never widens what is read: a log out of the read rule is not changed', async () => {
+    await withRules(
+      'logs',
+      (rules) => {
+        rules.rows = { read: { through: 'job', member: 'crew' }, write: 'all' }
+        rules.update = ['note']
+      },
+      async () => {
+        // Cara's own log, on Eve's job: out of what she reads, so out of what she writes.
+        const changed = await asCara(() =>
+          api.runServer(records.changeRecord('logs', strayLog, { note: 'Reached it' })),
+        )
+
+        expect(changed.body.answer).toBeNull()
+        const kept = await run(asSystem(records.getRecord('logs', strayLog)))
+        expect(kept?.['note']).toBe('Covered for Eve')
+      },
+    )
+  })
+})
+
+describe('through a relation, to whatever the member reads there', () => {
+  test('every log of a job in reach, whoever wrote it; none of another job, nor made on one', async () => {
+    await withRules(
+      'logs',
+      (rules) => {
+        rules.rows = { through: 'job' }
+        rules.create = ['note', 'job']
+      },
+      async () => {
+        await run(
+          asSystem(
+            records.createRecord(
+              'logs',
+              { note: 'SECRET-log of Eve’s job', jobId: ids.otherJob, crewId: ids.eve },
+              'seed',
+            ),
+          ),
+        )
+
+        const list = await asCara(() => api.listRecords({ objectKey: 'logs', limit: 100 }))
+        expect(secretsIn(list.body)).toEqual([])
+
+        const jobs = new Set<string>(
+          list.body.answer.map((log: { job: unknown }) => JSON.stringify(log.job)),
+        )
+
+        expect(list.body.answer.some((log: { id: string }) => log.id === strayLog)).toBe(false)
+        expect([...jobs].every((job) => job.includes(ids.job))).toBe(true)
+
+        const stray = await asCara(() => api.getRecord('logs', strayLog))
+        expect(stray.body.answer).toBeNull()
+
+        const onTheirs = await asCara(() =>
+          api.createRecord('logs', { note: 'SECRET-onto Eve’s job', jobId: ids.otherJob }, null),
+        )
+
+        expect(onTheirs.status).not.toBe(200)
+
+        const onMine = await asCara(() =>
+          api.createRecord('logs', { note: 'On my job', jobId: ids.job }, null),
+        )
+
+        expect(onMine.status).toBe(200)
+      },
+    )
+  })
+})

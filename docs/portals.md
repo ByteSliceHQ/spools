@@ -85,9 +85,26 @@ must say, even when the answer is all of them:
 | `{ "through": "visit", "member": "crew" }`                                 | Records whose `visit` leads to a record whose `crew` is theirs (a time entry of their visit) |
 | `{ "member": "crew", "unless": { "field": "stage", "equals": "closed" } }` | As `member`, and only while the record is not closed                                         |
 | `{ "where": { "field": "published", "equals": true } }`                    | Records that meet every condition, for every member alike                                    |
+| `{ "through": "job" }`                                                     | Records whose `job` leads to a job the member reads, whatever the jobs' own `rows` say       |
+| `{ "read": { "through": "job" }, "write": { "member": "crew" } }`          | Reads every record of a job in reach; changes, deletes and makes only their own              |
 
-`where` (every condition holds) and `unless` (not every condition holds) take the conditions of
-[record rules](configuration.md#record-rules): a field equals a value, or is (or isn't) empty.
+`where` (the conditions hold) and `unless` (they don't) take the conditions of
+[record rules](configuration.md#record-rules): a field equals a value, is one of several (`in`)
+or none of them (`notIn`), or is (or isn't) empty, and `anyOf` groups. "Stage not complete or
+cancelled, and field status not closed" is
+`"unless": { "anyOf": [{ "field": "stage", "in": ["complete", "cancelled"] }, { "field": "fieldStatus", "equals": "closed" }] }`.
+
+`through` without `member` follows one relation to an object the portal reads, and reaches the
+records whose relation leads to a record the member reads there, whatever that object's own rule
+is (a member tie, conditions, or `"all"`). One hop: `spools gen` refuses a `through` to an object
+whose own rule goes `through` again without a `member`, or to an object the portal doesn't read.
+A new record must point at a record the member reads (`not_found` otherwise).
+
+One rule reaches records to read and to write alike. `{ "read": <rule>, "write": <rule> }` says
+each, in the same forms. A member changes, deletes or makes only records **both** rules reach,
+so the write rule narrows what is read and can never widen it: a record out of the read rule is
+`not_found` to a write whatever the write rule says. A new record is checked against both rules
+(and its member field set to them by either rule's `member`).
 
 A record out of reach is not there: a list leaves it out, a count doesn't count it, `getRecord`
 gives `null`, a change, an upload or a link is `not_found`, a related record comes back as its

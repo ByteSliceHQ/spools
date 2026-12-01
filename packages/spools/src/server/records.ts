@@ -1097,7 +1097,7 @@ export const changeRecord = Effect.fn('records.changeRecord')(function* (
   yield* mustPortalWrite(objectKey, data, 'update')
 
   // A record out of their reach (`rows`) is not there.
-  if (!(yield* memberReaches(member, objectKey, id))) {
+  if (!(yield* memberReaches(member, objectKey, id, 'write'))) {
     return null
   }
 

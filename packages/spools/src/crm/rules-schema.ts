@@ -10,26 +10,52 @@ import { conditionList, type RuleConditions } from './rules'
  * config-schema.ts so that file only spreads them in.
  */
 
-/** One condition of the closed language: a field equals a value, or is (or isn't) empty. */
+/** A value a condition compares with. */
+const ruleLiteral = z.union([
+  // Written into the schema's SQL as a quoted value (src/server/store/schema-sql.ts).
+  z
+    .string()
+    .min(1)
+    .max(200)
+    .regex(/^[^`\\]*$/, 'leave out backticks and backslashes'),
+  z.number().finite(),
+  z.boolean(),
+])
+
+/** Up to twenty values, each once. */
+const ruleLiterals = z
+  .array(ruleLiteral)
+  .min(1)
+  .max(20)
+  .refine((values) => new Set(values).size === values.length, 'name each value once')
+
+/**
+ * One condition of the closed language: a field equals a value, is one of
+ * several (`in`), is none of them (`notIn`; an empty field is none), or is
+ * (or isn't) empty.
+ */
 const ruleCondition = z.union([
-  z.strictObject({
-    field: ident,
-    equals: z.union([
-      // Written into the schema's SQL as a quoted value (src/server/store/schema-sql.ts).
-      z
-        .string()
-        .min(1)
-        .max(200)
-        .regex(/^[^`\\]*$/, 'leave out backticks and backslashes'),
-      z.number(),
-      z.boolean(),
-    ]),
-  }),
+  z.strictObject({ field: ident, equals: ruleLiteral }),
   z.strictObject({ field: ident, empty: z.boolean() }),
+  z.strictObject({ field: ident, in: ruleLiterals }),
+  z.strictObject({ field: ident, notIn: ruleLiterals }),
 ])
 
 /** One condition, or a list of up to five that must all hold. */
-export const ruleConditions = z.union([ruleCondition, z.array(ruleCondition).min(1).max(5)])
+const ruleGroup = z.union([ruleCondition, z.array(ruleCondition).min(1).max(5)])
+
+/** At least one of two to five groups holds. Not nested: an `anyOf` holds conditions, not another `anyOf`. */
+const ruleAnyOf = z.strictObject({ anyOf: z.array(ruleGroup).min(2).max(5) })
+
+/** One clause (a condition or an `anyOf`), or a list of up to five that must all hold. */
+export const ruleConditions = z.union([
+  ruleCondition,
+  ruleAnyOf,
+  z
+    .array(z.union([ruleCondition, ruleAnyOf]))
+    .min(1)
+    .max(5),
+])
 
 const uniqueRule = z.strictObject({
   /** What the rule is called: what a refusal names. Made from its fields when left out. */
@@ -163,7 +189,9 @@ export function checkRules(cfg: ConfigDef): RuleIssue[] {
         issues.push({ path, message: `"${c.field}" is encrypted: a rule can't look at its value` })
       }
 
-      if (!('equals' in c)) {
+      const values = 'equals' in c ? [c.equals] : 'in' in c ? c.in : 'notIn' in c ? c.notIn : []
+
+      if (values.length === 0) {
         continue
       }
 
@@ -172,12 +200,18 @@ export function checkRules(cfg: ConfigDef): RuleIssue[] {
           path,
           message: `"${c.field}" is a ${field.type} field: a rule can only ask whether it is empty`,
         })
-      } else if (field.type === 'select' && !field.options?.some((o) => o.value === c.equals)) {
-        issues.push({ path, message: `"${String(c.equals)}" is not an option of ${c.field}` })
-      } else if (field.type === 'boolean' && c.equals !== true && c.equals !== false) {
-        issues.push({ path, message: `"${c.field}" is yes or no: compare it with true or false` })
-      } else if (field.type === 'number' && !Number.isFinite(Number(c.equals))) {
-        issues.push({ path, message: `"${c.field}" is a number: compare it with one` })
+
+        continue
+      }
+
+      for (const value of values) {
+        if (field.type === 'select' && !field.options?.some((o) => o.value === value)) {
+          issues.push({ path, message: `"${String(value)}" is not an option of ${c.field}` })
+        } else if (field.type === 'boolean' && value !== true && value !== false) {
+          issues.push({ path, message: `"${c.field}" is yes or no: compare it with true or false` })
+        } else if (field.type === 'number' && !Number.isFinite(Number(value))) {
+          issues.push({ path, message: `"${c.field}" is a number: compare it with one` })
+        }
       }
     }
   }

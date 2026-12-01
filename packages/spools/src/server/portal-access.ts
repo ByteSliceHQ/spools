@@ -2,8 +2,8 @@ import { Effect, Predicate } from 'effect'
 
 import type { Actor } from '../crm/extensions'
 import { portalColumns } from '../crm/portals'
-import { conditionsHold, type RuleRow } from '../crm/rules'
-import { rowReach, portalRowsOf } from './portal-rows'
+import type { RuleRow } from '../crm/rules'
+import { newRowChecks, type ReachMode, rowReach } from './portal-rows'
 import type { RecordInput } from './records'
 import { CurrentPortal, type PortalMember } from './runtime/access'
 import { NotFound, portalRefused } from './runtime/errors'
@@ -147,8 +147,9 @@ export const memberReaches = Effect.fn('portals.memberReaches')(function* (
   member: PortalMember,
   objectKey: string,
   id: string,
+  mode: ReachMode = 'read',
 ) {
-  const rule = rowReach(crmConfig(), member, objectKey)
+  const rule = rowReach(crmConfig(), member, objectKey, mode)
   const store = yield* Store
 
   const found = yield* portalBookkeeping(
@@ -237,11 +238,7 @@ export const ownRow = Effect.fn('portals.ownRow')(function* (
 
   yield* mustReachRelated(member, objectKey, values)
   const config = crmConfig()
-  const rows = portalRowsOf(config, member, objectKey)
-
-  if (rows === 'all') {
-    return values
-  }
+  const checks = newRowChecks(config, member, objectKey)
 
   const refused = portalRefused(
     `${label(member)} can't make a ${objectKey} record out of their reach`,
@@ -249,38 +246,39 @@ export const ownRow = Effect.fn('portals.ownRow')(function* (
 
   const obj = config.objects[objectKey]
 
-  if (rows === undefined || !obj) {
+  if (checks === null || !obj) {
     return yield* refused
   }
 
   let made: RecordInput = values
 
-  if (rows.member !== undefined && rows.through === undefined) {
-    const key = `${rows.member}Id`
+  for (const key of checks.sets) {
     const sent = values[key]
 
     if (sent === undefined || sent === null || sent === '') {
-      made = { ...values, [key]: member.id }
+      made = { ...made, [key]: member.id }
     } else if (sent !== member.id) {
       return yield* refused
     }
   }
 
-  if (rows.member !== undefined && rows.through !== undefined) {
-    const via = obj.fields[rows.through]
-    const id = values[`${rows.through}Id`]
+  for (const related of checks.related) {
+    const id = values[related.column]
 
-    if (via?.type !== 'relation' || !Predicate.isString(id) || id === '') {
+    if (!Predicate.isString(id) || id === '') {
       return yield* refused
     }
 
     const store = yield* Store
 
-    const theirs = yield* portalBookkeeping(
-      store.count(objectTable(via.to), { where: { id, [`${rows.member}Id`]: member.id } }),
+    const reached = yield* portalBookkeeping(
+      store.count(objectTable(related.objectKey), {
+        where: { id },
+        filter: related.filter === null ? undefined : and(eq('id', id), related.filter),
+      }),
     )
 
-    if (theirs === 0) {
+    if (reached === 0) {
       return yield* new NotFound({ what: 'Record' })
     }
   }
@@ -296,9 +294,5 @@ export const ownRow = Effect.fn('portals.ownRow')(function* (
     ),
   ])
 
-  const met =
-    conditionsHold(obj, rows.where, row) &&
-    (rows.unless === undefined || !conditionsHold(obj, rows.unless, row))
-
-  return met ? made : yield* refused
+  return checks.holds(row) ? made : yield* refused
 })

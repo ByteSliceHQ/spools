@@ -147,14 +147,91 @@ describe('the config', () => {
 
     expect(
       changed((c) => {
-        c.portals.crew.objects.jobs.rows = { through: 'client' }
         c.portals.crew.objects.clients.rows = {}
       }),
     ).toEqual([
-      'portals.crew.objects.jobs.rows: "through" leads to the object whose "member" field names the member: name both',
-      'portals.crew.objects.jobs.rows: say which records: "member", "where" or "unless", or "all" for every record',
-      'portals.crew.objects.clients.rows: say which records: "member", "where" or "unless", or "all" for every record',
+      'portals.crew.objects.clients.rows: say which records: "member", "through", "where" or "unless", or "all" for every record',
     ])
+  })
+
+  test('reaches through a relation to whatever the member reads there, one hop only', () => {
+    // A log line of any job in the member's reach, whatever the job's own rule is.
+    expect(
+      changed((c) => {
+        c.portals.crew.objects.logs.rows = { through: 'job' }
+        c.portals.crew.objects.logs.create = ['note', 'job']
+      }),
+    ).toEqual([])
+
+    // To an object the portal doesn't read, or through two relations, it reaches nothing: refused.
+    expect(
+      changed((c) => {
+        c.portals.crew.objects.logs.rows = { through: 'job' }
+        c.portals.crew.objects.logs.create = ['note', 'job']
+        c.portals.crew.objects.payments = { rows: { through: 'job' }, read: ['reference'] }
+        c.portals.crew.objects.jobs.rows = { through: 'client' }
+        c.portals.crew.objects.jobs.update = []
+      }),
+    ).toEqual([
+      'portals.crew.objects.logs.rows.through: "job" leads to jobs, whose own "rows" go "through" again: a reach goes through one relation at most',
+      'portals.crew.objects.payments.rows.through: "job" leads to jobs, whose own "rows" go "through" again: a reach goes through one relation at most',
+    ])
+
+    expect(
+      changed((c) => {
+        c.portals.crew.objects.logs.rows = { through: 'job' }
+        c.portals.crew.objects.logs.create = ['note', 'job']
+        delete c.portals.crew.objects.jobs
+      }),
+    ).toEqual([
+      'portals.crew.objects.logs.rows.through: "job" leads to jobs, which members of this portal don\'t read: name jobs in the portal with its own "rows" and "read"',
+    ])
+  })
+
+  test('says a rule to read and one to write, each checked, and the write rule pinned too', () => {
+    expect(
+      changed((c) => {
+        c.portals.crew.objects.logs.rows = {
+          read: { through: 'job' },
+          write: { member: 'crew', where: { field: 'nothing', empty: true } },
+        }
+      }),
+    ).toEqual([
+      'portals.crew.objects.logs.rows.write.where.0: "nothing" is not a field of logs a condition can be about',
+    ])
+
+    // What the write rule ties a record by is no member's to change either.
+    expect(
+      changed((c) => {
+        c.portals.crew.objects.logs.rows = { read: 'all', write: { member: 'crew' } }
+        c.portals.crew.objects.logs.update = ['crew']
+      }),
+    ).toEqual([
+      'portals.crew.objects.logs.update.0: "crew" says whose a logs record is (the portal "crew"\'s "rows"): members can\'t change it',
+    ])
+  })
+
+  test('takes one of several values, none of them, and groups any of which hold', () => {
+    expect(
+      changed((c) => {
+        c.portals.crew.objects.jobs.rows = {
+          member: 'crew',
+          where: [
+            { field: 'stage', notIn: ['done', 'onSite'] },
+            { anyOf: [{ field: 'title', empty: false }, [{ field: 'amount', in: [1, 2] }]] },
+          ],
+        }
+      }),
+    ).toEqual([])
+
+    expect(
+      changed((c) => {
+        c.portals.crew.objects.jobs.rows = {
+          member: 'crew',
+          where: { anyOf: [{ field: 'stage', in: [] }] },
+        }
+      }),
+    ).toHaveLength(2)
   })
 
   test('lets no portal write a field any portal’s row rule hangs on', () => {

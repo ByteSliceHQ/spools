@@ -6,6 +6,7 @@ import { searchDocument } from './sql'
 import {
   type AnyTable,
   type Column,
+  type ColumnClause,
   type ColumnCondition,
   columnName,
   type Kind,
@@ -78,21 +79,40 @@ const literal = (value: string | number | boolean): string =>
  * Conditions on columns as the SQL of a partial index's `WHERE`, the same text
  * for PGlite (here) and Prisma (src/crm/codegen.ts). Null when there are none.
  */
-export function conditionSql(where: readonly ColumnCondition[]): string | null {
+/** One condition's SQL. An existing rule's text never changes: its index's name is a hash of it. */
+function columnConditionSql(c: ColumnCondition): string {
+  const col = ident(columnName(c.column))
+
+  if ('equals' in c) {
+    return `${col} = ${literal(c.equals)}`
+  }
+
+  if ('in' in c) {
+    return `${col} IN (${c.in.map(literal).join(', ')})`
+  }
+
+  // Empty is none of the values: `NOT IN` alone says unknown of a NULL.
+  if ('notIn' in c) {
+    return `(${col} IS NULL OR ${col} NOT IN (${c.notIn.map(literal).join(', ')}))`
+  }
+
+  return c.empty ? `${col} IS NULL` : `${col} IS NOT NULL`
+}
+
+export function conditionSql(where: readonly ColumnClause[]): string | null {
   if (where.length === 0) {
     return null
   }
 
+  const one = columnConditionSql
+
+  const group = (conditions: readonly ColumnCondition[]) =>
+    conditions.length === 1 && conditions[0]
+      ? one(conditions[0])
+      : `(${conditions.map(one).join(' AND ')})`
+
   return where
-    .map((c) => {
-      const col = ident(columnName(c.column))
-
-      if ('equals' in c) {
-        return `${col} = ${literal(c.equals)}`
-      }
-
-      return c.empty ? `${col} IS NULL` : `${col} IS NOT NULL`
-    })
+    .map((c) => ('anyOf' in c ? `(${c.anyOf.map(group).join(' OR ')})` : one(c)))
     .join(' AND ')
 }
 

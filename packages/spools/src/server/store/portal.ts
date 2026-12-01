@@ -1,8 +1,8 @@
 import { Effect, Predicate as Is } from 'effect'
 
 import { type PortalColumns, portalColumns } from '../../crm/portals'
-import { conditionsHold, type RuleRow } from '../../crm/rules'
-import { rowReach } from '../portal-rows'
+import type { RuleRow } from '../../crm/rules'
+import { newRowChecks, type ReachMode, rowReach } from '../portal-rows'
 import { CurrentPortal, type PortalMember } from '../runtime/access'
 import { portalRefused } from '../runtime/errors'
 import { linkTables, objectTables } from './objects'
@@ -321,9 +321,13 @@ const reading = (member: PortalMember, table: AnyTable, query: AnyQuery = {}) =>
 }
 
 /** The condition on an object's rows the member reaches, or null for all of them (portal-rows.ts). */
-function rowRule(member: PortalMember, objectKey: string): Predicate | null {
+function rowRule(
+  member: PortalMember,
+  objectKey: string,
+  mode: ReachMode = 'read',
+): Predicate | null {
   const cfg = config()
-  return cfg ? rowReach(cfg, member, objectKey) : null
+  return cfg ? rowReach(cfg, member, objectKey, mode) : null
 }
 
 const both = (a: Predicate | undefined, b: Predicate | null): Predicate | undefined =>
@@ -360,9 +364,10 @@ function inReach<Q extends AnyWhich>(
   table: AnyTable,
   reach: Reach,
   which: Q,
+  mode: ReachMode = 'read',
 ): Q {
   const filter = which.filter && reachedThrough(member, table, which.filter)
-  return { ...which, filter: both(filter, rowRule(member, reach.objectKey)) }
+  return { ...which, filter: both(filter, rowRule(member, reach.objectKey, mode)) }
 }
 
 /**
@@ -427,39 +432,36 @@ const withoutUnreached = (
 const mustOwn = (store: Guarded, member: PortalMember, reach: Reach, values: RawChanges) =>
   Effect.gen(function* () {
     const cfg = config()
-    const rule = cfg ? rowReach(cfg, member, reach.objectKey) : null
 
-    if (rule === null) {
+    if (!cfg || rowReach(cfg, member, reach.objectKey, 'write') === null) {
       return undefined
     }
 
-    const rows = cfg?.portals?.[member.portal]?.objects[reach.objectKey]?.rows
-    const obj = cfg?.objects[reach.objectKey]
+    const checks = newRowChecks(cfg, member, reach.objectKey)
 
     const refused = refuse(
       `${label(member)} can't make a ${reach.objectKey} record out of their reach`,
     )
 
-    if (!rows || rows === 'all' || !obj) {
+    if (checks === null) {
       return yield* refused
     }
 
-    if (rows.member !== undefined && rows.through === undefined) {
-      return values[`${rows.member}Id`] === member.id ? undefined : yield* refused
+    if (checks.sets.some((column) => values[column] !== member.id)) {
+      return yield* refused
     }
 
-    if (rows.member !== undefined && rows.through !== undefined) {
-      const via = obj.fields[rows.through]
-
-      const target =
-        via?.type === 'relation' ? cfg.objects[via.to] && objectTables(cfg)[via.to] : undefined
-
-      const id = values[`${rows.through}Id`]
+    for (const related of checks.related) {
+      const target = objectTables(cfg)[related.objectKey]
+      const id = values[related.column]
 
       const found =
         target && Is.isString(id)
           ? yield* store
-              .count(target, { where: { id, [`${rows.member}Id`]: member.id } })
+              .count(target, {
+                where: { id },
+                filter: related.filter === null ? undefined : and(eq('id', id), related.filter),
+              })
               .pipe(Effect.catchTag('Timeout', () => Effect.succeed(0)))
           : 0
 
@@ -469,12 +471,7 @@ const mustOwn = (store: Guarded, member: PortalMember, reach: Reach, values: Raw
     }
 
     const row: RuleRow = values
-
-    const met =
-      conditionsHold(obj, rows.where, row) &&
-      (rows.unless === undefined || !conditionsHold(obj, rows.unless, row))
-
-    return met ? undefined : yield* refused
+    return checks.holds(row) ? undefined : yield* refused
   })
 
 /**
@@ -609,7 +606,7 @@ export function portalGuard(store: Guarded): Guarded {
           )
         : Effect.andThen(
             relatedReached(store, member, reach, changes),
-            store.update(table, inReach(member, table, reach, which), changes),
+            store.update(table, inReach(member, table, reach, which, 'write'), changes),
           )
     }),
     remove: forMember(store.remove, (member, table) =>
