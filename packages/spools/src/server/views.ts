@@ -2,6 +2,7 @@ import { Effect } from 'effect'
 import { z } from 'zod'
 
 import { cleanFilters, cleanSort, type Filters, type Sort, SYSTEM_COLUMNS } from '../crm/filters'
+import { mustSee } from './object-access'
 import { countMatching, listRecords } from './records'
 import { CurrentAccess } from './runtime/access'
 import { Invalid, NotFound } from './runtime/errors'
@@ -121,6 +122,8 @@ export const resolveViews = Effect.fn('views.resolveViews')(function* (
   objectKey: string,
   userId?: string,
 ) {
+  // An object kept from whoever asks has no views for them (object-access.ts).
+  yield* mustSee(objectKey)
   const obj = getObject(objectKey)
   const store = yield* Store
   const saved = yield* store.find(SavedView, { where: { objectKey }, order: [asc('createdAt')] })
@@ -194,6 +197,9 @@ export const saveView = Effect.fn('views.saveView')(function* (
   patch: ViewPatch,
   userId: string,
 ) {
+  // An object kept from whoever asks has no views for them (object-access.ts).
+  yield* mustSee(objectKey)
+
   const view = yield* resolveViews(objectKey, userId).pipe(
     Effect.map((views) => views.find((v) => v.id === viewId)),
     Effect.filterOrFail(
@@ -249,6 +255,8 @@ export const createView = Effect.fn('views.createView')(function* (
   },
   userId: string,
 ) {
+  // An object kept from whoever asks has no views for them (object-access.ts).
+  yield* mustSee(objectKey)
   yield* mustShare(input.private === true)
 
   const source = input.copyFrom
@@ -283,6 +291,8 @@ export const deleteView = Effect.fn('views.deleteView')(function* (
   viewId: string,
   userId: string,
 ) {
+  // An object kept from whoever asks has no views for them (object-access.ts).
+  yield* mustSee(objectKey)
   const store = yield* Store
 
   const saved = yield* store.first(SavedView, { where: { id: viewId, objectKey } }).pipe(

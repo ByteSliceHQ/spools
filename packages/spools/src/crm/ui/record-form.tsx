@@ -3,6 +3,7 @@ import { useState } from 'react'
 import type { PublicCrmConfig } from '../config'
 import { fieldLabel } from '../naming'
 import { controllingFields } from '../options'
+import { fieldEditable } from '../rules'
 import {
   type FieldData,
   FieldInput,
@@ -38,6 +39,9 @@ export function RecordForm({
   // Fields other selects depend on (e.g. pipeline) are tracked, so their
   // dependents can offer the options that apply as the form is filled in.
   const controllers = controllingFields(obj.fields)
+  // A field a record rule keeps from people (readonly, immutable once made, a lock) is not offered,
+  // and not sent (src/crm/rules.ts). The server refuses it either way.
+  const offered = (key: string) => fieldEditable(obj, key, record)
 
   const [controlling, setControlling] = useState(() =>
     Object.fromEntries(
@@ -60,7 +64,12 @@ export function RecordForm({
       }}
       onSubmit={async (e) => {
         e.preventDefault()
-        const { values, unreadable } = formValues(new FormData(e.currentTarget), obj.fields)
+
+        const { values, unreadable } = formValues(
+          new FormData(e.currentTarget),
+          obj.fields,
+          offered,
+        )
 
         // Nothing is sent: saving the rest would look as if these fields had been left alone.
         if (unreadable.length > 0) {
@@ -83,32 +92,36 @@ export function RecordForm({
         }
       }}
     >
-      {Object.entries(obj.fields).map(([key, field]) => (
-        <div key={key} className="space-y-1.5">
-          <label htmlFor={inputName(key, field)} className="text-c-fg2 block text-xs font-medium">
-            {fieldLabel(key, field)}
-            {field.required && <span className="text-c-danger"> *</span>}
-            {field.encrypted && (
-              <span
-                className="ml-2 text-[11px] font-normal text-amber-600 dark:text-amber-400"
-                title="Encryption is pending Prisma 8 support in @cipherstash/stack-prisma"
-              >
-                encryption pending
-              </span>
-            )}
-          </label>
-          <FieldInput
-            field={field}
-            fieldKey={key}
-            record={record}
-            titles={titles}
-            controlling={
-              field.type === 'select' && field.dependsOn ? controlling[field.dependsOn] : undefined
-            }
-          />
-          {field.description && <p className="text-c-fg3 text-xs">{field.description}</p>}
-        </div>
-      ))}
+      {Object.entries(obj.fields)
+        .filter(([key]) => offered(key))
+        .map(([key, field]) => (
+          <div key={key} className="space-y-1.5">
+            <label htmlFor={inputName(key, field)} className="text-c-fg2 block text-xs font-medium">
+              {fieldLabel(key, field)}
+              {field.required && <span className="text-c-danger"> *</span>}
+              {field.encrypted && (
+                <span
+                  className="ml-2 text-[11px] font-normal text-amber-600 dark:text-amber-400"
+                  title="Encryption is pending Prisma 8 support in @cipherstash/stack-prisma"
+                >
+                  encryption pending
+                </span>
+              )}
+            </label>
+            <FieldInput
+              field={field}
+              fieldKey={key}
+              record={record}
+              titles={titles}
+              controlling={
+                field.type === 'select' && field.dependsOn
+                  ? controlling[field.dependsOn]
+                  : undefined
+              }
+            />
+            {field.description && <p className="text-c-fg3 text-xs">{field.description}</p>}
+          </div>
+        ))}
       {(unread ?? error) && (
         <p className="text-c-danger rounded-lg bg-red-500/10 p-3 text-[13px] whitespace-pre-wrap">
           {unread ?? error}

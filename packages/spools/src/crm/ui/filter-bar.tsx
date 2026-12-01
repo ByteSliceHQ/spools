@@ -51,6 +51,11 @@ import { RelationSearch } from './relation-picker'
 import { useSearchIndex } from './search'
 import { useCrmConfig } from './use-crm'
 
+/** Date operators that take a number of days or minutes rather than a day. */
+const RELATIVE: string[] = ['inLast', 'inNext', 'olderThan', 'newerThanMinutes', 'olderThanMinutes']
+/** The ones counted in minutes (a date-and-time field: src/crm/filters.ts). */
+const MINUTES: string[] = ['newerThanMinutes', 'olderThanMinutes']
+
 /**
  * A list's filters: the chips that show them, the box that turns typing into
  * them, and the editors that change them. What a filter is and which operators
@@ -374,8 +379,7 @@ function ConditionFields({
       !(
         family === 'date' &&
         arity === 'one' &&
-        ['inLast', 'inNext', 'olderThan'].includes(op) !==
-          ['inLast', 'inNext', 'olderThan'].includes(cond.op)
+        RELATIVE.includes(op) !== RELATIVE.includes(cond.op)
       )
 
     const changed: Condition = { field: cond.field, op }
@@ -452,32 +456,31 @@ function ConditionFields({
         <NumberRange value={pair} onChange={(next) => set(next)} onKeyDown={enter} />
       )}
 
-      {family === 'date' &&
-        arity === 'one' &&
-        ['inLast', 'inNext', 'olderThan'].includes(cond.op) && (
-          <div className="flex items-center gap-1.5">
-            <input
-              // oxlint-disable-next-line jsx-a11y/no-autofocus -- The editor opens in response to a click or key press.
-              autoFocus
-              type="number"
-              min={0}
-              inputMode="numeric"
-              aria-label="Days"
-              className={cx(inputClass, 'h-8 w-24 py-0')}
-              value={cond.value === undefined ? '' : String(cond.value)}
-              onChange={(e) =>
-                set(e.currentTarget.value === '' ? undefined : Number(e.currentTarget.value))
-              }
-              onKeyDown={enter}
-            />
-            <span className="text-c-fg2">{cond.op === 'olderThan' ? 'days ago' : 'days'}</span>
-          </div>
-        )}
-      {family === 'date' &&
-        arity === 'one' &&
-        !['inLast', 'inNext', 'olderThan'].includes(cond.op) && (
-          <DayInput value={cond.value} today={today} onChange={(v) => set(v)} />
-        )}
+      {family === 'date' && arity === 'one' && RELATIVE.includes(cond.op) && (
+        <div className="flex items-center gap-1.5">
+          <input
+            // oxlint-disable-next-line jsx-a11y/no-autofocus -- The editor opens in response to a click or key press.
+            autoFocus
+            type="number"
+            min={0}
+            inputMode="numeric"
+            aria-label={MINUTES.includes(cond.op) ? 'Minutes' : 'Days'}
+            className={cx(inputClass, 'h-8 w-24 py-0')}
+            value={cond.value === undefined ? '' : String(cond.value)}
+            onChange={(e) =>
+              set(e.currentTarget.value === '' ? undefined : Number(e.currentTarget.value))
+            }
+            onKeyDown={enter}
+          />
+          <span className="text-c-fg2">
+            {(MINUTES.includes(cond.op) ? 'minutes' : 'days') +
+              (cond.op === 'olderThan' || cond.op === 'olderThanMinutes' ? ' ago' : '')}
+          </span>
+        </div>
+      )}
+      {family === 'date' && arity === 'one' && !RELATIVE.includes(cond.op) && (
+        <DayInput value={cond.value} today={today} onChange={(v) => set(v)} />
+      )}
       {family === 'date' && arity === 'two' && (
         <div className="flex flex-wrap items-center gap-1.5">
           {[0, 1].map((i) => (

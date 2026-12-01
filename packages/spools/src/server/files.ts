@@ -5,9 +5,10 @@ import { z } from 'zod'
 
 import { LIBRARY_LABEL, MAX_UPLOAD_BYTES, safeName } from '../crm/files'
 import { EVERY_SCOPE, type ScopeAccess } from '../crm/scopes'
+import { hiddenObjects, mustSee } from './object-access'
 import { addActivity, getRecord, valueText } from './records'
 import { CurrentAccess } from './runtime/access'
-import { FilesError, fromHook, type StaffError } from './runtime/errors'
+import { FilesError, fromHook, NotFound, type StaffError } from './runtime/errors'
 import { type FileChange, FileStore, type FolderChange, type StoredFolder } from './runtime/files'
 import { asSystem, hungScope, mustWrite, recordScope, scopesOn } from './scopes'
 import { crmConfig, getObject, objectTable, spool } from './spool'
@@ -467,6 +468,22 @@ export const listFolder = Effect.fn('files.listFolder')(function* (folderId: str
   // Before the library is made: a caller who is given nothing makes nothing in the store.
   yield* folderInReach(folderId, 'read')
 
+  // A record's folder, and every folder inside it, is not there for whoever may not see its object.
+  const hidden = yield* hiddenObjects
+
+  if (hidden.length > 0 && folderId) {
+    const ids = [folderId, ...(yield* trailTo(folderId)).map((crumb) => crumb.id)]
+
+    const theirs = yield* db.find(RecordFolder, {
+      filter: oneOf('folderId', ids),
+      select: ['objectKey'],
+    })
+
+    if (theirs.some((row) => hidden.includes(row.objectKey))) {
+      return yield* new NotFound({ what: 'Folder' })
+    }
+  }
+
   if (folderId === null) {
     yield* ensureLibrary()
   }
@@ -859,6 +876,7 @@ export const recordFolder = Effect.fn('files.recordFolder')(function* (
   objectKey: string,
   recordId: string,
 ): Effect.fn.Return<{ folderId: string; path: string }, StaffError, FileStore | Store> {
+  yield* mustSee(objectKey)
   const obj = yield* filesObject(objectKey)
 
   // Before the file store is asked for anything: a record out of reach has no folder to make.

@@ -31,7 +31,7 @@ import {
 
 import type { PublicCrmConfig } from '../config'
 import { requestedScopes } from '../mailbox'
-import { hiddenObjects } from '../roles'
+import { hiddenObjects, type ObjectAccess } from '../roles'
 import type { ScopeSession } from '../scopes'
 import { useAuth } from './auth'
 import { GuideHelp, type GuideProgress, GuideProvider } from './guides'
@@ -80,6 +80,7 @@ export function CrmShell({
   guides,
   scopes,
   roles,
+  access,
   children,
 }: {
   config: PublicCrmConfig
@@ -92,6 +93,8 @@ export function CrmShell({
   guides: GuideProgress
   /** The roles this person holds, and whether they set other people's (src/crm/roles.ts). */
   roles?: { held: string[]; admin: boolean } | undefined
+  /** The objects their roles keep from them, and the ones they only read (src/crm/roles.ts `objectAccess`). */
+  access?: ObjectAccess | null | undefined
   children: ReactNode
 }) {
   const { AccountButton } = useAuth()
@@ -179,7 +182,8 @@ export function CrmShell({
   }, [])
 
   // What this person's roles leave out of the sidebar.
-  const hidden = hiddenObjects(config, roles?.held ?? [])
+  // And the objects their roles keep from them altogether (docs/roles.md#access).
+  const hidden = [...hiddenObjects(config, roles?.held ?? []), ...(access?.hidden ?? [])]
   return (
     <ShellContext value={shell}>
       <div className={cx('crm flex h-screen overflow-hidden', theme === 'dark' && 'dark')}>

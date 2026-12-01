@@ -4,7 +4,9 @@ import { z } from 'zod'
 import type { CrmField } from '../crm/field-types'
 import { cleanFilters } from '../crm/filters'
 import { idsKey } from '../crm/links'
+import { conflictMessage, describeConditions, isUntrustedField } from '../crm/rules'
 import * as marketing from './marketing'
+import { toolAccess, withObjectAccess } from './object-access'
 import * as records from './records'
 import { type BoundRecord, CurrentAccess, CurrentRecord } from './runtime/access'
 import { Invalid, messageOf, NotFound } from './runtime/errors'
@@ -12,6 +14,7 @@ import type { Json } from './runtime/json'
 import { scopesOn } from './scopes'
 import * as service from './service'
 import { crmConfig, getObject } from './spool'
+import type { CrmRecord, CrmValue } from './store/objects'
 import { createNote } from './workspace'
 
 /**
@@ -45,9 +48,83 @@ function protectedFields(objectKey: string): Set<string> {
   )
 }
 
-const objectKey = z.string().refine((k) => Object.hasOwn(crmConfig().objects, k), {
-  error: () => `Unknown object. Valid objects: ${Object.keys(crmConfig().objects).join(', ')}`,
+/** The objects the tool API may reach: all but the ones `assistant.deny` keeps from it. */
+const toolObjects = () =>
+  Object.keys(crmConfig().objects).filter((k) => !(crmConfig().assistant?.deny ?? []).includes(k))
+
+const objectKey = z.string().refine((k) => toolObjects().includes(k), {
+  error: () => `Unknown object. Valid objects: ${toolObjects().join(', ')}`,
 })
+
+// ── Text from outside the team ──────────────────────────────────────────────
+
+/**
+ * How a value of an `untrusted` field reaches the assistant: wrapped, so that
+ * the model reads it as data someone outside the team wrote, never as an
+ * instruction. `swirls/assistant.swirls` tells the assistant what this means.
+ */
+export type UntrustedText = { untrusted: true; text: string }
+
+const said = z.union([z.string().min(1), z.number()])
+
+const wrap = (value: CrmValue): CrmValue | UntrustedText => {
+  const text = said.safeParse(value).data
+  return text === undefined ? value : { untrusted: true, text: String(text) }
+}
+
+/** A record with its `untrusted` values wrapped. */
+export interface MarkedRecord {
+  [key: string]: CrmValue | UntrustedText | MarkedRecord
+}
+
+const nested = z.record(z.string(), z.custom<CrmValue>())
+const nestedList = z.array(nested)
+
+/**
+ * A record as the tool API hands it to the assistant: each `untrusted` field's
+ * value wrapped (`UntrustedText`), and the same done to the related records it
+ * carries, by their own object's fields. Nothing else changes, so the Ask page
+ * still finds the records a reply names (src/crm/assistant.ts).
+ */
+export function markUntrusted(key: string, record: CrmRecord): MarkedRecord {
+  const obj = getObject(key)
+  // SAFETY: a record is a marked record with nothing wrapped yet; `satisfies` checks it, and the
+  // widening lets wrapped values be put in below.
+  const out = { ...record } satisfies MarkedRecord as MarkedRecord
+
+  for (const [field, def] of Object.entries(obj.fields)) {
+    if (!Object.hasOwn(record, field)) {
+      continue
+    }
+
+    const value = record[field]
+
+    if (def.type === 'relation') {
+      const related = nested.safeParse(value).data
+      const id = z.string().safeParse(related?.['id']).data
+
+      if (related && id !== undefined) {
+        out[field] = markUntrusted(def.to, {
+          createdAt: new Date(0),
+          updatedAt: new Date(0),
+          ...related,
+          id,
+        })
+      }
+    } else if (def.type === 'relations') {
+      const title = getObject(def.to).titleField
+      const list = nestedList.safeParse(value).data
+
+      if (list && isUntrustedField(getObject(def.to), title)) {
+        out[field] = list.map((item) => ({ ...item, [title]: wrap(item[title]) }))
+      }
+    } else if (isUntrustedField(obj, field)) {
+      out[field] = wrap(value)
+    }
+  }
+
+  return out
+}
 
 const id = z.string().uuid()
 const scalar = z.union([z.string(), z.number(), z.boolean(), z.null()])
@@ -69,7 +146,9 @@ const tool =
       return Effect.succeed<ToolResult>({ ok: false, error: z.prettifyError(parsed.error) })
     }
 
+    // A call says which deployment it is from, not which person: `assistant.deny` is what narrows it.
     return run(parsed.data).pipe(
+      withObjectAccess(toolAccess()),
       Effect.map((data): ToolResult => ({ ok: true, data, note: UNTRUSTED_NOTE })),
       Effect.catchCause((cause) =>
         Cause.hasInterruptsOnly(cause)
@@ -89,6 +168,12 @@ type FieldSummary = {
   to?: string
   writeAs?: string
   searchable?: true
+  /** Only the CRM itself writes it: the assistant can't. */
+  readonly?: true
+  /** Set when a record is made, never changed afterwards. */
+  immutable?: true
+  /** Written by people outside the team: its values come wrapped as `{ untrusted, text }`. */
+  untrusted?: true
 }
 
 function describeField(key: string, f: CrmField): FieldSummary {
@@ -121,12 +206,24 @@ function describeField(key: string, f: CrmField): FieldSummary {
     summary.searchable = true
   }
 
+  if (f.readonly) {
+    summary.readonly = true
+  }
+
+  if (f.immutable) {
+    summary.immutable = true
+  }
+
+  if (f.untrusted) {
+    summary.untrusted = true
+  }
+
   return summary
 }
 
 const tools = {
   describe: tool(z.object({ objectKey: objectKey.optional() }), ({ objectKey: only }) => {
-    const keys = only ? [only] : Object.keys(crmConfig().objects)
+    const keys = only ? [only] : toolObjects()
     return Effect.succeed(
       Object.fromEntries(
         keys.map((k) => {
@@ -140,6 +237,14 @@ const tools = {
               fields: Object.fromEntries(
                 Object.entries(o.fields).map(([fk, f]) => [fk, describeField(fk, f)]),
               ),
+              // The object's record rules, in words: what the assistant will be refused.
+              ...(o.appendOnly && { appendOnly: 'records are added or deleted, never changed' }),
+              ...(o.lock && {
+                lock: `once ${describeConditions(o, o.lock.when)}, only ${o.lock.except.join(', ') || 'nothing'} can change`,
+              }),
+              ...((o.unique ?? []).length > 0 && {
+                unique: (o.unique ?? []).map((rule) => conflictMessage(o, rule)),
+              }),
             },
           ]
         }),
@@ -184,14 +289,17 @@ const tools = {
         )
       }
 
-      return records.listRecords({
-        objectKey: i.objectKey,
-        q: i.query,
-        where: i.where,
-        filters,
-        sort: i.sort,
-        limit: i.limit ?? 10,
-      })
+      return Effect.map(
+        records.listRecords({
+          objectKey: i.objectKey,
+          q: i.query,
+          where: i.where,
+          filters,
+          sort: i.sort,
+          limit: i.limit ?? 10,
+        }),
+        (rows) => rows.map((row) => markUntrusted(i.objectKey, row)),
+      )
     },
   ),
   get: tool(z.object({ objectKey, id }), (i) =>
@@ -203,7 +311,7 @@ const tools = {
       }
 
       const activities = yield* records.listActivities(i.objectKey, i.id)
-      return { record, activities: activities.slice(0, 20) }
+      return { record: markUntrusted(i.objectKey, record), activities: activities.slice(0, 20) }
     }),
   ),
   // A new record may have any address the model was talked into, and an automation
@@ -211,7 +319,10 @@ const tools = {
   // makes: a person runs them from the record. The same reason is why it can't change
   // an address (`protectedFields`).
   create: tool(z.object({ objectKey, values: z.record(z.string(), z.unknown()) }), (i) =>
-    service.createRecord(i.objectKey, i.values, AGENT_ACTOR, { automations: false }),
+    Effect.map(
+      service.createRecord(i.objectKey, i.values, AGENT_ACTOR, { automations: false }),
+      (record) => markUntrusted(i.objectKey, record),
+    ),
   ),
   update: tool(z.object({ objectKey, id, values: z.record(z.string(), z.unknown()) }), (i) =>
     Effect.gen(function* () {
@@ -230,7 +341,7 @@ const tools = {
       }
 
       // service.updateRecord records what changed, attributed to the assistant.
-      return record
+      return markUntrusted(i.objectKey, record)
     }),
   ),
   add_note: tool(

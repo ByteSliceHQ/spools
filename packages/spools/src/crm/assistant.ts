@@ -327,8 +327,15 @@ export type RecordRef = { objectKey: string; id: string; title: string | null }
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
-/** A record's title: text, or a number such as an invoice's. */
-const titleInput = z.union([z.string(), z.number()])
+/**
+ * A record's title: text, or a number such as an invoice's. A title written by
+ * someone outside the team comes wrapped (`{ untrusted, text }`, src/server/tools.ts).
+ */
+const titleInput = z.union([
+  z.string(),
+  z.number(),
+  z.object({ untrusted: z.literal(true), text: z.string() }).transform((marked) => marked.text),
+])
 
 /**
  * Records anywhere in a tool's output: objects with an id and this object's

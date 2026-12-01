@@ -10,6 +10,7 @@ import { inverseOf, linkEnds, linksTableName, reservedBy } from './links'
 import { DELIVERIES, type TagKind, TAGS } from './marketing'
 import { modelName, tableName } from './naming'
 import { portalIssues, portalsSchema } from './portals'
+import { checkRules, liveSchema, objectRules, roleAccess } from './rules-schema'
 import { durationPattern, fieldPath, fieldPathPattern, placeholderPattern } from './sequences'
 
 export { type CrmField, fieldSchema } from './field-types'
@@ -272,6 +273,8 @@ const objectSchema = z.object({
       under: ident.optional(),
     })
     .optional(),
+  // ── Record rules: unique, lock, appendOnly, signals (src/crm/rules-schema.ts) ──
+  ...objectRules,
 })
 
 const guideStepSchema = z.object({
@@ -380,6 +383,13 @@ const roleSchema = z.object({
         .optional(),
     })
     .optional(),
+  // ── Role access (src/crm/rules-schema.ts, docs/roles.md#access) ──
+  /**
+   * What this role may reach, which the server enforces: objects it never
+   * sees (`deny`) and ones it only reads (`readOnly`). Someone with several
+   * roles gets what any of them allows. Without it, everything.
+   */
+  access: roleAccess.optional(),
 })
 
 const automationSchema = z.object({
@@ -461,6 +471,12 @@ export const crmConfigSchema = z
          * also be let in by the lists above. Without any, nobody can set roles.
          */
         admins: z.array(z.string().email()).default([]),
+        // ── Role access (src/crm/rules-schema.ts) ──
+        /**
+         * What someone who holds no role may reach (docs/roles.md#access).
+         * Without it they reach everything, as before roles.
+         */
+        default: roleAccess.optional(),
       })
       .refine((a) => a.allowedDomains.length + a.allowedEmails.length > 0, {
         message: 'access needs at least one allowed domain or email; the CRM is deny-by-default',
@@ -539,6 +555,13 @@ export const crmConfigSchema = z
           )
           .max(6)
           .optional(),
+        // ── Role access (src/crm/rules-schema.ts) ──
+        /**
+         * Objects the tool API (the assistant, workflows) never reads or
+         * writes: their records are "not found" to it. A tool call can't say
+         * which person it is for, so roles can't narrow it; this can.
+         */
+        deny: z.array(ident).max(100).optional(),
       })
       .optional(),
     /**
@@ -547,6 +570,9 @@ export const crmConfigSchema = z
      * See docs/portals.md.
      */
     portals: portalsSchema.optional(),
+    // ── Live updates (src/crm/rules-schema.ts, docs/configuration.md#live) ──
+    /** How often list, board and record pages check for changes. Without it they don't. */
+    live: liveSchema.optional(),
   })
   .superRefine((cfg, ctx) => {
     // Portals: every object and field they name exists, and nothing sensitive is let out by accident.
@@ -1228,6 +1254,11 @@ export const crmConfigSchema = z
     }
 
     for (const issue of checkGuides(cfg)) {
+      ctx.addIssue({ code: 'custom', ...issue })
+    }
+
+    // Record rules, role access and the assistant's (src/crm/rules-schema.ts).
+    for (const issue of checkRules(cfg)) {
       ctx.addIssue({ code: 'custom', ...issue })
     }
 

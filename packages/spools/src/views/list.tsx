@@ -33,6 +33,7 @@ import { FilterBar, type FilterBarHandle } from '../crm/ui/filter-bar'
 import { fieldTypeIcons, ObjectIcon } from '../crm/ui/icons'
 import { ImportDialog } from '../crm/ui/import-dialog'
 import { Button, MenuDivider, MenuItem, MenuLabel, Popover } from '../crm/ui/kit'
+import { useLiveRefresh } from '../crm/ui/live'
 import { NewRecordDialog } from '../crm/ui/new-record-dialog'
 import { objectIndex, TopBar } from '../crm/ui/shell'
 import { useCrmObject } from '../crm/ui/use-crm'
@@ -58,6 +59,8 @@ export function ObjectList(): ReactNode {
   const bar = useRef<FilterBarHandle>(null)
   const [selected, setSelected] = useState<Set<string>>(new Set())
   const [creating, setCreating] = useState<{ preset?: Preset } | null>(null)
+  // A teammate's change to any of this object's records reloads the list or board (`live` in the config).
+  useLiveRefresh([object])
   const [importing, setImporting] = useState(false)
   const [menu, setMenu] = useState<'io' | 'save' | null>(null)
   // Which controls that add or delete records this person is shown.

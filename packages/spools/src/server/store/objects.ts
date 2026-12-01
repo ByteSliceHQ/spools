@@ -2,6 +2,7 @@ import type { CrmConfig } from '../../crm/config-schema'
 import { fieldTypes } from '../../crm/field-types'
 import { inverseOf, linkEnds, linksRelation, linksTableName } from '../../crm/links'
 import { modelName, tableName } from '../../crm/naming'
+import { conditionList, ruleName, valueKey } from '../../crm/rules'
 import {
   type Column,
   createdAt,
@@ -145,6 +146,16 @@ function build(cfg: CrmConfig): Built {
         columns: Object.fromEntries(columns),
         relations,
         unique: [],
+        // The object's uniqueness rules (src/crm/rules.ts), each over the rows its condition picks out.
+        uniqueWhere: (obj.unique ?? []).map((rule) => ({
+          rule: ruleName(rule),
+          columns: rule.fields.map((field) => valueKey(obj, field)),
+          where: conditionList(rule.where).map((c) =>
+            'equals' in c
+              ? { column: valueKey(obj, c.field), equals: c.equals }
+              : { column: valueKey(obj, c.field), empty: c.empty },
+          ),
+        })),
         // Every read of a scoped object asks for its scope.
         indexes: scope ? [[scope.column]] : [],
         scope,

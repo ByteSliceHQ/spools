@@ -51,6 +51,31 @@ back up first and nothing to delete.
 - New pages and endpoints are new route files. The changelog gives them to you to copy;
   until you do, the feature is off.
 
+## Record rules, role access and live updates (0.7)
+
+The update adds one system table, `change_signals`, and nothing else to the database of a
+config that uses none of the new keys: `bun run crm:gen`, then `bun run db:push`, or
+`bun run db:plan -- --name change-signals` and `bun run db:migrate`. PGlite adds it as it
+starts. Everything works as before until the config says otherwise.
+
+- **Uniqueness rules** (`unique` on an object) are new unique indexes. Run `spools rules`
+  (`bun run db:rules`) after adding one and before migrating: Postgres refuses to make the index
+  over records that already break the rule. See [Database](database.md#uniqueness-rules).
+- **Code that relied on hand-written constraints** (a migration of your own adding a unique or
+  exclusion constraint, and code that read the database's refusal) can move to `unique` in the
+  config: the refusal becomes a `Conflict` with your message, on every store. Drop your own
+  constraint in the same migration, or keep it: PGlite and Prisma leave a constraint they
+  didn't make alone.
+- **Hooks that guarded fields** (refusing a change to a field once written, keeping a field to
+  the server, writing a correction trail) can become `immutable`, `lock`, `readonly` and `audit`
+  ([Record rules](configuration.md#record-rules)). A `readonly` field is refused from a person's
+  write before your `before` hook runs; your hook, and code writing with `actor: null`, may
+  still set it.
+- **Role access** (`access` on a role, `access.default`) narrows what people reach. Without
+  either nobody's reach changes, and roles still only shape Home and the sidebar.
+- **Live updates** are off until `"live": { "seconds": 20 }` is in the config. Pages call one new
+  server function (`changedSinceFn`), which needs no route file.
+
 ## Record scopes
 
 A Spool without `scopes` in `crm.config.json` needs the schema change and nothing more

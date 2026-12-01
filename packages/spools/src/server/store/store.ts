@@ -277,6 +277,30 @@ const InTransaction = Context.Reference<boolean>('spools/Store/inTransaction', {
   defaultValue: () => false,
 })
 
+/** Work waiting for the transaction the program is in to be kept, by a key that says it once (`afterCommit`). */
+const Committed = Context.Reference<Map<string, Effect.Effect<void>> | null>(
+  'spools/Store/afterCommit',
+  { defaultValue: () => null },
+)
+
+/**
+ * Runs `work` once what the program has written is kept: at once outside a
+ * transaction, and inside one when the outermost transaction commits (never
+ * when it is undone). Work queued twice under one `key` runs once. It is for
+ * what must follow a change and must never be part of it, such as telling
+ * pages a record changed (src/server/signals.ts): `work` can't fail, so a
+ * failure of its own never undoes the change.
+ */
+export const afterCommit = (key: string, work: Effect.Effect<void>): Effect.Effect<void> =>
+  Effect.flatMap(Committed, (queue) => {
+    if (queue === null) {
+      return work
+    }
+
+    queue.set(key, work)
+    return Effect.void
+  })
+
 /** `where` and `filter` as one condition. */
 export function predicateOf(which: AnyWhich): Predicate | undefined {
   const parts = Object.entries(which.where ?? {}).flatMap(([column, value]): Predicate[] => {
@@ -461,12 +485,27 @@ export function makeStore<BackendError>(backend: Backend<BackendError>): StoreSh
       Effect.flatMap(InTransaction, (inside) =>
         inside
           ? program
-          : backend.transaction(Effect.provideService(program, InTransaction, true)).pipe(
-              Effect.mapError((error) =>
-                error instanceof TransactionFailed ? asDatabaseError(error.cause) : error,
-              ),
-              Effect.withSpan('Store.transaction'),
-            ),
+          : Effect.suspend(() => {
+              const queue = new Map<string, Effect.Effect<void>>()
+
+              return backend
+                .transaction(
+                  program.pipe(
+                    Effect.provideService(InTransaction, true),
+                    Effect.provideService(Committed, queue),
+                  ),
+                )
+                .pipe(
+                  Effect.mapError((error) =>
+                    error instanceof TransactionFailed ? asDatabaseError(error.cause) : error,
+                  ),
+                  Effect.withSpan('Store.transaction'),
+                  // Kept: what waited for it runs now, in the order it was queued.
+                  Effect.tap(() =>
+                    Effect.forEach(queue.values(), (work) => work, { discard: true }),
+                  ),
+                )
+            }),
       ),
     ping: read('ping', backend.ping).pipe(
       Effect.as(true),

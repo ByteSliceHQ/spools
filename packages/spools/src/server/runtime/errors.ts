@@ -74,6 +74,21 @@ export class ScopeRefused extends Schema.TaggedError<ScopeRefused>()('ScopeRefus
 /** A refusal by a portal's field allowlist (`ScopeRefused` with `portal`). */
 export const portalRefused = (message: string) => new ScopeRefused({ message, portal: true })
 
+// ── Record rules (src/crm/rules.ts) ─────────────────────────────────────────
+
+/**
+ * A record would break one of its object's uniqueness rules (`unique` in
+ * crm.config.json): another record already has those values. `rule` is the
+ * rule's name and `message` what staff read: the config's own words when it
+ * gives them. Never the database's: a clash the database caught in a race is
+ * said the same way (src/server/records.ts).
+ */
+export class Conflict extends Schema.TaggedError<Conflict>()('Conflict', {
+  objectKey: Schema.String,
+  rule: Schema.String,
+  message: Schema.String,
+}) {}
+
 /**
  * The auth provider (Clerk, the app's own sign-in) refused or failed. Staff see
  * the provider's own words. `answer`: it said no, and would again. `setup`: it
@@ -183,6 +198,7 @@ export type StaffError =
   | NotConfigured
   | DatabaseError
   | ScopeRefused
+  | Conflict
   | AuthError
   | Timeout
   | ExtensionError

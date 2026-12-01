@@ -1,13 +1,15 @@
 /**
  * Roles (`roles` in crm.config.json): what someone does in the business, and
  * so what the CRM puts in front of them. A role changes what Home and the
- * sidebar show. It grants nothing and refuses nothing: every record is as
- * reachable as it was, by search, by link and by its list.
+ * sidebar show. With `access` it also says which objects the role may reach,
+ * and the server enforces that (`objectAccess` below; src/server/object-access.ts).
+ * Without `access` a role grants nothing and refuses nothing.
  *
  * Who holds which role is kept by email (`team_roles`, src/server/roles.ts),
  * set on the Team page by the people `access.admins` names. Pure and shared
  * by server and client.
  */
+import type { ObjectAccess } from '../server/object-access'
 import { ownerFields } from './home'
 
 type RoleHome = {
@@ -15,10 +17,19 @@ type RoleHome = {
   pipeline?: false | { owner?: string | string[]; team: boolean } | undefined
 }
 
-type Role = { label: string; hide: string[]; home?: RoleHome | undefined }
+/** What a role may reach (`access` on a role, or `access.default` for someone who holds none). */
+type Access = { deny: readonly string[]; readOnly: true | readonly string[] }
+
+type Role = {
+  label: string
+  hide: string[]
+  home?: RoleHome | undefined
+  access?: Access | undefined
+}
 
 type RoleConfig = {
   roles?: Readonly<Record<string, Role>> | undefined
+  access?: { default?: Access | undefined } | undefined
   home?:
     | { create?: string | undefined; pipeline?: { owner: string | string[] } | undefined }
     | undefined
@@ -90,3 +101,60 @@ export function hiddenObjects(config: RoleConfig, held: readonly string[]): stri
 /** Whether this email is one of the people who set roles (`access.admins`). */
 export const isAdmin = (admins: readonly string[], email: string): boolean =>
   admins.some((admin) => admin.trim().toLowerCase() === email.trim().toLowerCase())
+
+// Declared beside the server's use of it, whose module the package exports, so an app's route
+// types can name it (the session carries one).
+export type { ObjectAccess } from '../server/object-access'
+
+/** Whether a config says anything about what roles reach: without it nobody's access is narrowed. */
+export const usesObjectAccess = (config: RoleConfig): boolean =>
+  config.access?.default !== undefined ||
+  Object.values(config.roles ?? {}).some((role) => role.access !== undefined)
+
+/** What one role (or the default) keeps from its holder, over these objects. */
+const keptBy = (access: Access | undefined, objects: readonly string[]) => ({
+  hidden: new Set(access?.deny ?? []),
+  readOnly: new Set(access?.readOnly === true ? objects : (access?.readOnly ?? [])),
+})
+
+/**
+ * What someone holding these roles may not do. A person gets what any of their
+ * roles allows: an object is hidden only when every role they hold denies it,
+ * and read-only only when no role they hold may change it. A role without
+ * `access` allows everything. Someone who holds no role gets `access.default`,
+ * and without it everything, as before roles. Null when nothing is kept.
+ */
+export function objectAccess(
+  config: RoleConfig,
+  held: readonly string[],
+  objects: readonly string[],
+): ObjectAccess | null {
+  if (!usesObjectAccess(config)) {
+    return null
+  }
+
+  const roles = heldRoles(config, held).flatMap((key) => config.roles?.[key] ?? [])
+
+  const kept =
+    roles.length === 0
+      ? [keptBy(config.access?.default, objects)]
+      : roles.map((role) => keptBy(role.access, objects))
+
+  const hidden = objects.filter((key) => kept.every((k) => k.hidden.has(key)))
+
+  const readOnly = objects.filter(
+    (key) => !hidden.includes(key) && kept.every((k) => k.hidden.has(key) || k.readOnly.has(key)),
+  )
+
+  return hidden.length === 0 && readOnly.length === 0 ? null : { hidden, readOnly }
+}
+
+/** What a role may do with an object, in words for the Team page: "edits", "reads only", "can't see". */
+export function roleReach(role: Role, objectKey: string): 'edits' | 'reads' | 'hidden' {
+  if (role.access?.deny.includes(objectKey)) {
+    return 'hidden'
+  }
+
+  const readOnly = role.access?.readOnly
+  return readOnly === true || readOnly?.includes(objectKey) ? 'reads' : 'edits'
+}

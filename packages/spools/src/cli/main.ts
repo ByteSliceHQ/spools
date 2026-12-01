@@ -8,6 +8,7 @@
  *   spools harden        lock the tables away from Supabase's Data API roles
  *   spools scopes        `spools scopes backfill`: give rows on records their record's scope
  *   spools modules       what each module adds, and which route files they expect are missing
+ *   spools rules         list records that already break a uniqueness rule (`unique` in the config)
  *   spools check-client  fail if server code reached the browser bundle
  */
 const commands = {
@@ -17,6 +18,7 @@ const commands = {
   harden: () => import('./harden'),
   scopes: () => import('./scopes'),
   modules: () => import('./modules'),
+  rules: () => import('./rules'),
   'check-client': () => import('./check-client'),
 }
 

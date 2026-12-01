@@ -3,6 +3,7 @@ import { Cause, Duration, Effect, Exit, type ManagedRuntime, Option } from 'effe
 
 import { grantNow } from '../../crm/scopes'
 import { idempotencyKey, replayable } from '../idempotency'
+import { asPerson } from '../object-access'
 import { portalActorId } from '../portal-access'
 import { asPortalMember, type Bucket, portalCaller, type Refusal } from '../portals'
 import {
@@ -191,8 +192,9 @@ export function crmHandler<I, A, E extends StaffError>(
       signedIn(session?.userId).pipe(
         Effect.tapError(refusedPage(asked)),
         // In a Spool with record scopes the program reaches what this person holds, in the scope they asked to work in.
+        // With role access in the config (docs/roles.md#access), it reaches what their roles let it.
         Effect.flatMap((user) =>
-          asUser(user, wanted(session, asked.headers))(program({ data, user })),
+          asUser(user, wanted(session, asked.headers))(asPerson(user)(program({ data, user }))),
         ),
       ),
     )
@@ -293,11 +295,14 @@ export function apiRoute<P, E extends StaffError>(
             user,
             wanted(session, request.headers),
           )(
-            options.idempotency
-              ? once(`staff:${user.id}`, request, options.idempotency, (read) =>
-                  program({ request: read, params, user }),
-                )
-              : program({ request, params, user }),
+            // With role access in the config (docs/roles.md#access), it reaches what their roles let it.
+            asPerson(user)(
+              options.idempotency
+                ? once(`staff:${user.id}`, request, options.idempotency, (read) =>
+                    program({ request: read, params, user }),
+                  )
+                : program({ request, params, user }),
+            ),
           ),
         ),
         Effect.catch((error: StaffError) =>

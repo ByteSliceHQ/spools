@@ -478,3 +478,19 @@ model IdempotentRequest {
   @@map("idempotent_requests")
   @@rls
 }
+
+/// When something last changed, by key: an object ("jobs") or one record ("jobs:<id>").
+/// Touched after every committed change to a record, its timeline, tasks and notes
+/// (src/server/signals.ts); a page asks whether its keys moved (`changedSince`).
+model ChangeSignal {
+  id String @id @onCreate(uuid())
+  /// An object key, or "<object>:<record id>".
+  key String
+  /// Made anew on every change: a page compares the one it was given.
+  stamp String
+  updatedAt temporal.UpdatedAt @map("updated_at")
+
+  @@unique([key])
+  @@map("change_signals")
+  @@rls
+}

@@ -55,6 +55,25 @@ const fieldBase = {
   /** Include this field in the list-view search box (text-like fields only). */
   searchable: z.boolean().default(false),
   encrypted: encryption.optional(),
+  // ── Record rules (src/crm/rules.ts, enforced in src/server/records.ts and service.ts) ──
+  /** Set when the record is made, and refused afterwards, whoever asks. */
+  immutable: z.boolean().optional(),
+  /**
+   * Written by the server's own code only: a person, a CSV import and the
+   * assistant can't set it. App code sets it with a `before` hook's values or
+   * by writing as nobody (`actor: null`). See docs/configuration.md#record-rules.
+   */
+  readonly: z.boolean().optional(),
+  /**
+   * Text people outside the team write (a web form, a crew's message). The tool
+   * API hands it to the assistant marked as data, not instructions.
+   */
+  untrusted: z.boolean().optional(),
+  /**
+   * Keep a trail of changes people make to this field: each one adds who,
+   * when, before and after to the text field `note` names, on the same record.
+   */
+  audit: z.object({ note: ident }).optional(),
 }
 
 const text = <T extends 'text' | 'longtext' | 'email' | 'phone' | 'url'>(type: T) =>
