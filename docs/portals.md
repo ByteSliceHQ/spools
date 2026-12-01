@@ -328,8 +328,14 @@ are two requests):
 - The first answer below 500 is kept and given again to every repeat, with
   `Idempotent-Replayed: true`: same status, and, when the Spool has a [vault](adapters.md), the
   same body and type.
-- Without a vault no answer's body is kept, nor one larger than 256 KB, an event stream or one
-  still arriving after two seconds: a repeat is the first answer's status with
+- With a vault, every answer that isn't a stream is kept, however busy the server is: one built
+  in memory (`Response.json`, a string, bytes, a blob) or one that declares its
+  `Content-Length`, read whole up to 256 KB with no clock to lose to. Not kept: a body larger
+  than 256 KB, an event stream (`text/event-stream`), one sent `Transfer-Encoding: chunked`, and
+  a body your code makes as it goes (a `ReadableStream`) that declares no length. Give such a
+  body a `Content-Length` to have it kept.
+- Without a vault no answer's body is kept, nor one of those: a repeat is the first answer's
+  status with
   `Idempotent-Body: withheld`, `Content-Type: application/json` and the body
   `{ "replayed": true, "body": "withheld" }` (none for 204, 205 and 304), and
   `Idempotent-Body-SHA256` (the hex SHA-256 of the body it had) when it was read whole. An

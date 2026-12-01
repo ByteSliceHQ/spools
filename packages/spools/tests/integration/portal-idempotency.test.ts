@@ -3,13 +3,7 @@ import { beforeEach, describe, expect, test } from 'bun:test'
 import { type Duration, Effect, Exit } from 'effect'
 
 import { apiRoute, portalRoute } from '../../src/server/handlers'
-import {
-  type Claim,
-  KEEP_BODY_BYTES,
-  KEEP_READ_MS,
-  PENDING_MS,
-  replayable,
-} from '../../src/server/idempotency'
+import { type Claim, KEEP_BODY_BYTES, PENDING_MS, replayable } from '../../src/server/idempotency'
 import type { AppServices } from '../../src/server/runtime/app'
 import { DatabaseError } from '../../src/server/runtime/errors'
 import { Vault } from '../../src/server/runtime/vault'
@@ -626,7 +620,8 @@ describe('once the work is done', () => {
     const started = Date.now()
     const first = await run(replayable(claim, streaming))
     expect(first.status).toBe(200)
-    expect(Date.now() - started).toBeLessThan(KEEP_READ_MS + 2000)
+    // Known for a stream at once: nothing waits on a clock to decide it.
+    expect(Date.now() - started).toBeLessThan(1000)
 
     const again = await run(replayable(claim, streaming))
     expect(again.headers.get('idempotent-body')).toBe('withheld')
@@ -648,6 +643,56 @@ describe('once the work is done', () => {
     expect(row?.answer).toBeNull()
     expect(row?.status).toBe(200)
   })
+
+  test('a small body that says its length is kept, however slowly it comes', async () => {
+    let ran = 0
+    const claim = claimOf()
+    const parts = ['{"ok":', 'true}'].map((part) => new TextEncoder().encode(part))
+    const length = parts.reduce((sum, part) => sum + part.byteLength, 0)
+
+    const slow = Effect.sync(() => {
+      ran++
+
+      const body = new ReadableStream<Uint8Array>({
+        start: (controller) => {
+          controller.enqueue(parts[0] ?? new Uint8Array())
+
+          // Slower than any clock a busy machine could lose a race to.
+          setTimeout(() => {
+            controller.enqueue(parts[1] ?? new Uint8Array())
+            controller.close()
+          }, 2500)
+        },
+      })
+
+      return new Response(body, {
+        status: 201,
+        headers: { 'Content-Type': 'application/json', 'Content-Length': String(length) },
+      })
+    })
+
+    expect((await run(replayable(claim, slow))).status).toBe(201)
+    const again = await run(replayable(claim, slow))
+    expect(again.headers.get('idempotent-replayed')).toBe('true')
+    expect(again.headers.get('idempotent-body')).toBeNull()
+    expect(await again.json()).toEqual({ ok: true })
+    expect(ran).toBe(1)
+  }, 10_000)
+
+  test('a JSON answer built in memory is kept, while the server is too busy to run a timer', async () => {
+    const claim = claimOf()
+
+    // The server is stuck on other work for longer than any wait on a clock, as a loaded one is.
+    const busy = Effect.sync(() => {
+      setTimeout(() => Bun.sleepSync(2500), 0)
+      return Response.json({ saved: true }, { status: 201 })
+    })
+
+    expect((await run(replayable(claim, busy))).status).toBe(201)
+    const again = await run(replayable(claim, busy))
+    expect(again.headers.get('idempotent-body')).toBeNull()
+    expect(await again.json()).toEqual({ saved: true })
+  }, 10_000)
 
   test('a store that fails to keep the answer a few times is tried again, and the change is never made twice', async () => {
     let failures = 2

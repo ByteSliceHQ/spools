@@ -58,9 +58,6 @@ export const KEEP_FOR: Duration.Input = '7 days'
 /** The largest body kept to give again: a larger one is kept as withheld (its status, not its body). */
 export const KEEP_BODY_BYTES = 256_000
 
-/** How long reading a body to keep may take: a body still coming after it (a stream) is withheld. */
-export const KEEP_READ_MS = 2000
-
 /** What a repeat whose first answer's body was not kept is answered with, beside its status. */
 export const WITHHELD = { replayed: true, body: 'withheld' } as const
 
@@ -313,14 +310,42 @@ export const replayable = <E, R>(
     return response
   })
 
+/** A body's declared length (`Content-Length`), or null when it declares none (or nonsense). */
+const declaredLength = (headers: Headers) => {
+  const text = headers.get('content-length')?.trim() ?? ''
+  const length = /^\d{1,15}$/.test(text) ? Number(text) : Number.NaN
+  return Number.isSafeInteger(length) ? length : null
+}
+
 /**
- * A response's body, for keeping: the text, or null when it is not to be kept
- * (an event stream, larger than `KEEP_BODY_BYTES`, still coming after
- * `KEEP_READ_MS`). Read from a copy, so the caller's response is untouched.
+ * Whether a response is a stream by what it says: an event stream, or a body
+ * sent in chunks as it is made.
+ */
+const saysStream = (headers: Headers) =>
+  (headers.get('content-type') ?? '').includes('text/event-stream') ||
+  /\bchunked\b/i.test(headers.get('transfer-encoding') ?? '')
+
+/**
+ * A response's body, for keeping: the text, or null when it is not to be kept.
+ * Nothing here races a clock, so a busy server keeps what an idle one would:
+ *
+ * - A stream by what it says (`saysStream`), or a body declared larger than
+ *   `KEEP_BODY_BYTES`, is not read at all.
+ * - A body that declares its length is finite: it is read whole, however
+ *   slowly it comes, up to `KEEP_BODY_BYTES`.
+ * - A body that declares nothing is kept when it is already in memory (a
+ *   string, JSON, bytes, a blob): every read of it is answered without the
+ *   server turning to anything else. A read still waiting when the server
+ *   turns to other work (a macrotask) is a body made as it goes, a stream,
+ *   and is not kept.
+ *
+ * Read from a copy, so the caller's response is untouched.
  */
 const keptText = (response: Response) =>
   Effect.gen(function* () {
-    if ((response.headers.get('content-type') ?? '').includes('text/event-stream')) {
+    const declared = declaredLength(response.headers)
+
+    if (saysStream(response.headers) || (declared !== null && declared > KEEP_BODY_BYTES)) {
       return null
     }
 
@@ -330,43 +355,53 @@ const keptText = (response: Response) =>
       return ''
     }
 
-    return yield* Effect.promise(() => readCapped(copy.getReader()))
+    return yield* Effect.promise(() =>
+      readCapped(copy.getReader(), declared === null ? 'in memory' : 'declared'),
+    )
   })
 
+const WAITING = Symbol('waiting')
+
+/** Settles once the server turns to other work: after every read already answerable is. */
+const turn = () => new Promise<typeof WAITING>((resolve) => setTimeout(() => resolve(WAITING), 0))
+
 /**
- * The text a reader gives, or null when it gives more than `KEEP_BODY_BYTES`
- * or hasn't finished after `KEEP_READ_MS`. What isn't read is let go (the
- * reader is cancelled), and the caller's own copy of the body goes on as it was.
+ * The text a reader gives, or null when it gives more than `KEEP_BODY_BYTES`,
+ * fails, or (`in memory`) has a read still waiting when the server turns to
+ * other work. What isn't read is let go (the reader is cancelled), and the
+ * caller's own copy of the body goes on as it was.
  */
-async function readCapped(reader: ReadableStreamDefaultReader<Uint8Array>): Promise<string | null> {
+async function readCapped(
+  reader: ReadableStreamDefaultReader<Uint8Array>,
+  body: 'in memory' | 'declared',
+): Promise<string | null> {
   const parts: Uint8Array[] = []
   let size = 0
-  let timer: ReturnType<typeof setTimeout> | undefined
 
-  const whole = (async () => {
+  const whole = async () => {
     for (;;) {
-      const { done, value } = await reader.read()
+      const next = reader.read()
+      const read = body === 'in memory' ? await Promise.race([next, turn()]) : await next
 
-      if (done) {
+      if (read === WAITING) {
+        return null
+      }
+
+      if (read.done) {
         return Buffer.concat(parts).toString('utf8')
       }
 
-      size += value.byteLength
+      size += read.value.byteLength
 
       if (size > KEEP_BODY_BYTES) {
         return null
       }
 
-      parts.push(value)
+      parts.push(read.value)
     }
-  })().catch(() => null)
+  }
 
-  const late = new Promise<null>((resolve) => {
-    timer = setTimeout(() => resolve(null), KEEP_READ_MS)
-  })
-
-  const text = await Promise.race([whole, late])
-  clearTimeout(timer)
+  const text = await whole().catch(() => null)
   // Not waited for: a copy's cancel settles only once the caller's copy is done too.
   void reader.cancel().catch(() => undefined)
   return text
