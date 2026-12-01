@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto'
 
-import { Clock, Duration, Effect, Schedule } from 'effect'
+import { Cause, Clock, Duration, Effect, Fiber, Schedule } from 'effect'
 import { z } from 'zod'
 
 import { Vault } from './runtime/vault'
@@ -54,6 +54,15 @@ export const RENEW_MS = 10_000
 
 /** How long an answer is kept to give again, unless a route says. */
 export const KEEP_FOR: Duration.Input = '7 days'
+
+/** The largest body kept to give again: a larger one is kept as withheld (its status, not its body). */
+export const KEEP_BODY_BYTES = 256_000
+
+/** How long reading a body to keep may take: a body still coming after it (a stream) is withheld. */
+export const KEEP_READ_MS = 2000
+
+/** What a repeat whose first answer's body was not kept is answered with, beside its status. */
+export const WITHHELD = { replayed: true, body: 'withheld' } as const
 
 /** What a request says of its key: none, one, or something that isn't one. */
 export type KeyRead = { readonly key: string } | 'none' | 'invalid'
@@ -121,15 +130,18 @@ const replayOf = Effect.fn('idempotency.replay')(function* (row: Row, claim: Cla
     'Idempotent-Replayed': 'true',
   })
 
-  // Kept without its body (no vault, or one that failed to seal): the status, and what the body was.
+  // Kept without its body (no vault, one that failed to seal, a body too large or still streaming):
+  // the status, a small fixed body that says so, and what the body was when that is known.
   if (row.answer === null || row.answer === undefined) {
     headers.set('Idempotent-Body', 'withheld')
+    headers.set('Content-Type', 'application/json')
 
     if (row.answerDigest) {
       headers.set('Idempotent-Body-SHA256', row.answerDigest)
     }
 
-    return new Response(null, { status: row.status, headers })
+    const bodiless = row.status === 204 || row.status === 205 || row.status === 304
+    return new Response(bodiless ? null : JSON.stringify(WITHHELD), { status: row.status, headers })
   }
 
   const body = row.sealed
@@ -228,58 +240,156 @@ export const replayable = <E, R>(
     const mine = { id, status: PENDING, claim: token }
     const release = ledger.remove({ where: mine })
 
-    // Renewed while the work runs, so a slow request is not taken for one left behind.
-    // It never ends by itself: it stops when the work does, whichever way.
-    const renewing = Effect.gen(function* () {
+    // Renewed while the work runs, so a slow request is not taken for one left behind. A fiber of
+    // its own beside the work: whatever becomes of it (a failure, a defect) it can neither end the
+    // work nor interrupt it, and it is stopped when the work ends, whichever way.
+    const renewOnce = Effect.gen(function* () {
       const at = yield* Clock.currentTimeMillis
       yield* ledger.update({ where: mine }, { createdAt: new Date(at) })
-    }).pipe(
-      Effect.ignore,
-      Effect.delay(options.renewEvery ?? Duration.millis(RENEW_MS)),
-      Effect.repeat(Schedule.forever),
-      Effect.andThen(Effect.never),
+    }).pipe(Effect.ignoreCause)
+
+    const renewal = yield* Effect.forkChild(
+      renewOnce.pipe(
+        Effect.delay(options.renewEvery ?? Duration.millis(RENEW_MS)),
+        Effect.repeat(Schedule.forever),
+        Effect.catchCause(() => Effect.void),
+      ),
     )
 
     // An error, a defect or the caller going away: the key is let go, so a retry runs.
-    const response = yield* Effect.raceFirst(work, renewing).pipe(
+    const response = yield* work.pipe(
       Effect.onError(() => Effect.ignore(release)),
+      Effect.ensuring(Fiber.interrupt(renewal)),
     )
 
     if (response.status >= 500) {
-      yield* release
+      yield* Effect.ignore(release)
       return response
     }
 
-    const text = yield* Effect.promise(() => response.clone().text())
+    // The work is done and its change made: from here nothing may fail the request, nor leave the
+    // key so a retry would make the change again. What can't be kept is kept as withheld.
+    yield* keepAnswer(ledger, mine, claim, response).pipe(
+      Effect.catchCause((cause) =>
+        Effect.logError(
+          `[idempotency] the answer to ${claim.endpoint} could not be kept: a repeat may run it again`,
+          Cause.pretty(cause),
+        ),
+      ),
+    )
+
+    // This caller's answers past keeping: a few at a time, as they send more.
+    yield* Effect.ignore(
+      ledger.remove({
+        filter: and(eq('caller', claim.caller), lte('expiresAt', new Date(now))),
+      }),
+    )
+
+    return response
+  })
+
+/**
+ * A response's body, for keeping: the text, or null when it is not to be kept
+ * (an event stream, larger than `KEEP_BODY_BYTES`, still coming after
+ * `KEEP_READ_MS`). Read from a copy, so the caller's response is untouched.
+ */
+const keptText = (response: Response) =>
+  Effect.gen(function* () {
+    if ((response.headers.get('content-type') ?? '').includes('text/event-stream')) {
+      return null
+    }
+
+    const copy = response.clone().body
+
+    if (!copy) {
+      return ''
+    }
+
+    return yield* Effect.promise(() => readCapped(copy.getReader()))
+  })
+
+/**
+ * The text a reader gives, or null when it gives more than `KEEP_BODY_BYTES`
+ * or hasn't finished after `KEEP_READ_MS`. What isn't read is let go (the
+ * reader is cancelled), and the caller's own copy of the body goes on as it was.
+ */
+async function readCapped(reader: ReadableStreamDefaultReader<Uint8Array>): Promise<string | null> {
+  const parts: Uint8Array[] = []
+  let size = 0
+  let timer: ReturnType<typeof setTimeout> | undefined
+
+  const whole = (async () => {
+    for (;;) {
+      const { done, value } = await reader.read()
+
+      if (done) {
+        return Buffer.concat(parts).toString('utf8')
+      }
+
+      size += value.byteLength
+
+      if (size > KEEP_BODY_BYTES) {
+        return null
+      }
+
+      parts.push(value)
+    }
+  })().catch(() => null)
+
+  const late = new Promise<null>((resolve) => {
+    timer = setTimeout(() => resolve(null), KEEP_READ_MS)
+  })
+
+  const text = await Promise.race([whole, late])
+  clearTimeout(timer)
+  // Not waited for: a copy's cancel settles only once the caller's copy is done too.
+  void reader.cancel().catch(() => undefined)
+  return text
+}
+
+/**
+ * Keeps a claim's answer: sealed by the vault, or withheld (its status, and
+ * the body's SHA-256 when it was read). The write is tried a few times; it is
+ * the one thing that stops a repeat running the change again.
+ */
+const keepAnswer = (
+  ledger: ReturnType<typeof ledgerOf>,
+  mine: Which<Row>['where'],
+  claim: Claim,
+  response: Response,
+) =>
+  Effect.gen(function* () {
+    const text = yield* keptText(response)
     const vault = yield* Vault
 
-    // Sealed when the Spool has a vault. Without one, or with one that fails to seal, the
-    // answer's status is kept with what its body was and not the body: the change is not made
-    // twice, and nothing is kept in the clear.
-    const withheld = { answer: null, sealed: false, answerDigest: digest(text) }
+    const withheld = {
+      answer: null,
+      sealed: false,
+      answerDigest: text === null ? null : digest(text),
+    }
 
+    // Sealed when the Spool has a vault. Without one, with one that fails to seal, or for a body
+    // not kept, the answer's status is kept and not the body: nothing is kept in the clear.
     const kept =
-      (yield* vault.problem) === null
-        ? yield* vault.seal(text, ownerOf(id, claim)).pipe(
+      text !== null && (yield* vault.problem) === null
+        ? yield* vault.seal(text, ownerOf(String(mine?.id), claim)).pipe(
             Effect.map((sealed) => ({ answer: sealed, sealed: true, answerDigest: null })),
-            Effect.catch((error) =>
+            Effect.catchCause((cause) =>
               Effect.as(
-                Effect.logError(`[idempotency] the answer could not be sealed: ${error.message}`),
+                Effect.logError(
+                  '[idempotency] the answer could not be sealed',
+                  Cause.pretty(cause),
+                ),
                 withheld,
               ),
             ),
           )
         : withheld
 
-    yield* ledger.update(
-      { where: mine },
-      { status: response.status, ...kept, contentType: response.headers.get('content-type') },
-    )
-
-    // This caller's answers past keeping: a few at a time, as they send more.
-    yield* ledger.remove({
-      filter: and(eq('caller', claim.caller), lte('expiresAt', new Date(now))),
-    })
-
-    return response
+    yield* ledger
+      .update(
+        { where: mine },
+        { status: response.status, ...kept, contentType: response.headers.get('content-type') },
+      )
+      .pipe(Effect.retry({ schedule: Schedule.spaced('100 millis'), times: 3 }))
   })

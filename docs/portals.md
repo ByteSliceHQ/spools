@@ -313,10 +313,17 @@ are two requests):
 - The first answer below 500 is kept and given again to every repeat, with
   `Idempotent-Replayed: true`: same status, and, when the Spool has a [vault](adapters.md), the
   same body and type.
-- Without a vault no answer's body is kept: a repeat is the first answer's status with an empty
-  body, `Idempotent-Body: withheld` and `Idempotent-Body-SHA256` (the hex SHA-256 of the body it
-  had). An answer is never kept in the clear. A front end that needs the body again reads the
-  record back, or the Spool adds a vault.
+- Without a vault no answer's body is kept, nor one larger than 256 KB, an event stream or one
+  still arriving after two seconds: a repeat is the first answer's status with
+  `Idempotent-Body: withheld`, `Content-Type: application/json` and the body
+  `{ "replayed": true, "body": "withheld" }` (none for 204, 205 and 304), and
+  `Idempotent-Body-SHA256` (the hex SHA-256 of the body it had) when it was read whole. An
+  answer is never kept in the clear. **What a front end does with one:** take the status as the
+  outcome of its write (it was made, once), and read what it needs back from its own route; never
+  parse the withheld body as the first answer.
+- Once your code has answered, nothing fails the request: keeping the answer is tried again
+  if the database stumbles, and an answer that can't be kept is logged and still sent. Only
+  if the database refuses every try is the key left to go stale, when a repeat would run again.
 - The same key with another body is 409 `key_reused`.
 - A copy that arrives while the first is still running is 409 `in_progress` with
   `Retry-After: 2`, on this server or any other.

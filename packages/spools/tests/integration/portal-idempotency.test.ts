@@ -3,8 +3,17 @@ import { beforeEach, describe, expect, test } from 'bun:test'
 import { Effect, Exit } from 'effect'
 
 import { apiRoute, portalRoute } from '../../src/server/handlers'
-import { type Claim, PENDING_MS, replayable } from '../../src/server/idempotency'
+import {
+  type Claim,
+  KEEP_BODY_BYTES,
+  KEEP_READ_MS,
+  PENDING_MS,
+  replayable,
+} from '../../src/server/idempotency'
+import type { AppServices } from '../../src/server/runtime/app'
+import { DatabaseError } from '../../src/server/runtime/errors'
 import { Vault } from '../../src/server/runtime/vault'
+import { Store } from '../../src/server/store/store'
 import { IdempotentRequest } from '../../src/server/store/tables'
 import { db, run } from '../../src/testing/run'
 import { MANY_CONNECTIONS } from '../support/fixture-store'
@@ -518,7 +527,7 @@ describe('kept answers', () => {
 })
 
 describe('without a vault', () => {
-  test('no body is kept: a repeat is the status, an empty body and what the body was', async () => {
+  test('no body is kept: a repeat is the status, a fixed body that says so and what the body was', async () => {
     await installWorld()
     answer = () => Response.json({ secret: 'kept' }, { status: 201 })
     const key = freshKey()
@@ -535,8 +544,167 @@ describe('without a vault', () => {
     expect(again.headers.get('idempotent-replayed')).toBe('true')
     expect(again.headers.get('idempotent-body')).toBe('withheld')
     expect(again.headers.get('idempotent-body-sha256')).toBe(row?.answerDigest ?? '')
-    expect(await again.text()).toBe('')
+    expect(again.headers.get('content-type')).toBe('application/json')
+    expect(await again.json()).toEqual({ replayed: true, body: 'withheld' })
     expect(runs).toBe(1)
+  })
+})
+
+describe('once the work is done', () => {
+  /** A store whose idempotency writes do what `change` says: fail, die or go through. */
+  const storeWhose = (change: (changes: Record<string, unknown>) => 'fail' | 'die' | 'go') =>
+    Effect.gen(function* () {
+      const real = yield* Store
+
+      return Store.of({
+        ...real,
+        // Decided each time it runs, as a database's answer is: a retry asks again.
+        update: (table, which, changes) =>
+          Effect.suspend(() => {
+            const what = table === IdempotentRequest ? change(changes) : 'go'
+
+            return what === 'fail'
+              ? Effect.fail(new DatabaseError({ cause: 'the database went away' }))
+              : what === 'die'
+                ? Effect.die(new Error('a bug'))
+                : real.update(table, which, changes)
+          }),
+      })
+    })
+
+  const claimOf = (): Claim => ({
+    caller: 'portal:crew:after',
+    endpoint: 'POST /after',
+    key: freshKey(),
+    body: '{}',
+  })
+
+  /** Runs `program` with the store `broken` makes in place of the real one. */
+  const withStore = <A, E>(
+    broken: ReturnType<typeof storeWhose>,
+    program: Effect.Effect<A, E, AppServices>,
+  ) => run(Effect.provideServiceEffect(program, Store, broken))
+
+  test('a vault that breaks while sealing: the caller still gets the answer, and a repeat a withheld one', async () => {
+    const broken = {
+      encrypt: () => Promise.reject(new Error('the vault broke')),
+      decrypt: async (text: string) => text,
+    }
+
+    await installWorld({ vault: Vault.layerTest(broken) })
+    const original = console.error
+    console.error = () => undefined
+
+    try {
+      const key = freshKey()
+      expect((await send(key)).status).toBe(201)
+      const again = await send(key)
+      expect(again.headers.get('idempotent-body')).toBe('withheld')
+      expect(runs).toBe(1)
+    } finally {
+      console.error = original
+    }
+  })
+
+  test('a body still streaming, or too large to keep, is withheld, and the caller gets it whole', async () => {
+    let ran = 0
+    const claim = claimOf()
+
+    const streaming = Effect.sync(() => {
+      ran++
+
+      const body = new ReadableStream<Uint8Array>({
+        start: (controller) => {
+          controller.enqueue(new TextEncoder().encode('data: one\n\n'))
+          // Never closed: an event stream.
+        },
+      })
+
+      return new Response(body, { status: 200, headers: { 'Content-Type': 'text/plain' } })
+    })
+
+    const started = Date.now()
+    const first = await run(replayable(claim, streaming))
+    expect(first.status).toBe(200)
+    expect(Date.now() - started).toBeLessThan(KEEP_READ_MS + 2000)
+
+    const again = await run(replayable(claim, streaming))
+    expect(again.headers.get('idempotent-body')).toBe('withheld')
+    expect(ran).toBe(1)
+
+    const big = claimOf()
+    const text = 'x'.repeat(KEEP_BODY_BYTES + 1)
+
+    const whole = await run(
+      replayable(
+        big,
+        Effect.sync(() => new Response(text)),
+      ),
+    )
+
+    expect((await whole.text()).length).toBe(text.length)
+
+    const [row] = await db.find(IdempotentRequest, { where: { key: big.key } })
+    expect(row?.answer).toBeNull()
+    expect(row?.status).toBe(200)
+  })
+
+  test('a store that fails to keep the answer a few times is tried again, and the change is never made twice', async () => {
+    let failures = 2
+    let ran = 0
+    const claim = claimOf()
+
+    const flaky = storeWhose((changes) =>
+      'status' in changes && changes['status'] !== 0 && failures-- > 0 ? 'fail' : 'go',
+    )
+
+    const work = Effect.sync(() => {
+      ran++
+      return Response.json({ ok: true }, { status: 201 })
+    })
+
+    expect((await withStore(flaky, replayable(claim, work))).status).toBe(201)
+    expect((await run(replayable(claim, work))).headers.get('idempotent-replayed')).toBe('true')
+    expect(ran).toBe(1)
+  })
+
+  test('a store that can’t keep the answer at all: the caller still gets it, not a 500', async () => {
+    const claim = claimOf()
+    const original = console.error
+    console.error = () => undefined
+
+    try {
+      const down = storeWhose((changes) => ('status' in changes ? 'die' : 'go'))
+
+      const answered = await withStore(
+        down,
+        replayable(claim, Effect.succeed(Response.json({ ok: true }, { status: 201 }))),
+      )
+
+      expect(answered.status).toBe(201)
+    } finally {
+      console.error = original
+    }
+  })
+
+  test('a renewal that breaks neither ends nor interrupts the work', async () => {
+    const claim = claimOf()
+
+    const renewalDies = storeWhose((changes) =>
+      Object.keys(changes).length === 1 && 'createdAt' in changes ? 'die' : 'go',
+    )
+
+    const slow = Effect.sleep('120 millis').pipe(
+      Effect.as(Response.json({ ok: 'slow' }, { status: 201 })),
+    )
+
+    const answered = await withStore(
+      renewalDies,
+      replayable(claim, slow, { renewEvery: '10 millis' }),
+    )
+
+    expect(answered.status).toBe(201)
+    expect(await answered.json()).toEqual({ ok: 'slow' })
   })
 })
 
