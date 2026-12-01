@@ -20,3 +20,7 @@ What an app ported onto modules and portals had to work around, closed in the fr
   records related to whatever the member reads of the object it leads to (one hop). A store-level
   insert by a member through a `member` tie now also checks the rule's conditions, as the record
   layer did.
+- **Portal members can delete** where a portal object says `"delete": true`: only records in
+  their reach to write, never one a `lock` holds, rechecked once held; the records it pointed at
+  say who deleted it. `deleteRecord` is open to a member's request; the store guard lets the
+  app's own code remove rows the same way.

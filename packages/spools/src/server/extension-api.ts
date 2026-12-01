@@ -99,6 +99,8 @@ const OPEN_TO_PORTALS = new Set([
   'countMatching',
   'createRecord',
   'updateRecord',
+  // Only where the portal says `delete: true`, of records in the member's reach to write.
+  'deleteRecord',
   'startPortalUpload',
   'finishPortalUpload',
   'portalFileLink',

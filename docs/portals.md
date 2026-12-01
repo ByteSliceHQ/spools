@@ -63,6 +63,7 @@ In `crm.config.json`:
 | `objects.<key>.read`           | no       | Fields a member reads. `id`, `createdAt` and `updatedAt` always come with a record. An object whose `read` is empty is not read at all                                                                                                                                                                                                                                                                                                                |
 | `objects.<key>.create`         | no       | Fields a new record may set. Without it, members add no record of the object                                                                                                                                                                                                                                                                                                                                                                          |
 | `objects.<key>.update`         | no       | Fields a change may set. Without it, members change no record of the object                                                                                                                                                                                                                                                                                                                                                                           |
+| `objects.<key>.delete`         | no       | `true`: members delete records of the object, only ones in their `rows` to write and never one a `lock` holds. Off without it                                                                                                                                                                                                                                                                                                                         |
 | `objects.<key>.allowEncrypted` | no       | Encrypted fields named in `read` on purpose. An encrypted field in `read` is refused without it                                                                                                                                                                                                                                                                                                                                                       |
 | `objects.<key>.files`          | no       | `{ "folders": ["Photos"] }`: folders of a record's own folder (the object's `files.folders`) that members may upload into and be handed a link to a file in                                                                                                                                                                                                                                                                                           |
 | `limits`                       | no       | Requests a minute for one member (120), on routes marked `sync` (300), failed sign-in checks a minute from one address (30), failed token checks a minute, all together, for callers whose address can't be told, past which a bad token is 429 (`verificationsPerMinute`, 6000; never counts or refuses a valid token), uploads one member starts in a day (`uploadsPerDay`, 200) and megabytes they upload in a day (`uploadMegabytesPerDay`, 2000) |
@@ -232,10 +233,17 @@ those call through `@swirls/spools/extensions` or the store itself:
   "every job whose amount is over 10,000" would say something about amounts. Asking is refused
   (`forbidden`).
 - **Writes** may set only `create`'s fields on a new record and `update`'s on a change, checked
-  before any of your hooks runs. Nothing is deleted.
+  before any of your hooks runs.
+- **Deletes** only of an object whose portal entry says `"delete": true`, of records in the
+  member's `rows` to write (one out of them is `false`, as one that isn't there), asked again once
+  the record is held so nothing moves it meanwhile. A record its `lock` holds is refused
+  (`invalid`). Your `afterDelete` hook and the `deleted` automations are told the member is the
+  actor, and since the record's own timeline goes with it, each record it pointed at gets a line
+  naming the member ("deleted a log: ..."). The app's code removing rows from the store itself is
+  held to the same reach.
 - **Everything else** is refused: other objects, the timeline, tasks, notes, the team, connected
   accounts, folders, actions. Of `@swirls/spools/extensions`, `getRecord`, `listRecords`,
-  `countMatching`, `createRecord`, `updateRecord` and the three file functions below work for a
+  `countMatching`, `createRecord`, `updateRecord`, `deleteRecord` and the file functions below work for a
   member, and so does `moduleTables`; the rest are refused.
 - **A module's private tables** (`moduleTables`, [Modules](modules.md#private-tables)) are open
   to a member's program, unnarrowed: they are a module's own bookkeeping (the visits a crew

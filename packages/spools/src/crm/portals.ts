@@ -111,6 +111,12 @@ const portalObjectSchema = z.object({
   /** Fields a member may change on a record. Without it, members change none. */
   update: z.array(ident).optional(),
   /**
+   * Whether members delete records of the object: only records their `rows`
+   * reach to write, never one its `lock` holds (or its parent's). Off unless
+   * it says `true`.
+   */
+  delete: z.boolean().optional(),
+  /**
    * Encrypted fields named in `read` on purpose. An encrypted field is refused
    * in `read` unless it is named here too: it is marked encrypted because it is
    * sensitive.
@@ -215,6 +221,8 @@ export type PortalColumns = {
   readonly read: ReadonlySet<string>
   readonly create: ReadonlySet<string> | null
   readonly update: ReadonlySet<string> | null
+  /** Whether members delete records of the object (`delete: true`), in their reach to write. */
+  readonly delete: boolean
   /** Relation fields in `read`, by field key: the object each leads to. */
   readonly relations: ReadonlyMap<string, string>
 }
@@ -263,6 +271,7 @@ export function portalColumns(
     read: rules.read.length > 0 ? new Set([...ALWAYS_READ, ...columns(rules.read)]) : new Set(),
     create: rules.create ? columns(rules.create) : null,
     update: rules.update ? columns(rules.update) : null,
+    delete: rules.delete === true,
     relations,
   }
 }

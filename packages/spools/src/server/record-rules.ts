@@ -278,6 +278,23 @@ function lockMessage(obj: CrmObject, readable: Readable = null): string {
 }
 
 /**
+ * Refuses a portal member's delete of a record its `lock` holds: what a lock
+ * keeps as it is, a member doesn't take away either. Null when it may go.
+ */
+export function deleteRefusal(obj: CrmObject, row: Row, readable: Readable = null): Invalid | null {
+  if (!isLocked(obj, row)) {
+    return null
+  }
+
+  return new Invalid({
+    message: lockMessage(obj, readable).replace(
+      /it can no longer be changed( here)?|only .* can change/,
+      'it can no longer be deleted',
+    ),
+  })
+}
+
+/**
  * Refuses a change to a record that its rules don't allow: an append-only
  * object's records never change, an `immutable` field keeps what it was
  * made with, and a record a `lock` holds changes only in the fields the lock

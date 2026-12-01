@@ -8690,6 +8690,9 @@
                     "pattern": "^[a-z][a-zA-Z0-9]*$"
                   }
                 },
+                "delete": {
+                  "type": "boolean"
+                },
                 "allowEncrypted": {
                   "type": "array",
                   "items": {

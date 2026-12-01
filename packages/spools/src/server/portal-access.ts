@@ -79,6 +79,16 @@ export const mustPortalWrite = Effect.fn('portals.mustPortalWrite')(function* (
 })
 
 /** Refuses a delete by a portal member: a member deletes nothing. */
+/** Refuses a member's delete of an object their portal doesn't delete from (`delete: true`). */
+export const mustPortalDelete = Effect.fn('portals.mustPortalDelete')(function* (
+  member: PortalMember,
+  objectKey: string,
+) {
+  return portalColumns(crmConfig(), member.portal, objectKey)?.delete === true
+    ? undefined
+    : yield* portalRefused(`${label(member)} can't delete ${objectKey}`)
+})
+
 export const mustNotBePortal = Effect.fn('portals.mustNotBePortal')(function* (what: string) {
   const member = yield* CurrentPortal
 

@@ -8,7 +8,7 @@ import { isUntrustedField } from '../crm/rules'
 import { fireAutomations } from './actions'
 import {
   memberReaches,
-  mustNotBePortal,
+  mustPortalDelete,
   mustReachRelated,
   mustPortalWrite,
   ownRow,
@@ -495,11 +495,23 @@ export const updateRecord = Effect.fn('service.updateRecord')(function* (
 export const deleteRecord = Effect.fn('service.deleteRecord')(function* (
   objectKey: string,
   id: string,
-  actor: Actor,
+  named: Actor,
 ) {
-  // A portal member deletes nothing.
-  yield* mustNotBePortal(`delete ${objectKey}`)
-  const record = yield* records.getRecord(objectKey, id)
+  const member = yield* CurrentPortal
+  // A portal member's delete is theirs, whoever the caller named.
+  const actor = member ? portalActor(member) : named
+
+  // A portal member deletes only what their portal says (`delete: true`), and only records in their
+  // reach to write: one out of it is not there.
+  if (member) {
+    yield* mustPortalDelete(member, objectKey)
+
+    if (!(yield* memberReaches(member, objectKey, id, 'write'))) {
+      return false
+    }
+  }
+
+  const record = yield* portalBookkeeping(records.getRecord(objectKey, id))
 
   if (!record) {
     return false
@@ -507,9 +519,17 @@ export const deleteRecord = Effect.fn('service.deleteRecord')(function* (
 
   yield* mustWrite(objectKey, record)
   const store = yield* Store
-  // The record, its timeline and its folder's row go together.
-  yield* store.transaction(records.deleteRecord(objectKey, id))
+
+  // The record, its timeline and its folder's row go together. A member's is asked again once held.
+  const deleted = yield* portalBookkeeping(
+    store.transaction(records.deleteRecord(objectKey, id, member ? { member } : null)),
+  )
+
+  if (!deleted) {
+    return false
+  }
+
   yield* fromHook('afterDelete', () => hooks().afterDelete?.({ objectKey, record, actor }))
-  yield* fireAutomations('deleted', { objectKey, record, actor })
+  yield* automationsAsServer(fireAutomations('deleted', { objectKey, record, actor }))
   return true
 })

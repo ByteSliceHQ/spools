@@ -1,4 +1,4 @@
-import { Effect } from 'effect'
+import { Effect, Predicate as Is } from 'effect'
 import { z } from 'zod'
 
 import type { CrmObject } from '../crm/config-schema'
@@ -37,6 +37,7 @@ import {
 import {
   changeRefusal,
   clashOr,
+  deleteRefusal,
   frozenLinks,
   frozenMessage,
   mustBeUnique,
@@ -44,7 +45,7 @@ import {
   rowOf,
   rulesNeedPrevious,
 } from './record-rules'
-import { CurrentPortal, PortalWriter } from './runtime/access'
+import { CurrentPortal, type PortalMember, PortalWriter } from './runtime/access'
 import { Invalid } from './runtime/errors'
 import { asSystem, portalBookkeeping } from './scopes'
 import { touchHanging, touchRecord } from './signals'
@@ -1391,20 +1392,43 @@ const mustNotBeNeeded = Effect.fn('records.mustNotBeNeeded')(function* (
  * leave a change from the other side of one of them (which holds the record,
  * then wants the link) and this (which has the link, then wants the record)
  * each waiting for the other.
+ *
+ * For a portal member (`by`), asked again once the record is held, so nothing
+ * moves it meanwhile: still in their reach to write (false, nothing deleted,
+ * when it isn't), and not held by its `lock`. The records it pointed at then
+ * say on their timeline that the member deleted it, since its own timeline
+ * goes with it. False when the record was not deleted.
  */
 export const deleteRecord = Effect.fn('records.deleteRecord')(function* (
   objectKey: string,
   id: string,
+  by: { readonly member: PortalMember } | null = null,
 ) {
   yield* mustEdit(objectKey)
   const store = yield* Store
-  const also = getObject(objectKey).signals?.also ?? []
+  const obj = getObject(objectKey)
+  const also = obj.signals?.also ?? []
 
   // All of it, or none: with record scopes the guard may refuse the record's delete once its
   // links are gone (a link out of the deleter's reach is left, and counted).
-  yield* store.transaction(
+  return yield* store.transaction(
     Effect.gen(function* () {
       yield* holdRecords([{ table: objectTable(objectKey), id }])
+
+      const held = by ? yield* store.first(objectTable(objectKey), { where: { id } }) : null
+
+      if (by) {
+        if (!held || !(yield* memberReaches(by.member, objectKey, id, 'write'))) {
+          return false
+        }
+
+        const readable = portalColumns(crmConfig(), by.member.portal, objectKey)?.read ?? new Set()
+        const refused = deleteRefusal(obj, held, readable)
+
+        if (refused) {
+          return yield* refused
+        }
+      }
 
       // What its `signals.also` relations point at hears it went, once it has.
       const gone =
@@ -1426,8 +1450,44 @@ export const deleteRecord = Effect.fn('records.deleteRecord')(function* (
       if (!crmConfig().scopes) {
         yield* store.remove(RecordFolder, { where: { objectKey, recordId: id } })
       }
+
+      if (by && held) {
+        yield* noteMemberDelete(by.member, objectKey, held)
+      }
+
+      return true
     }),
   )
+})
+
+/**
+ * A line on each record a member's deleted record pointed at, naming them
+ * and what went: the record's own timeline goes with it.
+ */
+const noteMemberDelete = Effect.fn('records.noteMemberDelete')(function* (
+  member: PortalMember,
+  objectKey: string,
+  row: CrmRecord,
+) {
+  const obj = getObject(objectKey)
+  const title = valueText(row[obj.titleField] ?? 'Untitled')
+
+  for (const [key, field] of Object.entries(obj.fields)) {
+    const target = field.type === 'relation' ? row[`${key}Id`] : undefined
+
+    if (field.type !== 'relation' || !Is.isString(target) || target === '') {
+      continue
+    }
+
+    yield* addActivity({
+      objectKey: field.to,
+      recordId: target,
+      kind: 'system',
+      summary: `deleted a ${obj.label.toLowerCase()}: ${title}`,
+      actor: member.name,
+      actorId: portalActorId(member),
+    })
+  }
 })
 
 export type TitleOption = { id: string; title: string }

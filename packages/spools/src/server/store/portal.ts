@@ -33,7 +33,8 @@ import type { AnyTable } from './table'
  *   nothing unread can be learned by asking around it;
  * - a new row may set only `create`'s fields, a change only `update`'s, and
  *   a new row must be in the member's reach (`mustOwn`);
- * - nothing is deleted, and every other table (the timeline, tasks, notes,
+ * - a row is deleted only of an object the portal deletes from (`delete:
+ *   true`), and only in the member's reach to write; every other table (the timeline, tasks, notes,
  *   connected accounts, ...) is refused. A links table reads as empty: a portal
  *   reaches no `relations` field.
  * - a private table of a module the Spool uses (`moduleTable`) is the
@@ -58,7 +59,8 @@ export const PORTAL_DECISIONS = {
     "an object the portal creates, setting only `create`'s columns, a row in the member's reach",
   update:
     "an object the portal updates, changing only `update`'s columns, of rows in the member's reach picked by readable columns",
-  remove: "refused: a member deletes nothing (but a module's own table's rows)",
+  remove:
+    "an object the portal deletes from (`delete: true`), of rows in the member's reach to write picked by readable columns; anything else is refused (but a module's own table's rows)",
   refreshDates: 'refused: bookkeeping only',
   transaction: 'passes: the member set outside it is still set inside it',
   lock: "an object the portal reads or writes, rows in the member's reach picked by readable columns",
@@ -609,9 +611,19 @@ export function portalGuard(store: Guarded): Guarded {
             store.update(table, inReach(member, table, reach, which, 'write'), changes),
           )
     }),
-    remove: forMember(store.remove, (member, table) =>
-      refuse(`${label(member)} can't delete from ${table.name}`),
-    ),
+    remove: forMember(store.remove, (member, table, which) => {
+      const reach = reachOf(member, table)
+
+      if (!reach?.columns.delete) {
+        return refuse(`${label(member)} can't delete from ${reach?.objectKey ?? table.name}`)
+      }
+
+      const unread = unreadWhich(member, table, picking(reach), which)
+
+      return unread
+        ? refuse(`${label(member)} can't pick records by ${unread}`)
+        : store.remove(table, inReach(member, table, reach, which, 'write'))
+    }),
     refreshDates: forMember(store.refreshDates, (member, table) =>
       refuse(`${label(member)} can't refresh ${table.name}`),
     ),
