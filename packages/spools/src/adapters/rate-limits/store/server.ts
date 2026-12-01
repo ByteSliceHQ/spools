@@ -1,0 +1,191 @@
+import { createHash } from 'node:crypto'
+
+import { Clock, Effect, Layer } from 'effect'
+
+import { CurrentPortal } from '../../../server/runtime/access'
+import { policies, withPolicy } from '../../../server/runtime/policies'
+import {
+  type Hit,
+  type Limit,
+  RateLimiter,
+  type RateLimitAdapter,
+  secondsUntil,
+} from '../../../server/runtime/rate-limit'
+import { lte } from '../../../server/store/query'
+import { Store } from '../../../server/store/store'
+import {
+  createdAt,
+  defineTable,
+  id,
+  integer,
+  text,
+  timestamp,
+  updatedAt,
+} from '../../../server/store/table'
+
+/**
+ * Rate limits counted in the Spool's own database, so every server instance
+ * sees the same counts.
+ *
+ * A key has `max` slots, rows numbered 0 to max - 1, each holding when it was
+ * last used. A hit takes a slot that was last used before the window began, by
+ * a change that checks and changes in one step (or, for a slot not used yet,
+ * an insert the unique index lets only one caller make). So every hit that
+ * goes through holds a slot nobody else took inside the window, and no more
+ * than `max` go through in any window, on any number of instances at once. A
+ * hit that finds no free slot is refused, and told when the oldest one frees.
+ * Racing hits contend slot by slot: the winners go through and the rest try
+ * the next slot, so a burst is never refused as a whole.
+ *
+ * Keys are kept as a SHA-256, so the table holds no address or user id. A key
+ * holds at most `max` rows; the rows of keys nobody has hit for a day are
+ * swept now and then.
+ */
+
+export const RateLimitSlot = defineTable({
+  model: 'RateLimitSlot',
+  name: 'rate_limit_slots',
+  doc: 'One slot of a rate limit (src/adapters/rate-limits/store): when it was last used. A key has as many as its limit.',
+  columns: {
+    id: id(),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+    bucket: text(),
+    key: text({ doc: 'A SHA-256 of what is counted (a user id, an address), in hex.' }),
+    slot: integer(),
+    at: timestamp({ doc: 'When the slot was last used.' }),
+  },
+  unique: [['bucket', 'key', 'slot']],
+  indexes: [['at']],
+})
+
+const hashed = (key: string) => createHash('sha256').update(key).digest('hex')
+
+/** A call of the limiter's own: its table is nobody's, a portal member's request included. */
+const limited = <A, E>(name: string, work: Effect.Effect<A, E>) =>
+  work.pipe(
+    Effect.provideService(CurrentPortal, null),
+    withPolicy(policies.rateLimits, () => false),
+    Effect.withSpan(`RateLimiter.${name}`),
+  )
+
+/** One sweep of slots nobody has used for a day, about every this many hits. */
+const SWEEP_EVERY = 500
+const DAY_MS = 86_400_000
+
+type Slot = { readonly slot: number; readonly at: Date }
+
+/** Seconds until a slot frees, from the slots a key holds: 0 when one is free now. */
+const waitOf = (slots: readonly Slot[], limit: Limit, now: number) => {
+  const busy = slots.filter((s) => s.slot < limit.max && now - s.at.getTime() < limit.windowMs)
+
+  if (busy.length < limit.max) {
+    return 0
+  }
+
+  const oldest = Math.min(...busy.map((s) => s.at.getTime()))
+  return secondsUntil(oldest, limit.windowMs, now)
+}
+
+const layer = Layer.effect(
+  RateLimiter,
+  Effect.gen(function* () {
+    const store = yield* Store
+    let hits = 0
+
+    const slotsOf = (bucket: string, key: string) =>
+      store.find(RateLimitSlot, {
+        where: { bucket, key },
+        select: ['slot', 'at'],
+        order: [{ by: 'slot', dir: 'asc' }],
+      })
+
+    /** Takes a free slot for a hit at `now`, or says none was free and when one will be. */
+    const take = Effect.fn('RateLimiter.take')(function* (
+      bucket: string,
+      key: string,
+      limit: Limit,
+      now: number,
+    ) {
+      const slots = yield* slotsOf(bucket, key)
+      const at = new Date(now)
+      const freeBefore = new Date(now - limit.windowMs)
+
+      for (let slot = 0; slot < limit.max; slot++) {
+        const held = slots.find((s) => s.slot === slot)
+
+        if (held && now - held.at.getTime() < limit.windowMs) {
+          continue
+        }
+
+        // Used before the window began, or never: taken by whoever changes or makes it first.
+        const taken = held
+          ? yield* store.update(
+              RateLimitSlot,
+              { where: { bucket, key, slot }, filter: lte('at', freeBefore) },
+              { at },
+            )
+          : yield* store.insert(RateLimitSlot, { bucket, key, slot, at }).pipe(
+              Effect.as(1),
+              // Another hit made this slot a moment ago: try the next.
+              Effect.catchTag('DatabaseError', () => Effect.succeed(0)),
+            )
+
+        if (taken > 0) {
+          return { allowed: true } satisfies Hit
+        }
+      }
+
+      const later = yield* Clock.currentTimeMillis
+      const wait = waitOf(yield* slotsOf(bucket, key), limit, later)
+      return { allowed: false, retryAfter: Math.max(1, wait) } satisfies Hit
+    })
+
+    const sweep = (now: number) =>
+      ++hits % SWEEP_EVERY === 0
+        ? Effect.ignore(store.remove(RateLimitSlot, { filter: lte('at', new Date(now - DAY_MS)) }))
+        : Effect.void
+
+    return RateLimiter.of({
+      wait: (bucket, raw, limit) =>
+        limited(
+          'wait',
+          Effect.gen(function* () {
+            const now = yield* Clock.currentTimeMillis
+            return waitOf(yield* slotsOf(bucket, hashed(raw)), limit, now)
+          }),
+        ),
+      // Counted when a slot is free; when none is, the key is at its limit already.
+      record: (bucket, raw, limit) =>
+        limited(
+          'record',
+          Effect.gen(function* () {
+            const now = yield* Clock.currentTimeMillis
+            yield* take(bucket, hashed(raw), limit, now)
+          }),
+        ),
+      hit: (bucket, raw, limit) =>
+        limited(
+          'hit',
+          Effect.gen(function* () {
+            const now = yield* Clock.currentTimeMillis
+            const answer = yield* take(bucket, hashed(raw), limit, now)
+            yield* sweep(now)
+            return answer
+          }),
+        ),
+    })
+  }),
+)
+
+/**
+ * Rate limits counted in the Spool's database, the same on every server
+ * instance. Adds the `rate_limit_slots` table: run `bun run crm:gen` and
+ * `bun run db:push` after choosing it.
+ */
+export const storeRateLimits = (): RateLimitAdapter => ({
+  id: 'store',
+  label: 'Rate limits in the database',
+  layer,
+  tables: [RateLimitSlot],
+})

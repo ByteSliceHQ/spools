@@ -43,6 +43,8 @@ export const policies = {
   marketingApi: { service: 'The network', timeout: '20 seconds', retries: 2 },
   /** Sealing and opening secrets. Not retried: a failure is the vault's answer. */
   vault: { service: 'The vault', timeout: '10 seconds', retries: 0 },
+  /** Counting a rate limit in the Spool's database (`storeRateLimits`). Not retried: a hit counted twice is a refusal too soon. */
+  rateLimits: { service: 'The rate limiter', timeout: '3 seconds', retries: 0 },
   /** Passing a file's bytes on to the file store (a relayed upload). A stream can't be replayed. */
   fileTransfer: { service: 'The file store', timeout: '120 seconds', retries: 0 },
 } satisfies Record<string, Policy>
