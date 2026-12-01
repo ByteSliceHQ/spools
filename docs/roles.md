@@ -68,11 +68,11 @@ before roles.
 What a role means is always in the config. **Who holds it** comes from one of three
 places, and a Spool uses one:
 
-| Source                | Chosen by                                             | Roles are set                                         |
-| --------------------- | ----------------------------------------------------- | ----------------------------------------------------- |
-| The CRM itself        | Nothing: it is the default                            | On the Team page, by the people `access.admins` names |
-| Your sign-in provider | The auth adapter, e.g. `clerk({ roles: 'metadata' })` | At the provider                                       |
-| Your own code         | `roles` in `src/app/extensions.ts`                    | Wherever your code reads them from                    |
+| Source                | Chosen by                                             | Roles are set                                                                                   |
+| --------------------- | ----------------------------------------------------- | ----------------------------------------------------------------------------------------------- |
+| The CRM itself        | Nothing: it is the default                            | On the Team page, by the people `access.admins` names                                           |
+| Your sign-in provider | The auth adapter, e.g. `clerk({ roles: 'metadata' })` | At the provider, and on the Team page when the provider takes changes (Clerk's public metadata) |
+| Your own code         | `roles` in `src/app/extensions.ts`                    | Wherever your code reads them from                                                              |
 
 Your own code wins over the provider, and the provider over the CRM. Whichever answers,
 a role counts only when `roles` in the config has it, and an answer from outside the CRM
@@ -117,9 +117,15 @@ auth: clerk({ roles: 'metadata' }),
   organization counts for nothing: unless you have turned it off, anyone can create an
   organization and be its admin.
 
-With either, the Team page still lists everyone and what they hold, for the admins, and
-says that roles are set in Clerk. It changes nothing: a copy kept in the CRM would say
-one thing while Clerk meant another.
+With `roles: 'metadata'` the Team page **sets roles too**. An admin ticks a box, and the
+CRM writes the list to that person's public metadata through Clerk's Backend API, with
+the secret key the Spool already has. Whatever else their metadata holds is kept,
+including roles that are not this CRM's, and the change shows on their next page.
+Someone has to have signed in once: the roles go on an account, and until there is one
+the page says so. (An invitation can carry the metadata before that.)
+
+With a role in an organization, the Team page lists everyone and what they hold and
+changes nothing: a membership is changed in Clerk, with its members.
 
 ### Your own code
 
@@ -132,6 +138,13 @@ roles: {
 
 `held` is given the person's id and email and returns the keys of the roles they hold.
 Use it when roles are kept in a directory, a payroll system, or a table of your own.
+
+## A source of your own, in an adapter
+
+`Roles` (`@swirls/spools/server/roles`) is the service all three sources are. An auth
+adapter supplies one as `roles` on what it returns: `held(user)` says what a person
+holds, `managedIn` names where roles are kept, and an optional `set(user, roles, by)`
+lets the Team page write to it. Leave `set` out and the page only shows.
 
 ## Adding roles to a Spool made before them
 

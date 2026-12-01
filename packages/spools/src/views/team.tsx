@@ -51,9 +51,11 @@ function RoleBoxes({
 }
 
 export function Team(): ReactNode {
-  const { people, managedIn } = route.useLoaderData()
-  // Roles kept somewhere else (the sign-in provider, the app's own code) are shown here and set there.
-  const readOnly = managedIn !== null
+  const { people, managedIn, writable } = route.useLoaderData()
+  // Roles this page can't write (a provider with no way in, the app's own code) are shown here and set there.
+  const readOnly = !writable
+  // Only the CRM's own table is by email: a provider's roles are on an account, which has to exist.
+  const byEmail = managedIn === null
   const router = useRouter()
   const [saving, setSaving] = useState<string | null>(null)
   const [error, setError] = useState<string>()
@@ -111,9 +113,11 @@ export function Team(): ReactNode {
             they can open. Someone with no role sees everything.
           </p>
 
-          {readOnly && (
+          {managedIn !== null && (
             <p className="border-c-line bg-c-raised text-c-fg2 rounded-xl border px-4 py-3">
-              Roles are set in {managedIn}. This page shows what each person holds.
+              {readOnly
+                ? `Roles are set in ${managedIn}. This page shows what each person holds.`
+                : `Roles are kept in ${managedIn}. A change here is saved to the person's account there, once they have signed in.`}
             </p>
           )}
 
@@ -130,7 +134,7 @@ export function Team(): ReactNode {
             )}
           </section>
 
-          {!readOnly && (
+          {byEmail && !readOnly && (
             <form
               data-guide="team-add"
               className="border-c-line bg-c-raised space-y-3 rounded-xl border p-4"

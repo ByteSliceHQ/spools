@@ -49,7 +49,7 @@ test('their Home follows those roles, wherever they came from', async () => {
 test('the Team page shows them and sets nothing: they are changed where they are kept', async () => {
   const team = await as('hana', roles.listTeam(hana, [nora, hana]), null)
 
-  expect(team.managedIn).toBe('Clerk')
+  expect([team.managedIn, team.writable]).toEqual(['Clerk', false])
 
   expect(team.people.map((p) => [p.name, p.roles])).toEqual([
     [hana.name, ['manager']],
@@ -63,4 +63,55 @@ test('the Team page shows them and sets nothing: they are changed where they are
   )
 
   expect(refused.message).toBe('Roles are set in Clerk, not on this page')
+})
+
+test('a source that takes changes is written from the Team page, onto the account of someone who has one', async () => {
+  const written: [string, readonly string[], string][] = []
+
+  await installWorld({
+    roles: Layer.succeed(
+      Roles,
+      Roles.of({
+        held: (user) => Effect.succeed(elsewhere[user.id] ?? []),
+        managedIn: 'Clerk',
+        set: (user, wanted, by) => Effect.sync(() => void written.push([user.id, wanted, by.id])),
+      }),
+    ),
+  })
+
+  const team = await as('hana', roles.listTeam(hana, [nora, hana]), null)
+  expect([team.managedIn, team.writable]).toEqual(['Clerk', true])
+
+  const set = (email: string, list: string[]) =>
+    as('hana', roles.setRoles(hana, { email, roles: list }, [nora, hana]), null)
+
+  expect(await set(nora.email, ['sales', 'designer'])).toEqual({
+    email: nora.email,
+    roles: ['sales', 'designer'],
+  })
+
+  // Their account, by its id, with who set it.
+  expect(written).toEqual([[nora.id, ['sales', 'designer'], hana.id]])
+
+  // Someone who has never signed in has no account to write to.
+  const early = await as(
+    'hana',
+    Effect.flip(
+      roles.setRoles(hana, { email: 'soon@example.com', roles: ['sales'] }, [nora, hana]),
+    ),
+    null,
+  )
+
+  expect(early.message).toBe(
+    'soon@example.com has no account yet: roles kept in Clerk are set once they have signed in',
+  )
+
+  // Still only for an admin, and only roles the config has.
+  const notAdmin = await as(
+    'nora',
+    Effect.flip(roles.setRoles(nora, { email: nora.email, roles: ['manager'] }, [nora, hana])),
+  )
+
+  expect(notAdmin.message).toBe('Only an admin can see or set roles')
+  expect(written).toHaveLength(1)
 })

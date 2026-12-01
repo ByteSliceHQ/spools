@@ -22,4 +22,10 @@ export const teamFn = createServerFn({ method: 'GET' }).handler(
 /** Give someone exactly these roles. */
 export const setRolesFn = createServerFn({ method: 'POST' })
   .validator(roles.setInput)
-  .handler(crmHandler('roles.set', ({ data, user }) => roles.setRoles(user, data)))
+  .handler(
+    crmHandler('roles.set', ({ data, user }) =>
+      Effect.gen(function* () {
+        return yield* roles.setRoles(user, data, yield* (yield* Users).team)
+      }),
+    ),
+  )
