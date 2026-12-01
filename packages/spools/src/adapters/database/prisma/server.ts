@@ -393,10 +393,12 @@ function backend(client: () => Client): Backend {
             }
 
             for (const [name, wanted] of Object.entries(query.include ?? {})) {
+              // Each column once: Prisma writes a column named twice twice, and Postgres then
+              // refuses the subselect's `id` as ambiguous (a portal's narrowed include names it).
               q =
                 wanted === 'all'
                   ? q.include(name)
-                  : q.include(name, (related) => related.select('id', ...wanted))
+                  : q.include(name, (related) => related.select(...new Set(['id', ...wanted])))
             }
 
             if (query.order?.length) {
