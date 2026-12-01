@@ -6,7 +6,15 @@ import * as records from '../../src/server/records'
 import { Vault } from '../../src/server/runtime/vault'
 import { asSystem } from '../../src/server/scopes'
 import { run } from '../../src/testing/run'
-import { doorWorld, installWorld, OUTSIDE_APP, outsideRequest, tokens, users } from './door-world'
+import {
+  doorWorld,
+  installWorld,
+  installWorldCountingInDatabase,
+  OUTSIDE_APP,
+  outsideRequest,
+  tokens,
+  users,
+} from './door-world'
 
 // The pieces an app builds a door for outside callers from (docs/extending.md), and one door
 // built from them in the order the docs give: address limit, token, per-user limit, who they are
@@ -54,25 +62,62 @@ describe('a bearer token', () => {
 })
 
 describe('a caller’s address', () => {
-  test('is the one TRUST_PROXY says to trust, or the same unknown address for everyone', async () => {
+  test('is the one TRUST_PROXY says to trust, or null when it can’t be known', async () => {
     const headers = new Headers({ 'x-forwarded-for': '203.0.113.9, 10.0.0.2' })
     const was = process.env['TRUST_PROXY']
 
     try {
       delete process.env['TRUST_PROXY']
-      expect(await api.callerAddress(headers)).toBe(api.UNKNOWN_ADDRESS)
+      expect(await api.callerAddress(headers)).toBeNull()
       process.env['TRUST_PROXY'] = '1'
       expect(await api.callerAddress(headers)).toBe('10.0.0.2')
       process.env['TRUST_PROXY'] = '2'
       expect(await api.callerAddress(headers)).toBe('203.0.113.9')
       process.env['TRUST_PROXY'] = '1abc'
-      expect(await api.callerAddress(headers)).toBe(api.UNKNOWN_ADDRESS)
+      expect(await api.callerAddress(headers)).toBeNull()
+      // Trusted, and the request names no address: still none to count by.
+      process.env['TRUST_PROXY'] = '1'
+      expect(await api.callerAddress(new Headers())).toBeNull()
     } finally {
       if (was === undefined) {
         delete process.env['TRUST_PROXY']
       } else {
         process.env['TRUST_PROXY'] = was
       }
+    }
+  })
+})
+
+describe('peeking at a limit', () => {
+  test('says how long a key must wait, and counts nothing', async () => {
+    const key = crypto.randomUUID()
+    const limit = { max: 2, windowMs: 60_000 }
+
+    for (let i = 0; i < 5; i++) {
+      expect(await api.peekLimit('peek', key, limit)).toBe(0)
+    }
+
+    await api.hitLimit('peek', key, limit)
+    await api.hitLimit('peek', key, limit)
+    expect(await api.peekLimit('peek', key, limit)).toBeGreaterThan(0)
+    expect((await api.hitLimit('peek', key, limit)).allowed).toBe(false)
+    await expect(api.peekLimit('peek', key, { max: Number.NaN, windowMs: 1 })).rejects.toThrow()
+  })
+
+  test('counted in the database, says the same', async () => {
+    await installWorldCountingInDatabase()
+
+    try {
+      const key = crypto.randomUUID()
+      const limit = { max: 2, windowMs: 60_000 }
+      expect(await api.peekLimit('peek', key, limit)).toBe(0)
+      expect(await api.peekLimit('peek', key, limit)).toBe(0)
+      await api.hitLimit('peek', key, limit)
+      expect(await api.peekLimit('peek', key, limit)).toBe(0)
+      await api.hitLimit('peek', key, limit)
+      expect(await api.peekLimit('peek', key, limit)).toBeGreaterThan(0)
+    } finally {
+      await installWorld({ vault: Vault.layerTest(cipher) })
     }
   })
 })
@@ -114,9 +159,16 @@ const looksAfter = new Map<string, string>()
 const door = publicRoute('outside.messages', async (request) => {
   const limit = { max: 2, windowMs: 60_000 }
   const address = await api.callerAddress(request.headers)
+  const perAddress = { max: 50, windowMs: 60_000 }
 
-  if (!(await api.hitLimit('outside:address', address, { max: 50, windowMs: 60_000 })).allowed) {
-    return Response.json({ error: 'rate_limited' }, { status: 429 })
+  // No address to tell callers apart by (no TRUST_PROXY): the address limit is skipped, never
+  // counted under one shared value. An over-limit address is refused before any work.
+  if (address !== null) {
+    if ((await api.peekLimit('outside:address', address, perAddress)) > 0) {
+      return Response.json({ error: 'rate_limited' }, { status: 429 })
+    }
+
+    await api.hitLimit('outside:address', address, perAddress)
   }
 
   const token = api.bearerToken(request.headers)
@@ -136,21 +188,25 @@ const door = publicRoute('outside.messages', async (request) => {
     return Response.json({ error: 'forbidden' }, { status: 403 })
   }
 
-  return api.idempotent(request, { caller: userId }, async (_again, body) => {
-    const sent: { body?: unknown; job?: unknown } = JSON.parse(body)
+  return api.idempotent(
+    request,
+    { caller: api.verifiedCaller('outside', userId) },
+    async (_again, body) => {
+      const sent: { body?: unknown; job?: unknown } = JSON.parse(body)
 
-    // Ownership: only the job this caller looks after.
-    if (sent.job !== jobId) {
-      return Response.json({ error: 'not_found' }, { status: 404 })
-    }
+      // Ownership: only the job this caller looks after.
+      if (sent.job !== jobId) {
+        return Response.json({ error: 'not_found' }, { status: 404 })
+      }
 
-    // An explicit allowlist: what is written, and what is answered.
-    const made = await api.asSystem(() =>
-      api.createRecord('messages', { body: String(sent.body), jobId }, null),
-    )
+      // An explicit allowlist: what is written, and what is answered.
+      const made = await api.asSystem(() =>
+        api.createRecord('messages', { body: String(sent.body), jobId }, null),
+      )
 
-    return Response.json({ id: made.id, body: made['body'] }, { status: 201 })
-  })
+      return Response.json({ id: made.id, body: made['body'] }, { status: 201 })
+    },
+  )
 })
 
 const post = (token: string | null, body: unknown, key?: string) =>

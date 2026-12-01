@@ -36,11 +36,15 @@ let answer: () => Response | Promise<Response> = () => Response.json({ ok: true 
 /** The app's own endpoint: its caller is the verified user id, and its work runs once per key. */
 const write = (request: Request, caller: string): Promise<Response> =>
   api
-    .idempotent(request, { caller }, async (_again, body) => {
-      runs++
-      const response = await answer()
-      return response.status === 299 ? Response.json({ echo: JSON.parse(body) }) : response
-    })
+    .idempotent(
+      request,
+      { caller: api.verifiedCaller('outside', caller) },
+      async (_again, body) => {
+        runs++
+        const response = await answer()
+        return response.status === 299 ? Response.json({ echo: JSON.parse(body) }) : response
+      },
+    )
     // What the app's route answers when its work throws.
     .catch(() => Response.json({ error: 'server_error' }, { status: 500 }))
 
@@ -51,7 +55,7 @@ const send = (
 ) => write(outsideRequest('/api/outside/log', { key, body }), caller)
 
 /** The caller a key of `send` is kept under. */
-const adaCaller = `app:${users.ada.id}`
+const adaCaller = `app:outside:${users.ada.id}`
 
 let keys = 0
 const freshKey = () => `key-${Date.now()}-${++keys}`
@@ -534,7 +538,11 @@ describe('kept answers', () => {
     expect(await again.json()).toEqual({ secret: 'kept' })
 
     // Moved to another caller (by someone who can write to the database), it opens for nobody.
-    await db.update(IdempotentRequest, { where: { key } }, { caller: `app:${users.ben.id}` })
+    await db.update(
+      IdempotentRequest,
+      { where: { key } },
+      { caller: `app:outside:${users.ben.id}` },
+    )
 
     const original = console.error
     console.error = () => undefined
@@ -803,9 +811,23 @@ describe('what a key is for', () => {
     // The same key from a teammate's apiRoute (`staff:<id>`) is never the app's caller's.
     expect(row?.caller.startsWith('staff:')).toBe(false)
 
+    // Only a caller `verifiedCaller` made: an empty part, a separator inside one, or no id is refused.
+    expect(() => api.verifiedCaller('outside', '')).toThrow()
+    expect(() => api.verifiedCaller('outside', 'a:b')).toThrow()
+    expect(() => api.verifiedCaller('out side', 'a')).toThrow()
+
+    expect(String(api.verifiedCaller('outside', users.ada.id, 'rec_1'))).toBe(
+      `outside:${users.ada.id}:rec_1`,
+    )
+
+    // And at runtime, for a caller that only claims to be one: a plain user id is no caller.
+    const plain: unknown = users.ada.id
+
     await expect(
-      api.idempotent(outsideRequest('/x', { key, body: {} }), { caller: ' ' }, async () =>
-        Response.json({}),
+      api.idempotent(
+        outsideRequest('/x', { key, body: {} }),
+        { caller: plain as api.VerifiedCaller },
+        async () => Response.json({}),
       ),
     ).rejects.toThrow()
   })
@@ -911,7 +933,7 @@ describe('a route’s own numbers', () => {
     try {
       const unbounded = api.idempotent(
         outsideRequest('/nan', { body: {} }),
-        { caller: users.ada.id, bodyLimit: Number.NaN },
+        { caller: api.verifiedCaller('outside', users.ada.id), bodyLimit: Number.NaN },
         async () => Response.json({ ok: true }),
       )
 

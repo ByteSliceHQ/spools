@@ -443,17 +443,20 @@ check. Do the checks in this order, each before anything costs more:
 1. **Origins.** Answer browsers only from your front end's origins (CORS is yours), and name
    those origins for the token check below.
 2. **The caller's address**, limited before anything else is looked at: `callerAddress(headers)`
-   reads `X-Forwarded-For` as far as `TRUST_PROXY` (1 to 10 proxies) says. Without it every
-   caller is `UNKNOWN_ADDRESS`, one counter for everyone: then limit at the platform in front
-   (a WAF or the host's firewall) as well.
+   reads `X-Forwarded-For` as far as `TRUST_PROXY` (1 to 10 proxies) says, and is `null` when the
+   address can't be known (`TRUST_PROXY` unset or mistyped). Never count a limit under `null` or
+   any one shared value: it would be one counter for every caller. Skip the address limit and
+   say so in production (and limit at the platform in front, a WAF or the host's firewall), or
+   refuse. `peekLimit(bucket, key, limit)` says how long a key must wait without counting a hit,
+   so an over-limit address is refused before any work.
 3. **The token.** `bearerToken(headers)`, then `verifyToken(token, { authorizedParties })`: the
    user id it was issued to, by the auth adapter's own check (with `clerk()`, locally against
    keys it holds, and offline with `CLERK_JWT_KEY`), or null. Name your front end's origins:
    with none, only a developer's or a test's server takes any token, so a teammate's token from
    the CRM itself never opens your door. `devAuth({ outsiders: [{ id, name, email, token }] })`
    hands out tokens in development.
-4. **A limit per user**: `hitLimit(bucket, userId, { max, windowMs })`, and `consumeLimit` for a
-   quota counted in amounts (uploads, megabytes). Your buckets are counted apart from the
+4. **A limit per user**: `hitLimit(bucket, userId, { max, windowMs })`, `peekLimit` to look
+   without counting, and `consumeLimit` for a quota counted in amounts (uploads, megabytes). Your buckets are counted apart from the
    framework's (as `app:<bucket>`).
 5. **Who they are in your records**: a record of an object of yours whose field holds their user
    id, read with `asSystem`. Make that field `readonly` (written only by your code, with
@@ -465,7 +468,8 @@ check. Do the checks in this order, each before anything costs more:
    included) must be one they may reach by your rules. Answer one that isn't exactly as one that
    doesn't exist.
 8. **Idempotency** for writes an offline front end retries: `idempotent(request, { caller:
-   userId }, work)`. The caller is the verified user id, never anything the request says.
+   verifiedCaller('crew', userId) }, work)`. `idempotent` takes only a caller `verifiedCaller`
+   made from ids you have verified, never anything the request says.
 
 ```ts
 // src/routes/api/crew/notes.ts: crew members leave notes on the jobs they look after.
@@ -479,6 +483,8 @@ import {
   hitLimit,
   idempotent,
   listRecords,
+  peekLimit,
+  verifiedCaller,
   verifyToken,
 } from '@swirls/spools/extensions'
 import { publicRoute } from '@swirls/spools/handlers'
@@ -487,13 +493,21 @@ const ORIGINS = (process.env.CREW_APP_ORIGINS ?? '').split(',')
 const minute = (max: number) => ({ max, windowMs: 60_000 })
 const answer = (error: string, status: number) => Response.json({ error }, { status })
 
+if (process.env.NODE_ENV === 'production' && !process.env.TRUST_PROXY) {
+  console.warn('[crew] TRUST_PROXY is unset: callers are not limited by address here')
+}
+
 export const Route = createFileRoute('/api/crew/notes')({
   server: {
     handlers: {
       POST: publicRoute('crew.notes', async (request) => {
+        // Null when the address can't be known: that limit is then skipped, never shared.
         const address = await callerAddress(request.headers)
-        if (!(await hitLimit('crew:address', address, minute(60))).allowed)
-          return answer('rate_limited', 429)
+        if (address !== null) {
+          if ((await peekLimit('crew:address', address, minute(60))) > 0)
+            return answer('rate_limited', 429)
+          await hitLimit('crew:address', address, minute(60))
+        }
 
         const token = bearerToken(request.headers)
         const userId = token && (await verifyToken(token, { authorizedParties: ORIGINS }))
@@ -507,26 +521,30 @@ export const Route = createFileRoute('/api/crew/notes')({
         )
         if (!crew) return answer('forbidden', 403)
 
-        return idempotent(request, { caller: userId }, async (_request, body) => {
-          const sent = JSON.parse(body) as { job?: unknown; text?: unknown }
-          const job = await asSystem(() =>
-            listRecords({
-              objectKey: 'jobs',
-              where: { id: String(sent.job), crew: crew.id },
-              limit: 1,
-            }),
-          )
-          if (job.length === 0) return answer('not_found', 404)
+        return idempotent(
+          request,
+          { caller: verifiedCaller('crew', userId) },
+          async (_request, body) => {
+            const sent = JSON.parse(body) as { job?: unknown; text?: unknown }
+            const job = await asSystem(() =>
+              listRecords({
+                objectKey: 'jobs',
+                where: { id: String(sent.job), crew: crew.id },
+                limit: 1,
+              }),
+            )
+            if (job.length === 0) return answer('not_found', 404)
 
-          const note = await asSystem(() =>
-            createRecord(
-              'jobNotes',
-              { text: String(sent.text), jobId: String(sent.job), crewId: crew.id },
-              null,
-            ),
-          )
-          return Response.json({ id: note.id, text: note.text }, { status: 201 })
-        })
+            const note = await asSystem(() =>
+              createRecord(
+                'jobNotes',
+                { text: String(sent.text), jobId: String(sent.job), crewId: crew.id },
+                null,
+              ),
+            )
+            return Response.json({ id: note.id, text: note.text }, { status: 201 })
+          },
+        )
       }),
     },
   },
@@ -549,9 +567,12 @@ keepFor?, bodyLimit? }, work)` in your own endpoint, or `apiRoute(name, answer, 
 again, and the body as text; the body is read first, up to `bodyLimit` bytes (1 MB unless it
 says; larger is 413 `too_large`).
 
-- **The caller** must be a verified identity: a user id from `verifyToken` or a session, never
-  anything the request says of itself, or one caller could replay another's answers. Your
-  callers are kept apart from the framework's (`app:<caller>`; teammates are `staff:<id>`).
+- **The caller** is made with `verifiedCaller(namespace, ...verifiedIds)` from identities you
+  have verified (a user id from `verifyToken`, a record of yours found for it), never anything
+  the request says of itself, or one caller could replay another's answers. It refuses an empty
+  part, or one holding `:` or a space, and its type (`VerifiedCaller`) is the only one
+  `idempotent` takes; a string shaped otherwise is refused at runtime too. Your callers are kept
+  apart from the framework's (`app:<caller>`; teammates are `staff:<id>`).
 - A key changes nothing about what your code reaches: it runs exactly as it would without one.
 - The first answer below 500 is kept and given again to every repeat, with
   `Idempotent-Replayed: true`: same status, and, when the Spool has a [vault](adapters.md), the
@@ -590,6 +611,8 @@ on PGlite, and nothing is read and then written.
 
 `hitLimit(bucket, key, { max, windowMs })` counts one for `key` when it is under the limit, in a
 sliding window, and answers `{ allowed: true }` or `{ allowed: false, retryAfter }` (seconds).
+`peekLimit(bucket, key, { max, windowMs })` says how many seconds `key` must wait (0: now) and
+counts nothing.
 `consumeLimit(bucket, key, amount, { max, windowMs })` is a quota counted in amounts in a fixed
 window (a day from midnight UTC, a minute on the minute), taken whole or not at all. Both count
 on the Spool's `RateLimiter`: in this server's memory unless `defineSpool` says

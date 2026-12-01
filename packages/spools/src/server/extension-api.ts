@@ -19,6 +19,7 @@ import * as boundary from './runtime/boundary'
 import type { IdempotentOptions } from './runtime/boundary'
 import { fromHook, Invalid, type ScopeRefused } from './runtime/errors'
 import type { Hit, Limit } from './runtime/rate-limit'
+import { isVerifiedCaller, type VerifiedCaller } from './runtime/verified-caller'
 import * as service from './service'
 import * as signals from './signals'
 import { spool } from './spool'
@@ -416,7 +417,9 @@ export const moduleTables = {
 
 // ── Your own door: callers outside the team (docs/extending.md#building-your-own-door) ──
 
-export { bearerToken, trustedHops, UNKNOWN_ADDRESS } from './callers'
+export { bearerToken, trustedHops } from './callers'
+export { isVerifiedCaller, verifiedCaller } from './runtime/verified-caller'
+export type { VerifiedCaller } from './runtime/verified-caller'
 export type { IdempotentOptions } from './runtime/boundary'
 
 /**
@@ -433,9 +436,9 @@ export const verifyToken = (
 
 /**
  * The address a request came from, trusting as many proxies as `TRUST_PROXY`
- * says, or `UNKNOWN_ADDRESS` (the same for every caller) without it.
+ * says, or null when it can't be known: never count a limit by null.
  */
-export const callerAddress = (headers: Headers): Promise<string> =>
+export const callerAddress = (headers: Headers): Promise<string | null> =>
   runServer(bound('callerAddress', 'free', callers.callerAddress(headers)))
 
 /**
@@ -443,13 +446,14 @@ export const callerAddress = (headers: Headers): Promise<string> =>
  * first answer below 500 again to every repeat of the same request (docs/
  * extending.md#idempotent-requests). The body is read first, up to
  * `bodyLimit` bytes, and `work` is handed a request that carries it again,
- * and the body as text. `caller` must be a verified identity (a user id from
- * `verifyToken`, a session's): never anything the request says of itself. It is
- * kept apart from the framework's own callers (as `app:<caller>`).
+ * and the body as text. `caller` is made with `verifiedCaller` from identities
+ * the app has verified (a user id from `verifyToken`): never anything the
+ * request says of itself. It is kept apart from the framework's own callers
+ * (as `app:<caller>`).
  */
 export const idempotent = (
   request: Request,
-  options: IdempotentOptions,
+  options: Omit<IdempotentOptions, 'caller'> & { readonly caller: VerifiedCaller },
   work: (request: Request, body: string) => Promise<Response>,
 ): Promise<Response> =>
   runServer(
@@ -464,11 +468,15 @@ export const idempotent = (
     ),
   )
 
-/** An app's caller, apart from the framework's: 1 to 300 characters. */
+/** An app's caller, apart from the framework's: only one `verifiedCaller` made, checked at runtime too. */
 const appCaller = (caller: string) =>
-  caller.trim().length > 0 && caller.length <= 300
+  isVerifiedCaller(caller)
     ? Effect.succeed(`app:${caller}`)
-    : Effect.fail(new Invalid({ message: 'Say whose request this is: 1 to 300 characters.' }))
+    : Effect.fail(
+        new Invalid({
+          message: 'Say whose request this is with verifiedCaller(namespace, ...verifiedIds).',
+        }),
+      )
 
 // ── Rate limits for an app's own code (src/server/app-limits.ts) ───────────
 
@@ -482,6 +490,13 @@ export type { Hit, Limit } from './runtime/rate-limit'
  */
 export const hitLimit = (bucket: string, key: string, limit: Limit): Promise<Hit> =>
   runServer(bound('hitLimit', 'free', appLimits.hitLimit(bucket, key, limit)))
+
+/**
+ * Seconds until `key` is under `limit` in your own `bucket` (0: now), counting
+ * nothing: refuse an over-limit caller before doing any work.
+ */
+export const peekLimit = (bucket: string, key: string, limit: Limit): Promise<number> =>
+  runServer(bound('peekLimit', 'free', appLimits.peekLimit(bucket, key, limit)))
 
 /**
  * Counts `amount` against `key` in your own `bucket`, in the fixed window of

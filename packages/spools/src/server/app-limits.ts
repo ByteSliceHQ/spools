@@ -48,3 +48,17 @@ export const consumeLimit = Effect.fn('appLimits.consume')(function* (
   const limiter = yield* RateLimiter
   return yield* limiter.consume(yield* appBucket(bucket, key), key, amount, limit)
 })
+
+/**
+ * Seconds until `key` is under `limit` in its sliding window (0: now), counting
+ * nothing: to refuse an over-limit caller before doing work, and count the hit
+ * with `hitLimit` only once the work is worth it.
+ */
+export const peekLimit = Effect.fn('appLimits.peek')(function* (
+  bucket: string,
+  key: string,
+  limit: Limit,
+) {
+  const limiter = yield* RateLimiter
+  return yield* limiter.wait(yield* appBucket(bucket, key), key, limit)
+})

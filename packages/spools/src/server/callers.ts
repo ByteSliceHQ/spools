@@ -19,9 +19,6 @@ export function bearerToken(headers: Headers): string | null {
   return match?.[1] ?? null
 }
 
-/** What a request's address is when nothing says: every such request is the same address. */
-export const UNKNOWN_ADDRESS = 'unknown'
-
 /** The most proxies `TRUST_PROXY` may say: more is a mistake, not a deployment. */
 const MOST_HOPS = 10
 
@@ -43,13 +40,19 @@ export function trustedHops(raw: string | undefined): number {
 
 /**
  * The address a request came from: from `X-Forwarded-For`, trusting as many
- * proxies as `TRUST_PROXY` says. Without it, nothing tells callers apart, and
- * every request is `UNKNOWN_ADDRESS`: a limit counted by address is then one
- * limit for everyone, so limit by something else (a verified user id) too.
+ * proxies as `TRUST_PROXY` says, or null when it can't be known (`TRUST_PROXY`
+ * unset or mistyped, or no address on the request). Null is never an address
+ * to count by: a limit keyed on one shared value would be one limit for
+ * every caller. Skip the address limit (and say so), or refuse.
  */
 export const callerAddress = Effect.fn('callers.callerAddress')(function* (headers: Headers) {
   const trusted = trustedHops(yield* config.variable('TRUST_PROXY'))
-  return clientIp(headers.get('x-forwarded-for'), undefined, trusted) ?? UNKNOWN_ADDRESS
+
+  if (trusted === 0) {
+    return null
+  }
+
+  return clientIp(headers.get('x-forwarded-for'), undefined, trusted) ?? null
 })
 
 /**

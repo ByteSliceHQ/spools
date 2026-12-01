@@ -48,12 +48,14 @@ no framework concept, but helpers in `@swirls/spools/extensions` an app puts beh
   the auth adapter's optional `tokens` (`clerk()`: checked locally against a keyring, or offline
   with `CLERK_JWT_KEY`; `devAuth({ outsiders })` in development), or null. With no origins named,
   only a developer's or a test's server takes any. **`bearerToken(headers)`** and
-  **`callerAddress(headers)`** (honouring `TRUST_PROXY`, 1 to 10 proxies).
-- **`idempotent(request, { caller, keepFor?, bodyLimit? }, work)`**: a write sent with an
+  **`callerAddress(headers)`** (honouring `TRUST_PROXY`, 1 to 10 proxies; `null` when the address
+  can't be known, so no limit is ever counted under one shared value).
+- **`idempotent(request, { caller, keepFor?, bodyLimit? }, work)`**, whose caller is only a
+  **`verifiedCaller(namespace, ...verifiedIds)`** (a branded type, checked at runtime too): a write sent with an
   `Idempotency-Key` runs once per caller, endpoint and key, across servers; answers sealed by the
   vault, finite bodies kept whole, otherwise withheld. `apiRoute(..., { idempotency: {} })` does
   the same for teammates. New table: `idempotent_requests`.
-- **`hitLimit` and `consumeLimit`** on the new `RateLimiter` port (`memoryRateLimits()` by default,
+- **`hitLimit`, `peekLimit` (how long a key must wait, counting nothing) and `consumeLimit`** on the new `RateLimiter` port (`memoryRateLimits()` by default,
   `storeRateLimits()` in the database, the same on every instance; new table `rate_limit_slots`).
   An app's buckets are kept apart from the framework's; bad numbers are refused.
 - **`sealText`, `openText`, `vaultProblem`**: the vault for an app's own secrets, sealed for an
