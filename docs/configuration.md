@@ -31,6 +31,7 @@ bun run db:push   # with DATABASE_URL set: apply the schema to that database
 | `campaigns`        | no       | Durable email sequences. See [Campaigns](#campaigns).                                                                                                                                                               |
 | `guides`           | no       | Replace, turn off or add the short guides that show people around. See [Guides](guides.md#your-own-guides).                                                                                                         |
 | `assistant`        | no       | How the Ask page presents the assistant. See [The assistant's page](#the-assistants-page).                                                                                                                          |
+| `modules`          | no       | Settings of the Spool's [modules](modules.md), by module name. See [Module settings](#module-settings).                                                                                                             |
 
 ## Access
 
@@ -633,3 +634,20 @@ can do is not set here: that is its tools, in `swirls/assistant.swirls` (see
 | `name`        | What the assistant is called on the page: the box says "Ask <name>". Default `"Assistant"`, up to 40 characters.                                                                                                          |
 | `greeting`    | The line a new chat opens with. Default `"What can I help with?"`.                                                                                                                                                        |
 | `suggestions` | Up to six prompts offered under the box of a new chat. `label` is the button (up to 40 characters); `prompt` is what gets asked when it is pressed. Without any, the page writes four from the first object in `objects`. |
+
+## Module settings
+
+A [module](modules.md) listed in `src/spool.server.ts` may take settings, under its name:
+
+```json
+"modules": {
+  "approvals": { "object": "deals" }
+}
+```
+
+Each module checks its own with its schema when the server starts and when `bun run crm:gen`
+runs, and `crm.config.schema.json` describes them for your editor. Settings for a module
+the Spool doesn't list are refused. A module's objects, fields, roles and guides are not
+written here: they come with the module, and become part of the config this page describes.
+To change one, define it here too and name it in `overrides` in `src/spool.server.ts`
+([How the parts are put together](modules.md#how-the-parts-are-put-together)).

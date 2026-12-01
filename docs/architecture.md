@@ -38,6 +38,11 @@ a new version number.
 | `src/api/**`                                        | The handlers behind `/api/*`                                                                                                                   |
 | `src/cli/**`                                        | The `spools` command                                                                                                                           |
 
+Feature sets that plug in from outside the app are [modules](modules.md): `modules` in
+`defineSpool` lists them, and `src/spool.ui.ts` their browser halves. Each brings config,
+code, private tables, settings, panels and pages, and is put together with the app's when
+the Spool is defined (`src/crm/compose.ts`): in order, refusing anything two of them define.
+
 If you need something the extension points don't cover, open an issue: the aim is
 that nobody has to patch the framework.
 
@@ -90,6 +95,11 @@ one of your own files.
   check a bearer token.
 - **Your code stays plain TypeScript.** Hooks and handlers in
   `src/app/extensions.ts` return promises, and the browser never loads Effect.
+- **Modules are put together before anything runs.** `defineSpool` merges each
+  module's part of the config into the app's and checks the whole against the
+  contract, composes their hooks (modules in order, then the app) and refuses
+  clashes. Everything after (`service.ts`, the registries, the store, `spools gen`)
+  sees one config and one set of extensions, as with no modules.
 
 All of the framework's server code is written with Effect. The few files that stay
 plain TypeScript (the Spool itself, the start-up code, the pure SQL compiler) are
@@ -199,6 +209,9 @@ belongs to the scope of each scoped record it joins. These system tables are alw
 | `marketing_sites`    | What the last check of the business's website found, and what the assistant learned from it. See [Marketing](marketing.md) |
 | `marketing_posts`    | Social posts: drafts, the ones waiting for their time, and what went out                                                   |
 | `marketing_ads`      | Each ad campaign's results as last read from its network                                                                   |
+
+A [module](modules.md#private-tables) may keep tables of its own, named after it
+(`approvals_decisions`). Like an adapter's, they are not CRM objects.
 
 All tables have row-level security enabled with no policies. The app connects as a
 privileged role, which bypasses RLS. Supabase's Data API roles get nothing.

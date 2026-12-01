@@ -17,6 +17,10 @@ export default defineExtensions({
 
 The full contract, with types, is [`packages/spools/src/crm/extensions.ts`](../packages/spools/src/crm/extensions.ts).
 
+A feature set others could use too (its objects, its code, its own tables, panels and pages)
+is better written as a [module](modules.md): a package any Spool lists in `modules`, whose
+hooks run before yours and whose clashes with yours are refused instead of silently won.
+
 ## Handlers: run your own code from a button or automation
 
 ```ts
@@ -55,7 +59,8 @@ hooks: {
 ```
 
 Available hooks: `beforeCreate`, `afterCreate`, `beforeUpdate`, `afterUpdate`,
-`afterDelete`. `beforeUpdate` and `afterUpdate` receive the `previous` record.
+`afterDelete`. With [modules](modules.md#hooks-compose), each module's hooks run first, in
+the order they are listed, and yours last. `beforeUpdate` and `afterUpdate` receive the `previous` record.
 Values returned from a `before*` hook are still validated against the config.
 A [`relations`](configuration.md#many-related-records) field arrives in `values`
 as `<field>Ids` (a list, or `{ add, remove }`), and on `record` and `previous`
