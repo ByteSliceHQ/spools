@@ -4,6 +4,7 @@ import {
   looseConfig,
   moduleNameClashes,
   Overrides,
+  portalRouteProblems,
   readLoose,
   routeClashes,
   tableClashes,
@@ -78,7 +79,7 @@ export type SpoolOptions<Modules extends readonly SpoolModule[] = readonly Spool
    * "objects.<key>", "objects.<key>.fields.<field>", "roles.<key>",
    * "guides.<key>", "handlers.<name>", "runTargets.<kind>", "integrations.<id>",
    * "marketing.posts.<key>", "marketing.ads.<key>", "email", "roles", "scopes",
-   * "files.location". Anything else the app and a module both define is refused.
+   * "files.location", "portals.<key>". Anything else the app and a module both define is refused.
    */
   overrides?: readonly OverridePath<Modules[number]>[]
 }
@@ -159,7 +160,7 @@ export function defineSpool<const Modules extends readonly SpoolModule[] = reado
 
   if (portals.length > 0 && !made.auth.tokens) {
     throw new Error(
-      `crm.config.json has portals (${portals.join(', ')}), whose members send their own sign-in token, and the auth adapter "${made.auth.label}" can't check one. Use an auth adapter that can (clerk(), or devAuth() in development), or take "portals" out of the config.`,
+      `The config has portals (${portals.join(', ')}), from crm.config.json or a module, whose members send their own sign-in token, and the auth adapter "${made.auth.label}" can't check one. Use an auth adapter that can (clerk(), or devAuth() in development), or take "portals" out of the config.`,
     )
   }
 
@@ -278,7 +279,10 @@ function compose(
 
   const parsed = crmConfigSchema.parse(config.config)
 
-  const routes = routeClashes(modules, Object.keys(parsed.objects))
+  const routes = [
+    ...routeClashes(modules, Object.keys(parsed.objects)),
+    ...portalRouteProblems(modules, Object.keys(parsed.portals ?? {})),
+  ]
 
   if (routes.length > 0) {
     throw new ModuleConflict(routes)

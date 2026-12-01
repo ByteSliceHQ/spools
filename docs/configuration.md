@@ -660,4 +660,5 @@ you write with `portalRoute`. Deny by default: an object or a field it doesn't n
 there for them. The keys (`label`, `members`, `role`, `objects` with `read`, `create`,
 `update`, `allowEncrypted` and `files`, and `limits`), what `crm:gen` checks, and the
 `PORTAL_<KEY>_ORIGINS` variable are in [Portals](portals.md#set-one-up). A portal's config
-never reaches the browser.
+never reaches the browser. A [module](modules.md#a-module-that-ships-a-portal) may bring a
+portal with it.

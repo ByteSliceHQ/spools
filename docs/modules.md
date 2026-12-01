@@ -7,14 +7,14 @@ framework never learns a module's nouns.
 
 A module can bring:
 
-| Part                | What it is                                                                                                                |
-| ------------------- | ------------------------------------------------------------------------------------------------------------------------- |
-| Config              | Objects of its own (with fields, views, actions), fields and actions on objects others define, roles, guides, automations |
-| Server code         | Hooks, handlers, run-target kinds, integrations, marketing networks, an email transport, a role or scope source           |
-| Private tables      | Tables that are not CRM objects: no page, no search, not reachable by the assistant                                       |
-| Settings            | `modules.<name>` in `crm.config.json`, checked with the module's own schema                                               |
-| Browser half        | Panels on record pages and Home, and links in the sidebar                                                                 |
-| Pages and endpoints | Route options and handlers the app mounts with a small route file each, as it does the framework's                        |
+| Part                | What it is                                                                                                                                       |
+| ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Config              | Objects of its own (with fields, views, actions), fields and actions on objects others define, roles, guides, automations, [portals](portals.md) |
+| Server code         | Hooks, handlers, run-target kinds, integrations, marketing networks, an email transport, a role or scope source                                  |
+| Private tables      | Tables that are not CRM objects: no page, no search, not reachable by the assistant                                                              |
+| Settings            | `modules.<name>` in `crm.config.json`, checked with the module's own schema                                                                      |
+| Browser half        | Panels on record pages and Home, and links in the sidebar                                                                                        |
+| Pages and endpoints | Route options and handlers the app mounts with a small route file each, as it does the framework's                                               |
 
 The example used on this page is [`examples/modules/approvals`](../examples/modules/approvals):
 records of an object the app chooses are sent for approval, and someone approves or rejects
@@ -121,6 +121,7 @@ does the same, so the schema and the server always agree.
   | `objects.<key>`                                                     | The module's object: the app's keys over the module's, fields by key |
   | `objects.<key>.fields.<field>`                                      | A field a module adds to the app's object: the module's is left out  |
   | `roles.<key>`, `guides.<key>`                                       | The module's role or guide                                           |
+  | `portals.<key>`                                                     | The module's portal, whole: who may reach what is never merged       |
   | `handlers.<name>`, `runTargets.<kind>`, `integrations.<id>`         | The module's code of that name                                       |
   | `marketing.posts.<key>`, `marketing.ads.<key>`                      | The module's network                                                 |
   | `email`, `roles`, `scopes`, `files.location`, `marketing.canManage` | The module's                                                         |
@@ -146,7 +147,57 @@ Every contributor's hooks run, modules in the order listed, then the app's.
 
 The rules for record scopes and for work bound to one record are the same for a module's hooks
 as for the app's ([Hooks and record scopes](extending.md#hooks-and-record-scopes)): they run with
-the access of whoever caused the change.
+the access of whoever caused the change. So do the rules for [portals](portals.md#what-your-code-reaches):
+a module's hook set off by a portal member's change reads what that member could, and reaches
+further only through `asSystem`.
+
+## A module that ships a portal
+
+A module is how a portal is shipped: the roster, the portal and the endpoints that serve it go
+together. A module's part of the config may have `portals`, checked with the rest of the composed
+config, so a portal may read the app's objects as well as the module's. A portal key is defined
+once: the app and a module, or two modules, defining the same one are refused by name, and the
+app replaces a module's whole with `overrides: ['portals.<key>']`.
+
+```ts
+export const crewDesk = defineModule({
+  name: 'crewDesk',
+  label: 'Crew desk',
+  tables: [Visits],
+  config: {
+    objects: { deskCrews: {/* name, login, active */} },
+    extend: { jobs: { fields: { deskCrew: { type: 'relation', to: 'deskCrews' } } } },
+    portals: {
+      crewDesk: {
+        label: 'Crew desk',
+        members: { object: 'deskCrews', login: 'login', active: 'active', name: 'name' },
+        objects: { jobs: { read: ['title', 'stage', 'deskCrew'], update: ['stage'] } },
+      },
+    },
+  },
+  routes: [
+    {
+      kind: 'endpoint',
+      path: '/api/crew-desk/visits',
+      file: 'src/routes/api/crew-desk/visits.ts',
+      from: '@acme/crew-desk/api',
+      export: 'crewDeskVisits',
+      portal: 'crewDesk', // made with portalRoute('crewDesk', ...)
+    },
+  ],
+})
+```
+
+A route claim's `portal` says which portal an endpoint serves: only an endpoint may say one, the
+composed config must have it, and `spools modules` shows it beside the route file. The app still
+sets `PORTAL_<KEY>_ORIGINS` and links each person to a roster record.
+
+A member's program may use the module's private tables (`moduleTables`): they are the module's
+own bookkeeping, never CRM records, so the portal's field allowlist doesn't apply to them, and
+what the module hands a member from them is the module's to decide. Everything else a member's
+program reaches is held to the portal's fields, in the module's routes and hooks alike.
+`packages/spools/tests/fixtures/crew-desk.module.ts` is a whole one, and
+`tests/integration/portal-modules.test.ts` runs it.
 
 ## Write a module
 

@@ -29,6 +29,9 @@ import type { AnyTable } from './table'
  * - nothing is deleted, and every other table (the timeline, tasks, notes,
  *   connected accounts, ...) is refused. A links table reads as empty: a portal
  *   reaches no `relations` field.
+ * - a private table of a module the Spool uses (`moduleTable`) is the
+ *   module's own bookkeeping, never CRM records: every method reaches it as
+ *   it was given, for a member too (`isModuleTable`).
  *
  * Anything else is a `ScopeRefused` marked `portal` (runtime/errors.ts). The framework's own bookkeeping lifts it
  * with `portalBookkeeping`, and an app's route with `asSystem` (both in
@@ -45,7 +48,7 @@ export const PORTAL_DECISIONS = {
   insert: "an object the portal creates, setting only `create`'s columns",
   update:
     "an object the portal updates, changing only `update`'s columns, picked by readable columns",
-  remove: 'refused: a member deletes nothing',
+  remove: "refused: a member deletes nothing (but a module's own table's rows)",
   refreshDates: 'refused: bookkeeping only',
   transaction: 'passes: the member set outside it is still set inside it',
   lock: 'an object the portal reads or writes, picked by readable columns',
@@ -266,14 +269,27 @@ const unwritable = (allowed: ReadonlySet<string>, values: RawChanges) =>
     ([column, value]) => value !== undefined && !allowed.has(column),
   )?.[0] ?? null
 
-/** Runs `checked` for a portal member, and the store as it is for everyone else. */
+/**
+ * Whether a table is a private table of a module this Spool uses
+ * (docs/modules.md#private-tables). A member's program reaches those as the
+ * module's own code wrote it to: they are the module's bookkeeping, never CRM
+ * records, and no field of a CRM object is in one unless the module put it
+ * there. What the module hands a member from them is the module's to decide.
+ */
+const isModuleTable = (table: AnyTable): boolean =>
+  globalThis.spoolsSpool?.installed.some((module) => module.tables.some((own) => own === table)) ??
+  false
+
+/** Runs `checked` for a portal member, and the store as it is for everyone else and for a module's own tables. */
 const forMember =
-  <Args extends unknown[], A, E>(
+  <Args extends [AnyTable, ...unknown[]], A, E>(
     plain: (...args: Args) => Effect.Effect<A, E>,
     checked: (member: PortalMember, ...args: Args) => Effect.Effect<A, E>,
   ) =>
   (...args: Args): Effect.Effect<A, E> =>
-    Effect.flatMap(CurrentPortal, (member) => (member ? checked(member, ...args) : plain(...args)))
+    Effect.flatMap(CurrentPortal, (member) =>
+      member && !isModuleTable(args[0]) ? checked(member, ...args) : plain(...args),
+    )
 
 const reading = (member: PortalMember, table: AnyTable, query: AnyQuery = {}) => {
   const reach = reachOf(member, table)

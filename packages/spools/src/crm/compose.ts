@@ -58,6 +58,7 @@ export const looseConfig = z.looseObject({
   guides: z.record(z.string(), z.unknown()).optional(),
   automations: z.array(z.unknown()).optional(),
   modules: z.record(z.string(), z.json()).optional(),
+  portals: z.record(z.string(), z.unknown()).optional(),
 })
 
 export type LooseConfig = z.output<typeof looseConfig>
@@ -168,6 +169,7 @@ export function composeConfig(
   const objects = new Map<string, Owned<LooseObject>>()
   const roles = new Map<string, Owned<unknown>>()
   const guides = new Map<string, Owned<unknown>>()
+  const portals = new Map<string, Owned<unknown>>()
 
   const contributors = modules.map(({ name, config }) => ({
     who: { kind: 'module', name } satisfies Contributor,
@@ -185,6 +187,7 @@ export function composeConfig(
     addKeyed(objects, config.objects, who, (key) => `objects.${key}`, overrides, problems)
     addKeyed(roles, config.roles, who, (key) => `roles.${key}`, overrides, problems)
     addKeyed(guides, config.guides, who, (key) => `guides.${key}`, overrides, problems)
+    addKeyed(portals, config.portals, who, (key) => `portals.${key}`, overrides, problems)
   }
 
   const appObjects = Object.fromEntries(
@@ -194,6 +197,8 @@ export function composeConfig(
   addKeyed(objects, appObjects, APP, (key) => `objects.${key}`, overrides, problems, overObject)
   addKeyed(roles, app.roles, APP, (key) => `roles.${key}`, overrides, problems)
   addKeyed(guides, app.guides, APP, (key) => `guides.${key}`, overrides, problems)
+  // A portal the app overrides is the app's, whole: who may reach what is not merged key by key.
+  addKeyed(portals, app.portals, APP, (key) => `portals.${key}`, overrides, problems)
 
   // Who each field and action of each object is from, before modules add to them.
   const fieldOwners = new Map<string, Contributor>()
@@ -254,7 +259,7 @@ export function composeConfig(
     }
   }
 
-  const { modules: _settings, extend: _extend, roles: _roles, ...rest } = app
+  const { modules: _settings, extend: _extend, roles: _roles, portals: _portals, ...rest } = app
 
   const values = <V>(map: Map<string, Owned<V>>) =>
     Object.fromEntries([...map].map(([key, { value }]) => [key, value]))
@@ -267,6 +272,10 @@ export function composeConfig(
       ...contributors.flatMap((contributor) => contributor.config.automations ?? []),
       ...(app.automations ?? []),
     ],
+  }
+
+  if (portals.size > 0) {
+    config.portals = values(portals)
   }
 
   // No roles at all is not the same as none: without the key there is no Team page.
@@ -613,6 +622,36 @@ export function routeClashes(
   }
 
   return problems
+}
+
+/**
+ * Module endpoints that say they serve a portal: only an endpoint can, and
+ * the composed config must have that portal (a module's own, another's, or
+ * the app's).
+ */
+export function portalRouteProblems(
+  modules: readonly { name: string; routes: readonly RouteClaim[] }[],
+  portalKeys: readonly string[],
+): string[] {
+  return modules.flatMap(({ name, routes }) =>
+    routes.flatMap((route) => {
+      if (route.portal === undefined) {
+        return []
+      }
+
+      if (route.kind !== 'endpoint') {
+        return [
+          `module "${name}" says its page at ${route.path} serves the portal "${route.portal}": only an endpoint (portalRoute) can`,
+        ]
+      }
+
+      return portalKeys.includes(route.portal)
+        ? []
+        : [
+            `module "${name}" has an endpoint at ${route.path} for the portal "${route.portal}", which the config doesn't have (portals.${route.portal})`,
+          ]
+    }),
+  )
 }
 
 /** The modules a Spool was given, checked for the same name twice. */

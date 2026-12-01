@@ -11,6 +11,10 @@ A portal member is never a teammate. They are not on the access list, they open 
 and they are not on the Team page. Who they are is one record of an object you choose (the
 portal's roster), and that is the name the timeline gives them.
 
+A portal can be written into your own config, as below, or come with a
+[module](modules.md#a-module-that-ships-a-portal) that ships the roster, the portal and its
+endpoints together.
+
 ## Set one up
 
 ### 1. Say what the portal reaches
@@ -152,7 +156,14 @@ those call through `@swirls/spools/extensions` or the store itself:
 - **Everything else** is refused: other objects, the timeline, tasks, notes, the team, connected
   accounts, folders, actions. Of `@swirls/spools/extensions`, `getRecord`, `listRecords`,
   `countMatching`, `createRecord`, `updateRecord` and the three file functions below work for a
-  member; the rest are refused.
+  member, and so does `moduleTables`; the rest are refused.
+- **A module's private tables** (`moduleTables`, [Modules](modules.md#private-tables)) are open
+  to a member's program, unnarrowed: they are a module's own bookkeeping (the visits a crew
+  logged, the decisions taken), never CRM records, and hold no CRM field unless the module put
+  one there. What a module hands a member from them is the module's to decide, as what your
+  route sends is yours. Only the tables of modules the Spool uses are reachable this way.
+- **Hooks of every contributor** (your app's and each module's, composed) keep the member's
+  reach in the same way.
 - **The timeline** names the member. A change they make is theirs, whatever actor your code
   passes: `createdBy` and the timeline's `actorId` are `portal:<portal>:<member id>`, and its
   name the roster record's.

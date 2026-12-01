@@ -79,9 +79,11 @@ type About =
 
 /**
  * What a portal member's request may reach of these functions (docs/portals.md):
- * records, through the portal's fields (store/portal.ts). The rest reach
- * the team, credentials, the timeline, tasks, notes, folders or actions, which
- * are no portal's, and are refused until the code says `asSystem`.
+ * records, through the portal's fields (store/portal.ts), and a module's own
+ * private tables, which are its bookkeeping and never CRM records
+ * (`moduleTables`: a module ships a portal with the tables its routes keep). The
+ * rest reach the team, credentials, the timeline, tasks, notes, folders or
+ * actions, which are no portal's, and are refused until the code says `asSystem`.
  */
 const OPEN_TO_PORTALS = new Set([
   'getRecord',
@@ -92,6 +94,12 @@ const OPEN_TO_PORTALS = new Set([
   'startPortalUpload',
   'finishPortalUpload',
   'portalFileLink',
+  'moduleTables.find',
+  'moduleTables.first',
+  'moduleTables.count',
+  'moduleTables.insert',
+  'moduleTables.update',
+  'moduleTables.remove',
 ])
 
 const bound = <A, E>(

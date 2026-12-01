@@ -37,6 +37,11 @@ part of the CRM's records through a front end of your own, with their own sign-i
   in `@swirls/spools/extensions`), into a record's folder the portal names, with a declared
   content type and size cap. `FileStore.startUpload` takes an optional `contentType`; the S3
   blobs pass it to the upload.
+- **Modules can ship portals.** A module's config may have `portals` (checked with the
+  composed config; a key defined twice is refused by name, and the app replaces a module's
+  with `overrides: ['portals.<key>']`), and a route claim's `portal` says which portal an
+  endpoint serves. A member's program may use the module's private tables
+  (`moduleTables`), which are its bookkeeping, never CRM records.
 
 **What existing apps must do.** Every Spool gains one system table, `idempotent_requests`,
 whether or not it has portals: run `bun run crm:gen`, then `bun run db:push` or plan a

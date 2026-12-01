@@ -239,13 +239,30 @@ const ELSEWHERE = [
   'asSystem',
   'runServer',
   'filesConfigured',
+  // A module's private tables: open to a member's program, as the module's own bookkeeping,
+  // never CRM records (docs/portals.md). Tried in portal-modules.test.ts, on a module that has one.
+  'moduleTables.find',
+  'moduleTables.first',
+  'moduleTables.count',
+  'moduleTables.insert',
+  'moduleTables.update',
+  'moduleTables.remove',
 ]
 
 describe('every extension-api function', () => {
   test('is classified for portals', () => {
-    const exported = Object.entries(api)
-      .filter(([, value]) => typeof value === 'function')
-      .map(([name]) => name)
+    // A function, or each function of an object of them (`moduleTables.find`).
+    const exported = Object.entries(api).flatMap(([name, value]): string[] => {
+      if (typeof value === 'function') {
+        return [name]
+      }
+
+      return value !== null && typeof value === 'object'
+        ? Object.entries(value)
+            .filter(([, member]) => typeof member === 'function')
+            .map(([member]) => `${name}.${member}`)
+        : []
+    })
 
     const known = new Set([...Object.keys(READS), ...Object.keys(REFUSED), ...ELSEWHERE])
     expect(exported.filter((name) => !known.has(name))).toEqual([])
