@@ -238,6 +238,8 @@ const REFUSED: Record<string, Probe> = {
 
 /** Writes, files and helpers: tried in their own tests. */
 const ELSEWHERE = [
+  'hitLimit',
+  'consumeLimit',
   'createRecord',
   'updateRecord',
   'startPortalUpload',

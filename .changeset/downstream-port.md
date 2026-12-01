@@ -39,3 +39,6 @@ What an app ported onto modules and portals had to work around, closed in the fr
 - **`writeKeptFields`** in `@swirls/spools/extensions` writes server-owned (`readonly`) fields
   with no timeline line, hooks or automations, as the server, held, with an optional
   compare-and-set (`when`). Any other field is refused.
+- **`hitLimit` and `consumeLimit`** in `@swirls/spools/extensions` count an app's own limits on
+  the Spool's `RateLimiter`, apart from the framework's buckets, in a portal member's request or
+  anywhere else.

@@ -4,6 +4,7 @@ import type { ModuleTable } from '../crm/modules'
 import { SYSTEM_ACCESS } from '../crm/scopes'
 import type { RunContext, RunResult } from './actions'
 import * as actions from './actions'
+import * as appLimits from './app-limits'
 import * as appVault from './app-vault'
 import * as files from './files'
 import * as integrations from './integrations'
@@ -20,6 +21,7 @@ import {
 } from './runtime/access'
 import { type AppServices, filesProblems, runServer } from './runtime/app'
 import { Invalid, portalRefused, type ScopeRefused } from './runtime/errors'
+import type { Hit, Limit } from './runtime/rate-limit'
 import * as service from './service'
 import * as signals from './signals'
 import { spool } from './spool'
@@ -109,6 +111,9 @@ const OPEN_TO_PORTALS = new Set([
   'portalFileLink',
   'listPortalFiles',
   'readPortalFile',
+  // An app's own counters, apart from the framework's (app-limits.ts).
+  'hitLimit',
+  'consumeLimit',
   // Says nothing of a key the member can't read (signals.ts `changedSinceFor`).
   'changedSince',
   'moduleTables.find',
@@ -486,6 +491,32 @@ export const portalFileLink = (file: {
   folder: string
   fileId: string
 }) => runServer(bound('portalFileLink', 'free', portals.portalFileLink(file)))
+
+// ── Rate limits for an app's own code (src/server/app-limits.ts) ───────────
+
+export type { Hit, Limit } from './runtime/rate-limit'
+
+/**
+ * Counts one for `key` in your own `bucket` when it is under `limit`
+ * (`{ max, windowMs }`). `{ allowed: false, retryAfter }` (seconds) when it
+ * isn't. Counted apart from the framework's limits, by the Spool's
+ * `RateLimiter`. Open in a portal member's request too.
+ */
+export const hitLimit = (bucket: string, key: string, limit: Limit): Promise<Hit> =>
+  runServer(bound('hitLimit', 'free', appLimits.hitLimit(bucket, key, limit)))
+
+/**
+ * Counts `amount` against `key` in your own `bucket`, in the fixed window of
+ * `limit.windowMs` now is in, when all of it fits under `limit.max`; nothing
+ * when it doesn't.
+ */
+export const consumeLimit = (
+  bucket: string,
+  key: string,
+  amount: number,
+  limit: Limit,
+): Promise<Hit> =>
+  runServer(bound('consumeLimit', 'free', appLimits.consumeLimit(bucket, key, amount, limit)))
 
 // ── Kept fields (src/server/kept.ts) ───────────────────────────────────────
 

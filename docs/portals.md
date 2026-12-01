@@ -484,6 +484,29 @@ many slots as its limit, each taken by a change that checks and changes in one s
 than the limit go through in any window however many instances race; it relies on the
 instances' clocks agreeing to within a second or so. See [Adapters](adapters.md#rate-limits).
 
+### Your own limits
+
+Your code counts its own limits on the same limiter, in a member's route or anywhere else:
+
+```ts
+import { consumeLimit, hitLimit } from '@swirls/spools/extensions'
+
+// Ten questions a minute for each member:
+const hit = await hitLimit('ask', member.id, { max: 10, windowMs: 60_000 })
+if (!hit.allowed)
+  return Response.json(
+    { error: 'slow_down' },
+    { status: 429, headers: { 'retry-after': String(hit.retryAfter) } },
+  )
+
+// A daily quota counted in amounts, taken whole or not at all:
+await consumeLimit('aiTokens', member.id, used, { max: 200_000, windowMs: 86_400_000 })
+```
+
+Your buckets are counted apart from the framework's (as `app:<bucket>`), so none of them adds to or
+empties a portal's own limits, whatever it is called. A bucket or key is 1 to 200 characters, and
+an amount, `max` or `windowMs` that isn't a whole number above 0 is refused.
+
 ## Tests
 
 `@swirls/spools/testing` has stand-ins, so your tests need no sign-in provider:
