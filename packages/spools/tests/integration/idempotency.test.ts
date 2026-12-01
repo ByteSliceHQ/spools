@@ -497,7 +497,17 @@ describe('copies racing from several servers', () => {
       expect(pending[0]?.status).toBe(0)
 
       newWork.open()
-      expect(statusesOf(await racing)).toEqual(oneRan)
+
+      // One copy ran it; every other was told it was running, or (arriving after it was done, on a
+      // slow machine) given its answer again. None ran it a second time.
+      const answers = (await racing).flatMap((exit) =>
+        Exit.isSuccess(exit)
+          ? [exit.value.headers.get('idempotent-replayed') ? 'replayed' : exit.value.status]
+          : ['failed'],
+      )
+
+      expect(answers.filter((answer) => answer === 201)).toHaveLength(1)
+      expect(answers.every((answer) => [201, 409, 'replayed'].includes(answer))).toBe(true)
       expect(ran).toBe(1)
 
       const [row] = await db.find(IdempotentRequest, { where: { key: claim.key } })
