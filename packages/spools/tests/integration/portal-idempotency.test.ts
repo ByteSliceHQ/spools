@@ -1,0 +1,296 @@
+import { beforeEach, describe, expect, test } from 'bun:test'
+
+import { Effect } from 'effect'
+
+import { apiRoute, portalRoute } from '../../src/server/handlers'
+import { PENDING_MS, replayable } from '../../src/server/idempotency'
+import { Vault } from '../../src/server/runtime/vault'
+import { IdempotentRequest } from '../../src/server/store/tables'
+import { db, run } from '../../src/testing/run'
+import { crewRequest, installWorld, portalWorld, SIGNED_IN_AS, tokens, users } from './portal-world'
+
+// A write sent with an Idempotency-Key runs once: the first answer below 500 is
+// given again, a key used for another body is refused, a copy that arrives
+// while the first runs is told to wait, and a failure lets the key go.
+
+portalWorld()
+
+let runs = 0
+let answer: () => Response | Promise<Response> = () => Response.json({ ok: true })
+
+const write = portalRoute('crew', 'test.write', async ({ body }) => {
+  runs++
+  const response = await answer()
+  return response.status === 299 ? Response.json({ echo: JSON.parse(body) }) : response
+})
+
+const send = (
+  key: string | undefined,
+  body: unknown = { note: 'hi' },
+  token: string = tokens.cara,
+) => write({ request: crewRequest('/api/crew/log', { token, key, body }), params: {} })
+
+let keys = 0
+const freshKey = () => `key-${Date.now()}-${++keys}`
+
+beforeEach(async () => {
+  runs = 0
+  answer = () => Response.json({ ok: true, at: runs }, { status: 201 })
+  await installWorld()
+})
+
+describe('a key', () => {
+  test('runs the write once, and gives the first answer again with Idempotent-Replayed', async () => {
+    const key = freshKey()
+    const first = await send(key)
+    expect(first.status).toBe(201)
+    expect(first.headers.get('idempotent-replayed')).toBeNull()
+    expect(await first.json()).toEqual({ ok: true, at: 1 })
+
+    const again = await send(key)
+    expect(again.status).toBe(201)
+    expect(again.headers.get('idempotent-replayed')).toBe('true')
+    expect(again.headers.get('cache-control')).toBe('no-store')
+    expect(await again.json()).toEqual({ ok: true, at: 1 })
+    expect(runs).toBe(1)
+  })
+
+  test('without a key a write simply runs each time', async () => {
+    await send(undefined)
+    await send(undefined)
+    expect(runs).toBe(2)
+  })
+
+  test('used for another body is 409 key_reused', async () => {
+    const key = freshKey()
+    await send(key, { note: 'one' })
+    const other = await send(key, { note: 'two' })
+    expect(other.status).toBe(409)
+    expect(await other.json()).toEqual({ error: 'key_reused' })
+    expect(runs).toBe(1)
+  })
+
+  test('belongs to its member: another member’s same key is theirs to use', async () => {
+    const key = freshKey()
+    await send(key)
+    const eve = await send(key, { note: 'hi' }, tokens.eve)
+    expect(eve.headers.get('idempotent-replayed')).toBeNull()
+    expect(runs).toBe(2)
+  })
+
+  test('that is not one is 400', async () => {
+    const response = await send('short')
+    expect(response.status).toBe(400)
+    expect(await response.json()).toEqual({ error: 'invalid_idempotency_key' })
+    expect(runs).toBe(0)
+  })
+
+  test('a copy that arrives while the first is still running is 409 in_progress with Retry-After', async () => {
+    const key = freshKey()
+    let release: () => void = () => undefined
+
+    const held = new Promise<void>((resolve) => {
+      release = resolve
+    })
+
+    answer = async () => {
+      await held
+      return Response.json({ ok: true }, { status: 201 })
+    }
+
+    const first = send(key)
+    // Let the first claim the key and start.
+    await Bun.sleep(50)
+    const second = await send(key)
+    expect(second.status).toBe(409)
+    expect(second.headers.get('retry-after')).toBe('2')
+    expect(await second.json()).toEqual({ error: 'in_progress' })
+
+    release()
+    expect((await first).status).toBe(201)
+    expect((await send(key)).headers.get('idempotent-replayed')).toBe('true')
+    expect(runs).toBe(1)
+  })
+
+  test('two claims at once: exactly one runs', async () => {
+    const key = freshKey()
+
+    answer = async () => {
+      await Bun.sleep(30)
+      return Response.json({ ok: true }, { status: 201 })
+    }
+
+    const answers = await Promise.all([send(key), send(key), send(key)])
+    expect(answers.map((r) => r.status).toSorted()).toEqual([201, 409, 409])
+    expect(runs).toBe(1)
+  })
+
+  test('two servers claiming at once: the database lets one in (the claim is the insert)', async () => {
+    const claim = {
+      caller: 'portal:crew:race',
+      endpoint: 'POST /race',
+      key: freshKey(),
+      body: '{}',
+    }
+
+    let ran = 0
+
+    const work = Effect.sync(() => {
+      ran++
+      return Response.json({ ok: true })
+    }).pipe(Effect.delay('20 millis'))
+
+    // Two programs, as two servers' requests would be, against the one table.
+    const answers = await Promise.all([run(replayable(claim, work)), run(replayable(claim, work))])
+    expect(answers.map((r) => r.status).toSorted()).toEqual([200, 409])
+    expect(ran).toBe(1)
+  })
+
+  test('a request that fails with 500 or throws lets the key go, so the retry runs', async () => {
+    const key = freshKey()
+    answer = () => Response.json({ error: 'down' }, { status: 503 })
+    expect((await send(key)).status).toBe(503)
+
+    const original = console.error
+    console.error = () => undefined
+
+    try {
+      answer = () => {
+        throw new Error('boom')
+      }
+
+      expect((await send(key)).status).toBe(500)
+    } finally {
+      console.error = original
+    }
+
+    answer = () => Response.json({ ok: true }, { status: 201 })
+    const retried = await send(key)
+    expect(retried.status).toBe(201)
+    expect(retried.headers.get('idempotent-replayed')).toBeNull()
+    expect(runs).toBe(3)
+  })
+
+  test('a 4xx answer is kept like any other', async () => {
+    const key = freshKey()
+    answer = () => Response.json({ error: 'invalid' }, { status: 400 })
+    await send(key)
+    const again = await send(key)
+    expect(again.status).toBe(400)
+    expect(again.headers.get('idempotent-replayed')).toBe('true')
+    expect(runs).toBe(1)
+  })
+
+  test('a claim left behind by a server that stopped is taken over after a minute', async () => {
+    const key = freshKey()
+    const caller = 'portal:crew:'
+
+    await db.insert(IdempotentRequest, {
+      caller: `${caller}${(await import('./portal-world')).ids.cara}`,
+      endpoint: 'POST /api/crew/log',
+      key,
+      fingerprint: 'left-behind',
+      status: 0,
+      expiresAt: new Date(Date.now() + 86_400_000),
+      createdAt: new Date(Date.now() - PENDING_MS - 1000),
+    })
+
+    const response = await send(key)
+    expect(response.status).toBe(201)
+    expect(runs).toBe(1)
+    expect((await send(key)).headers.get('idempotent-replayed')).toBe('true')
+  })
+
+  test('an answer past keeping is not given again: the key runs anew, and old answers are swept', async () => {
+    const key = freshKey()
+    const { ids } = await import('./portal-world')
+    const caller = `portal:crew:${ids.cara}`
+
+    await db.insert(IdempotentRequest, {
+      caller,
+      endpoint: 'POST /api/crew/log',
+      key,
+      fingerprint: 'old',
+      status: 201,
+      answer: '{"old":true}',
+      expiresAt: new Date(Date.now() - 1000),
+    })
+
+    await db.insert(IdempotentRequest, {
+      caller,
+      endpoint: 'POST /api/crew/other',
+      key: freshKey(),
+      fingerprint: 'old',
+      status: 201,
+      expiresAt: new Date(Date.now() - 1000),
+    })
+
+    const response = await send(key)
+    expect(await response.json()).toEqual({ ok: true, at: 1 })
+
+    const left = await db.find(IdempotentRequest, { where: { caller } })
+    expect(left.every((row) => row.expiresAt.getTime() > Date.now())).toBe(true)
+  })
+})
+
+describe('kept answers', () => {
+  test('are sealed by the vault, for their own row and caller', async () => {
+    const cipher = {
+      encrypt: async (text: string) => `sealed:${Buffer.from(text).toString('base64')}`,
+      decrypt: async (text: string) => Buffer.from(text.slice(7), 'base64').toString(),
+    }
+
+    await installWorld({ vault: Vault.layerTest(cipher) })
+    answer = () => Response.json({ secret: 'kept' }, { status: 201 })
+    const key = freshKey()
+    await send(key)
+
+    const [row] = await db.find(IdempotentRequest, { where: { key } })
+    expect(row?.sealed).toBe(true)
+    expect(row?.answer).not.toContain('kept')
+
+    const again = await send(key)
+    expect(await again.json()).toEqual({ secret: 'kept' })
+
+    // Moved to another caller (by someone who can write to the database), it opens for nobody.
+    const { ids } = await import('./portal-world')
+    await db.update(IdempotentRequest, { where: { key } }, { caller: `portal:crew:${ids.eve}` })
+    const original = console.error
+    console.error = () => undefined
+
+    try {
+      const moved = await send(key, { note: 'hi' }, tokens.eve)
+      expect(moved.status).toBe(500)
+    } finally {
+      console.error = original
+    }
+  })
+})
+
+describe('apiRoute', () => {
+  test('takes the same option for teammates', async () => {
+    let ran = 0
+
+    const route = apiRoute(
+      'test.staff',
+      () => {
+        ran++
+        return Response.json({ ran }, { status: 201 })
+      },
+      { idempotency: {} },
+    )
+
+    const request = () =>
+      new Request('https://crm.fitout.example/api/staff', {
+        method: 'POST',
+        headers: { [SIGNED_IN_AS]: users.olive.id, 'idempotency-key': 'staff-key-0001' },
+        body: '{}',
+      })
+
+    await route({ request: request(), params: {} })
+    const again = await route({ request: request(), params: {} })
+    expect(again.headers.get('idempotent-replayed')).toBe('true')
+    expect(await again.json()).toEqual({ ran: 1 })
+    expect(ran).toBe(1)
+  })
+})

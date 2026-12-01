@@ -1,0 +1,146 @@
+import { beforeEach, describe, expect, test } from 'bun:test'
+
+import * as api from '../../src/server/extension-api'
+import { portalRoute } from '../../src/server/handlers'
+import * as records from '../../src/server/records'
+import { asSystem } from '../../src/server/scopes'
+import { run } from '../../src/testing/run'
+import { crewRequest, drive, ids, installWorld, portalWorld, tokens } from './portal-world'
+
+// A crew member adds a photo to a job's Photos folder: through the file store
+// and the CRM's upload bookkeeping, as themself, never as a teammate, and only
+// where their portal says.
+
+portalWorld()
+
+const BYTES = new TextEncoder().encode('\xff\xd8\xff photo')
+const sha = new Bun.CryptoHasher('sha256').update(BYTES).digest('hex')
+
+type Probe = () => Promise<unknown>
+let probe: Probe = async () => null
+
+const route = portalRoute('crew', 'test.files', async () =>
+  Response.json({ answer: (await probe()) ?? null }),
+)
+
+async function as(token: string, work: Probe) {
+  probe = work
+
+  const response = await route({
+    request: crewRequest('/files', { token, method: 'POST', body: {} }),
+    params: {},
+  })
+
+  return { status: response.status, body: await response.json() }
+}
+
+const rules = { accept: ['image/jpeg'], maxBytes: 5_000_000 }
+
+const photo = (overrides: Partial<api.PortalUpload> = {}): api.PortalUpload => ({
+  objectKey: 'jobs',
+  recordId: ids.job,
+  folder: 'Photos',
+  name: 'arrival.jpg',
+  sizeBytes: BYTES.byteLength,
+  sha256: sha,
+  contentType: 'image/jpeg',
+  ...overrides,
+})
+
+beforeEach(async () => {
+  await installWorld()
+})
+
+describe('an upload', () => {
+  test('goes into the record’s Photos folder, as the member, and onto the timeline as theirs', async () => {
+    const started = await as(tokens.cara, () => api.startPortalUpload(photo(), rules))
+    expect(started.status).toBe(200)
+    const ticket = started.body.answer
+    expect(ticket.method).toBe('PUT')
+
+    // The device's part: the bytes go straight to the store.
+    await drive.handle(ticket.url, { method: 'PUT', body: BYTES.buffer })
+
+    const finished = await as(tokens.cara, () => api.finishPortalUpload(ticket.id))
+    expect(finished.status).toBe(200)
+    expect(finished.body.answer.name).toBe('arrival.jpg')
+
+    const file = [...drive.docs.values()].find((doc) => doc.name === 'arrival.jpg')
+    expect(drive.pathOf(file?.folder ?? null)).toEndWith('/Photos')
+
+    const timeline = await run(asSystem(records.listActivities('jobs', ids.job)))
+    const added = timeline.find((a) => a.summary === 'added a file: arrival.jpg')
+    expect(added?.actor).toBe('Cara Crew')
+    expect(added?.actorId).toBe(`portal:crew:${ids.cara}`)
+
+    // A link is given for it, because the route's code asked, in a folder the portal names.
+    const link = await as(tokens.cara, () =>
+      api.portalFileLink({
+        objectKey: 'jobs',
+        recordId: ids.job,
+        folder: 'Photos',
+        fileId: file?.id ?? '',
+      }),
+    )
+
+    expect(link.status).toBe(200)
+    expect(link.body.answer.kind).toBe('link')
+  })
+
+  test('only its own member can finish it', async () => {
+    const started = await as(tokens.cara, () =>
+      api.startPortalUpload(photo({ name: 'b.jpg' }), rules),
+    )
+
+    const finished = await as(tokens.eve, () => api.finishPortalUpload(started.body.answer.id))
+    expect(finished.status).toBe(503)
+  })
+
+  test('is refused, before the store is asked, for a folder, type, size or object the portal does not allow', async () => {
+    const before = drive.calls.length
+
+    const tries: [Probe, number][] = [
+      [() => api.startPortalUpload(photo({ folder: 'Contract' }), rules), 403],
+      [() => api.startPortalUpload(photo({ contentType: 'text/html' }), rules), 400],
+      [() => api.startPortalUpload(photo({ sizeBytes: 6_000_000 }), rules), 400],
+      [
+        () => api.startPortalUpload(photo({ objectKey: 'payments', recordId: ids.payment }), rules),
+        403,
+      ],
+    ]
+
+    // Each is started inside a route, as the member.
+    for (const [attempt, status] of tries) {
+      expect((await as(tokens.cara, attempt)).status).toBe(status)
+    }
+
+    expect(drive.calls.length).toBe(before)
+  })
+
+  test('outside a portal route is refused: these are for members only', async () => {
+    await expect(api.startPortalUpload(photo(), rules)).rejects.toThrow("portal route's own code")
+  })
+})
+
+describe('a link', () => {
+  test('is not given for a folder the portal does not name', async () => {
+    const answer = await as(tokens.cara, () =>
+      api.portalFileLink({ objectKey: 'jobs', recordId: ids.job, folder: 'Contract', fileId: 'x' }),
+    )
+
+    expect(answer).toEqual({ status: 403, body: { error: 'forbidden' } })
+  })
+
+  test('is not given for a file that is not in that folder', async () => {
+    const answer = await as(tokens.cara, () =>
+      api.portalFileLink({
+        objectKey: 'jobs',
+        recordId: ids.job,
+        folder: 'Photos',
+        fileId: '00000000-0000-4000-8000-999999999999',
+      }),
+    )
+
+    expect([404, 503]).toContain(answer.status)
+  })
+})
