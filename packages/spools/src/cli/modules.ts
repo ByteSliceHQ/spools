@@ -44,6 +44,14 @@ for (const module of installed) {
       `${module.label} (${module.name})`,
       ...list('objects', Object.keys(config.objects ?? {})),
       ...list('fields on others', extended),
+      // Uniqueness rules on objects the module doesn't own, and objects it keeps from the assistant.
+      ...list(
+        'rules on others',
+        Object.entries(config.extend ?? {}).flatMap(([object, extension]) =>
+          (extension.unique ?? []).map((rule) => `${object}.${rule.name ?? rule.fields.join('+')}`),
+        ),
+      ),
+      ...list('kept from the assistant', config.assistant?.deny ?? []),
       ...list('roles', Object.keys(config.roles ?? {})),
       ...list('guides', Object.keys(config.guides ?? {})),
       ...list('portals', Object.keys(config.portals ?? {})),

@@ -11,13 +11,25 @@
  *
  * Exits with an error when any rule is broken, listing each group of records
  * that share values (by id), so they can be put right first: change or delete
- * all but one of each. See docs/database.md#uniqueness-rules.
+ * all but one of each. The rules are the composed config's: the app's, and
+ * those its modules bring (`extend.<object>.unique` among them). See
+ * docs/database.md#uniqueness-rules.
  */
 import { uniqueViolations } from '../server/record-rules'
 import { disposeRuntime, runServer } from '../server/runtime/app'
+import { ModuleConflict } from '../server/spool'
 
-// The app's Spool: its config and its database.
-await import(`${process.cwd()}/src/spool.server.ts`)
+// The app's Spool, its modules composed in: its config and its database.
+try {
+  await import(`${process.cwd()}/src/spool.server.ts`)
+} catch (error) {
+  if (!(error instanceof ModuleConflict)) {
+    throw error
+  }
+
+  console.error(error.message)
+  process.exit(1)
+}
 
 const only = process.argv[2]
 const found = await runServer(uniqueViolations(only))

@@ -38,9 +38,16 @@ const named = (who: Contributor) => (who.kind === 'app' ? 'the app' : `module "$
  * passed on as it is, and the whole is checked against the config's contract
  * (config-schema.ts) once it is put together.
  */
+/** A uniqueness rule (src/crm/rules.ts), read for its name: the rest is checked with the config. */
+const looseRule = z.looseObject({
+  name: z.string().optional(),
+  fields: z.array(z.string()).default([]),
+})
+
 const looseObject = z.looseObject({
   fields: z.record(z.string(), z.unknown()).optional(),
   actions: z.array(z.looseObject({ id: z.string() })).optional(),
+  unique: z.array(looseRule).optional(),
 })
 
 export const looseConfig = z.looseObject({
@@ -51,9 +58,12 @@ export const looseConfig = z.looseObject({
       z.object({
         fields: z.record(z.string(), z.unknown()).optional(),
         actions: z.array(z.looseObject({ id: z.string() })).optional(),
+        unique: z.array(looseRule).optional(),
       }),
     )
     .optional(),
+  /** Of the assistant's settings a module gives only `deny`: objects the tool API never reaches. */
+  assistant: z.looseObject({ deny: z.array(z.string()).optional() }).optional(),
   roles: z.record(z.string(), z.unknown()).optional(),
   guides: z.record(z.string(), z.unknown()).optional(),
   automations: z.array(z.unknown()).optional(),
@@ -63,6 +73,9 @@ export const looseConfig = z.looseObject({
 
 export type LooseConfig = z.output<typeof looseConfig>
 type LooseObject = z.output<typeof looseObject>
+
+/** A uniqueness rule's name, as src/crm/rules.ts `ruleName` makes it. */
+const ruleNameOf = (rule: z.output<typeof looseRule>): string => rule.name ?? rule.fields.join('+')
 type LooseAction = NonNullable<LooseObject['actions']>[number]
 
 /** Reads a module's part of the config, for merging. Null when it isn't an object at all. */
@@ -202,6 +215,8 @@ export function composeConfig(
 
   // Who each field and action of each object is from, before modules add to them.
   const fieldOwners = new Map<string, Contributor>()
+  // Who each uniqueness rule a module added to another's object is from, by its path.
+  const ruleOwners = new Map<string, Contributor>()
 
   for (const [key, { who, value }] of objects) {
     const given = who.kind === 'module' ? moduleObject(contributors, who.name, key) : undefined
@@ -255,11 +270,50 @@ export function composeConfig(
         }
       }
 
-      objects.set(target, { who: object.who, value: { ...object.value, fields, actions } })
+      // Uniqueness rules (src/crm/rules.ts) a module adds to an object it doesn't own, over its own
+      // fields or anyone's: each must have a name nobody else's rule on the object has.
+      const unique = [...(object.value.unique ?? [])]
+
+      for (const rule of extension.unique ?? []) {
+        const name = ruleNameOf(rule)
+        const path = `objects.${target}.unique.${name}`
+
+        const held =
+          ruleOwners.get(path) ??
+          (unique.some((other) => ruleNameOf(other) === name) ? object.who : undefined)
+
+        if (held === undefined) {
+          unique.push(rule)
+          ruleOwners.set(path, who)
+        } else {
+          problems.push(clash(path, held, who))
+        }
+      }
+
+      const value: LooseObject = { ...object.value, fields, actions }
+
+      if (unique.length > 0) {
+        value.unique = unique
+      }
+
+      objects.set(target, { who: object.who, value })
     }
   }
 
-  const { modules: _settings, extend: _extend, roles: _roles, portals: _portals, ...rest } = app
+  const {
+    modules: _settings,
+    extend: _extend,
+    roles: _roles,
+    portals: _portals,
+    assistant,
+    ...rest
+  } = app
+
+  // `assistant.deny`: every module's objects kept from the tool API, and the app's.
+  const denied = [
+    ...(assistant?.deny ?? []),
+    ...contributors.flatMap(({ config }) => config.assistant?.deny ?? []),
+  ]
 
   const values = <V>(map: Map<string, Owned<V>>) =>
     Object.fromEntries([...map].map(([key, { value }]) => [key, value]))
@@ -276,6 +330,14 @@ export function composeConfig(
 
   if (portals.size > 0) {
     config.portals = values(portals)
+  }
+
+  if (assistant !== undefined) {
+    config.assistant = assistant
+  }
+
+  if (denied.length > 0) {
+    config.assistant = { ...assistant, deny: [...new Set(denied)] }
   }
 
   // No roles at all is not the same as none: without the key there is no Team page.

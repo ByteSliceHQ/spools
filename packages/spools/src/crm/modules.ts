@@ -52,8 +52,15 @@ export type PortalInput = NonNullable<ConfigInput['portals']>[string]
  * on that object.
  */
 export type ObjectExtension = {
+  /** Fields may carry the record rules' flags (`immutable`, `readonly`, `audit`, `untrusted`). */
   readonly fields?: Readonly<Record<string, FieldInput>>
   readonly actions?: readonly ActionInput[]
+  /**
+   * Uniqueness rules on the object (src/crm/rules.ts), over the fields this
+   * module adds or the object's own. Each needs a name no other rule on the
+   * object has: a clash is refused, naming both.
+   */
+  readonly unique?: NonNullable<ObjectInput['unique']>
 }
 
 /** A module's part of the config. Every key is checked with the rest of the config. */
@@ -71,6 +78,13 @@ export type ModuleConfig = {
    * config, so a portal may name the app's objects and the module's alike.
    */
   readonly portals?: Readonly<Record<string, PortalInput>>
+  /**
+   * Objects the tool API never reaches (`assistant.deny`): added to the app's,
+   * and every other module's. An object's own `unique`, `lock`, `appendOnly`
+   * and `signals`, field flags and a role's `access` come with `objects`,
+   * `extend` and `roles` as the config has them.
+   */
+  readonly assistant?: { readonly deny?: readonly string[] }
 }
 
 // ── Settings ────────────────────────────────────────────────────────────────

@@ -493,6 +493,33 @@ describe('spools gen and spools modules, with a module', () => {
     expect(mounted.exitCode).toBe(0)
     expect(mounted.stdout).toContain('every route file the modules expect is there (2)')
   })
+
+  test('rules reads the composed config: a module’s rule on the app’s object is checked', async () => {
+    const folder = await withApprovals()
+    const file = join(folder, 'src/spool.server.ts')
+    const server = await readFile(file, 'utf8')
+
+    // A second module, of the test's own, that adds a uniqueness rule to the app's deals.
+    const ruled = `defineModule({ name: 'ruled', label: 'Ruled', config: { extend: { deals: { unique: [{ name: 'oneDealPerName', fields: ['title'] }] } }, assistant: { deny: ['deals'] } } })`
+
+    await writeFile(
+      file,
+      server
+        .replace(
+          "import extensions from './app/extensions'",
+          `import extensions from './app/extensions'\nimport { defineModule } from '${join(REPO, 'packages/spools/src/crm/modules.ts')}'`,
+        )
+        .replace('  modules: [approvals],\n', `  modules: [approvals, ${ruled}],\n`),
+    )
+
+    const rules = await spools(folder, ['rules'])
+    expect(rules.stdout + rules.stderr).toContain('No records break a uniqueness rule')
+    expect(rules.exitCode).toBe(0)
+
+    const modules = await spools(folder, ['modules'])
+    expect(modules.stdout).toContain('    rules on others: deals.oneDealPerName')
+    expect(modules.stdout).toContain('    kept from the assistant: deals')
+  })
 })
 
 describe('spools check-client', () => {
