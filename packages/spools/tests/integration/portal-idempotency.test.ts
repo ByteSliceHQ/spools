@@ -442,7 +442,21 @@ describe('copies racing from several servers', () => {
         ),
       )
 
-      await Bun.sleep(40)
+      /** Waits, however busy the machine, until the claim's row is as `ready` says. */
+      const until = async (ready: (rows: { createdAt: Date }[]) => boolean) => {
+        for (let tries = 0; tries < 500; tries++) {
+          if (ready(await db.find(IdempotentRequest, { where: { key: claim.key } }))) {
+            return
+          }
+
+          await Bun.sleep(10)
+        }
+
+        throw new Error('the claim never got there')
+      }
+
+      // The stopped server has made its claim.
+      await until((rows) => rows.length === 1)
 
       await db.update(
         IdempotentRequest,
@@ -462,7 +476,10 @@ describe('copies racing from several servers', () => {
         EACH,
       )
 
-      await Bun.sleep(150)
+      // One copy has taken the stale claim over: its row is fresh again.
+      await until((rows) =>
+        rows.some((row) => new Date(row.createdAt).getTime() > Date.now() - PENDING_MS / 2),
+      )
 
       // The stopped server wakes and fails: it lets go of its own claim, which is no longer there.
       stalledWork.open()
@@ -904,6 +921,41 @@ describe('a route’s own numbers', () => {
     } finally {
       console.error = original
     }
+  })
+})
+
+describe('a route that is not idempotent', () => {
+  test('runs every request, keeps nothing, and hands the key on as it was sent', async () => {
+    const seen: (string | null)[] = []
+
+    const start = portalRoute(
+      'crew',
+      'test.fresh',
+      ({ request }) => {
+        seen.push(request.headers.get('idempotency-key'))
+        return Response.json({ upload: seen.length }, { status: 201 })
+      },
+      { idempotency: false },
+    )
+
+    const key = freshKey()
+
+    const send = async (sent: string) =>
+      start({
+        request: crewRequest('/api/crew/photos/start', { token: tokens.cara, key: sent, body: {} }),
+        params: {},
+      })
+
+    const first = await send(key)
+    const again = await send(key)
+    expect(await first.json()).toEqual({ upload: 1 })
+    expect(await again.json()).toEqual({ upload: 2 })
+    expect(again.headers.get('idempotent-replayed')).toBeNull()
+
+    // Not even checked: the route says what its key is.
+    expect((await send('x')).status).toBe(201)
+    expect(seen).toEqual([key, key, 'x'])
+    expect(await db.find(IdempotentRequest, { where: { key } })).toEqual([])
   })
 })
 

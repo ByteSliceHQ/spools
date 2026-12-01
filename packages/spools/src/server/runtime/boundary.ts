@@ -412,7 +412,7 @@ const noStore = (body: Coded, status: number, retryAfter?: number) => {
 const once = <E, R>(
   caller: string,
   request: Request,
-  options: { keepFor?: Duration.Input; bodyLimit?: number },
+  options: { keepFor?: Duration.Input; bodyLimit?: number; idempotency?: false },
   program: (request: Request, body: string) => Effect.Effect<Response, E, R>,
 ): Effect.Effect<Response, E | Invalid | StaffError, R | Services> =>
   Effect.gen(function* () {
@@ -439,6 +439,11 @@ const once = <E, R>(
       body,
       signal: request.signal,
     })
+
+    // A route that is not idempotent (`idempotency: false`) has its key, if any, as it was sent.
+    if (options.idempotency === false) {
+      return yield* program(again, body)
+    }
 
     const read = idempotencyKey(request.headers)
 
@@ -477,6 +482,12 @@ export type PortalRouteOptions = {
   bodyLimit?: number
   /** How long the answer to an `Idempotency-Key` is given again (a week unless it says). */
   keepFor?: Duration.Input
+  /**
+   * `false`: the route is not idempotent. An `Idempotency-Key` header is not
+   * read, checked or kept, and reaches the route as it was sent: every request
+   * runs (an upload start that must hand out a fresh upload on a resend).
+   */
+  idempotency?: false
 }
 
 /**

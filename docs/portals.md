@@ -176,8 +176,11 @@ export const Route = createFileRoute('/api/crew/jobs')({
 `member` is `{ portal, objectKey, id, userId, name }`, the roster record and the sign-in, and
 `body` is the request's body as text (already read: the request your code is handed carries it
 again). The options are `bucket: 'sync'` for routes an offline queue floods when it catches up
-(counted apart), `bodyLimit` (1 MB unless it says; larger is 413 `too_large`) and `keepFor` (how
-long an idempotent answer is given again; a week). Its Effect form is `portalRoute` in
+(counted apart), `bodyLimit` (1 MB unless it says; larger is 413 `too_large`), `keepFor` (how
+long this route's idempotent answers are given again; a week) and `idempotency: false` (the
+route is not idempotent: an `Idempotency-Key` header is not read, checked or kept, every request
+runs, and the header reaches your code as it was sent; for a route such as an upload start that
+must hand out a fresh upload on a resend). Its Effect form is `portalRoute` in
 `@swirls/spools/server/runtime/boundary`.
 
 ### 5. Your sign-in adapter must check tokens

@@ -31,3 +31,5 @@ What an app ported onto modules and portals had to work around, closed in the fr
 - **Fix: `portalFileLink` checked the file was in the named folder only with record scopes on.**
   Without them, a member's route could be handed a link to any file of the drive by its id. The
   file is now asked where it is whatever the scopes.
+- **`portalRoute(..., { idempotency: false })`**: a route that must not be replayed runs every
+  request and gets its `Idempotency-Key` header as sent. (`keepFor` per route was already there.)
