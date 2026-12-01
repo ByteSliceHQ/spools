@@ -1,0 +1,153 @@
+# Roles
+
+A role is what someone does in the business: sells, designs, runs the office. In
+Spools a role decides what the CRM puts in front of them. It changes what **Home** and
+the **sidebar** show (and the tiles on Home, which follow the sidebar), and nothing else.
+
+A role is not access control. Someone whose sidebar leaves purchase orders out can still
+open them from search or a link, and every record can be read and changed by the same
+people as before. To keep groups of people to their own records, use
+[record scopes](security.md#record-scopes).
+
+## Defining roles
+
+Roles are in `crm.config.json`. Without the `roles` key there are none, and no Team page.
+
+```json
+"roles": {
+  "sales": {
+    "label": "Salesperson",
+    "hide": ["purchaseOrders", "payments"],
+    "home": { "pipeline": { "owner": "owner" } }
+  },
+  "designer": {
+    "label": "Designer",
+    "home": { "pipeline": { "owner": "designer" } }
+  },
+  "office": {
+    "label": "Office",
+    "hide": ["deals"],
+    "home": { "create": false, "pipeline": false }
+  },
+  "management": {
+    "label": "Management",
+    "home": { "pipeline": { "team": true } }
+  }
+}
+```
+
+| Key                   | Required | Description                                                                                                              |
+| --------------------- | -------- | ------------------------------------------------------------------------------------------------------------------------ |
+| `label`               | yes      | What the role is called on the Team page.                                                                                |
+| `hide`                | no       | Objects the sidebar leaves out for this role.                                                                            |
+| `home.create`         | no       | `false` leaves the New button ([`home.create`](configuration.md#home)) off this role's Home.                             |
+| `home.pipeline`       | no       | This role's part of [`home.pipeline`](configuration.md#home), or `false` to leave the pipeline off its Home.             |
+| `home.pipeline.owner` | no       | Which of the pipeline's owner fields make a record this role's: one field or a list. Without it, every one of them does. |
+| `home.pipeline.team`  | no       | `true` shows this role everyone's records, under "Team pipeline".                                                        |
+
+With a pipeline whose `owner` is `["owner", "designer"]`, a salesperson's pipeline is the
+deals they own, a designer's is the deals they design, and management sees the team's.
+The New button fills in the owner field of the role of whoever presses it.
+
+## Several roles, or none
+
+Someone can hold more than one role, and gets what any of them is given:
+
+- Their pipeline is the records any of their roles makes theirs. A salesperson who also
+  designs sees the deals they own and the deals they design, each counted once.
+- If any of their roles is shown the team, they are.
+- The sidebar leaves out only what **every** role they hold hides.
+- The pipeline or the New button is left off Home only when every role they hold leaves
+  it off.
+
+Someone with no role sees Home and the sidebar as the config has them, as everyone did
+before roles.
+
+## Where roles come from
+
+What a role means is always in the config. **Who holds it** comes from one of three
+places, and a Spool uses one:
+
+| Source                | Chosen by                                             | Roles are set                                         |
+| --------------------- | ----------------------------------------------------- | ----------------------------------------------------- |
+| The CRM itself        | Nothing: it is the default                            | On the Team page, by the people `access.admins` names |
+| Your sign-in provider | The auth adapter, e.g. `clerk({ roles: 'metadata' })` | At the provider                                       |
+| Your own code         | `roles` in `src/app/extensions.ts`                    | Wherever your code reads them from                    |
+
+Your own code wins over the provider, and the provider over the CRM. Whichever answers,
+a role counts only when `roles` in the config has it, and an answer from outside the CRM
+is kept for a minute per person.
+
+### The CRM itself: the Team page
+
+The **Team** page lists everyone who has signed in, with a box for each role. Ticking a
+box saves at once, and the person's Home and sidebar follow on their next page.
+
+Only the people `access.admins` names see the Team page or can change a role:
+
+```json
+"access": {
+  "allowedDomains": ["example.com"],
+  "admins": ["pat@example.com"]
+}
+```
+
+An admin must also be let in by the access list. The server checks the list on every
+call: a page that hid nothing would still be refused.
+
+Roles are kept by email, so someone can be given theirs **before they first sign in**:
+add their address at the bottom of the Team page. It must be an address the access list
+lets in. Their Home is ready the first time they sign in with it.
+
+### Clerk
+
+```ts
+// src/spool.server.ts
+auth: clerk({ roles: 'metadata' }),
+```
+
+- **`roles: 'metadata'`** reads the user's **public metadata**: a list,
+  `{ "roles": ["designer", "management"] }`, or one, `{ "role": "designer" }`. Set it on
+  the user in Clerk's dashboard, or with the Backend API. Public metadata is written only
+  with your secret key, never by the person themselves. An invitation can carry it, so
+  someone has their role before they first sign in.
+- **`roles: { organization: 'org_...' }`** reads their role in that Clerk organization,
+  without the `org:` prefix: `org:designer` is the role `designer`. Clerk gives a person
+  one role in an organization, so nobody holds two this way. A role in any other
+  organization counts for nothing: unless you have turned it off, anyone can create an
+  organization and be its admin.
+
+With either, the Team page still lists everyone and what they hold, for the admins, and
+says that roles are set in Clerk. It changes nothing: a copy kept in the CRM would say
+one thing while Clerk meant another.
+
+### Your own code
+
+```ts
+// src/app/extensions.ts
+roles: {
+  held: async (user) => rolesFromPayroll(user.email), // ["designer"]
+},
+```
+
+`held` is given the person's id and email and returns the keys of the roles they hold.
+Use it when roles are kept in a directory, a payroll system, or a table of your own.
+
+## Adding roles to a Spool made before them
+
+1. Add `roles` and `access.admins` to `crm.config.json`.
+2. Add the page's route file, `src/routes/_crm/team.tsx`:
+
+   ```ts
+   import { createFileRoute } from '@tanstack/react-router'
+
+   import { teamPage } from '@swirls/spools/pages/team'
+
+   export const Route = createFileRoute('/_crm/team')(teamPage)
+   ```
+
+3. Run `bun run crm:gen`, then `bun run db:push` or plan a migration: there is one new
+   table, `team_roles`.
+4. Run `bun run build` so the new route is typed.
+
+"team" can no longer be the key of an object: it is the page's address.

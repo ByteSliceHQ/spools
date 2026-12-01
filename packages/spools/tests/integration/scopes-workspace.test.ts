@@ -80,6 +80,46 @@ test('the pipeline on Home counts the scope alone', async () => {
   expect(await figures('hana', null)).toEqual(['everyone', 1, 1000, 2])
 })
 
+test('a record is in your pipeline when any owner field names you, and counted once', async () => {
+  const deal = (title: string, named: Record<string, string>) =>
+    sys(
+      records.createRecord(
+        'deals',
+        { title, stage: 'open', value: '10', branch: 'north', ...named },
+        'test',
+      ),
+    )
+
+  const made = [
+    await deal('Sold by Nora', { owner: nora.id }),
+    await deal('Designed by Nora', { designer: nora.id }),
+    await deal('Both Nora', { owner: nora.id, designer: nora.id }),
+    await deal('Sold by Ned, designed by Nora', { owner: people.ned.id, designer: nora.id }),
+  ]
+
+  try {
+    const mine = await as('nora', workspace.pipelineSummary(nora.id))
+    expect(mine && [mine.whose, mine.count, mine.total]).toEqual(['mine', 4, 40])
+
+    const neds = await as('ned', workspace.pipelineSummary(people.ned.id))
+    expect(neds && [neds.whose, neds.count]).toEqual(['mine', 1])
+
+    // Reports count the same deals once for each field: by who sold them, by who designs them.
+    const { pipeline } = await as('nora', workspace.buildReports([nora, people.ned]))
+
+    const open = (field: string, id: string) =>
+      pipeline?.by.find((b) => b.field === field)?.rows.find((r) => r.id === id)?.open
+
+    expect(pipeline?.by.map((b) => b.field)).toEqual(['owner', 'designer'])
+    expect([open('owner', nora.id), open('owner', people.ned.id)]).toEqual([2, 1])
+    expect([open('designer', nora.id), open('designer', people.ned.id)]).toEqual([3, undefined])
+  } finally {
+    for (const row of made) {
+      await sys(records.deleteRecord('deals', row.id))
+    }
+  }
+})
+
 test('reports break down the scope alone', async () => {
   const stages = async (who: 'nora' | 'hana', wanted?: null) => {
     const { breakdowns } = await as(who, workspace.buildReports(), wanted)

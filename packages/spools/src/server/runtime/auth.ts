@@ -1,6 +1,7 @@
 import type { AnyRequestMiddleware } from '@tanstack/react-start'
 import { Context, Effect, Layer } from 'effect'
 
+import type { Roles } from '../roles'
 import type { Scopes } from '../scopes'
 import type { Adapter } from './adapter'
 import { AuthError, type Timeout } from './errors'
@@ -116,4 +117,10 @@ export type AuthAdapter = Adapter<Auth> & {
    * the app has a resolver of its own (`scopes` in src/app/extensions.ts).
    */
   readonly scopes?: Layer.Layer<Scopes>
+  /**
+   * Who holds which role, for a provider that keeps roles (Clerk). Used in a
+   * Spool with `roles` in its config, unless the app has a resolver of its own
+   * (`roles` in src/app/extensions.ts). Without either, the Team page keeps them.
+   */
+  readonly roles?: Layer.Layer<Roles>
 }

@@ -1,0 +1,124 @@
+import { afterAll, expect, test } from 'bun:test'
+
+import { Effect } from 'effect'
+
+import * as records from '../../src/server/records'
+import * as roles from '../../src/server/roles'
+import { TeamRole } from '../../src/server/store/tables'
+import * as workspace from '../../src/server/workspace'
+import { db } from '../../src/testing/run'
+import { as, people, scopedWorld, sys } from './scopes-world'
+
+// Roles against a real database, in the scoped world: its config
+// (tests/fixtures/scoped.config.json) has four roles and names Hana as the admin.
+
+scopedWorld()
+
+const { nora, ned, hana } = people
+const pending = `soon.${Date.now()}@example.com`
+
+afterAll(async () => {
+  for (const email of [nora.email, ned.email, pending]) {
+    await db.remove(TeamRole, { where: { email } })
+  }
+})
+
+test('only an admin sees the team or sets a role', async () => {
+  const refused = await as(
+    'nora',
+    Effect.flip(roles.setRoles(nora, { email: nora.email, roles: ['manager'] })),
+  )
+
+  expect(refused.message).toBe('Only an admin can see or set roles')
+  expect((await as('nora', Effect.flip(roles.listTeam(nora, [nora])))).message).toContain('admin')
+  expect(await as('nora', roles.rolesOf(nora))).toEqual([])
+})
+
+test('an admin gives someone exactly the roles named, in the order the config has them', async () => {
+  const set = (list: string[]) =>
+    as('hana', roles.setRoles(hana, { email: nora.email, roles: list }), null)
+
+  expect((await set(['designer', 'sales'])).roles).toEqual(['sales', 'designer'])
+  expect(await as('nora', roles.rolesOf(nora))).toEqual(['sales', 'designer'])
+
+  // Said again with one fewer: that one goes, the other stays.
+  await set(['designer'])
+
+  expect(await as('nora', roles.rolesOf({ id: nora.id, email: nora.email.toUpperCase() }))).toEqual(
+    ['designer'],
+  )
+
+  expect(await as('nora', roles.roleSession(nora))).toEqual({ held: ['designer'], admin: false })
+  expect(await as('hana', roles.roleSession(hana), null)).toEqual({ held: [], admin: true })
+})
+
+test('a role the config lacks, or an address the CRM does not let in, is refused', async () => {
+  const set = (email: string, list: string[]) =>
+    as('hana', Effect.flip(roles.setRoles(hana, { email, roles: list })), null)
+
+  expect((await set(nora.email, ['pilot'])).message).toBe('Unknown role "pilot"')
+
+  expect((await set('someone@elsewhere.test', ['sales'])).message).toContain(
+    "is not on the CRM's access list",
+  )
+})
+
+test('someone can be given a role before they have signed in', async () => {
+  await as('hana', roles.setRoles(hana, { email: pending, roles: ['office'] }), null)
+
+  const { people: team, managedIn } = await as('hana', roles.listTeam(hana, [nora, hana]), null)
+
+  // The CRM keeps these roles itself: the Team page sets them.
+  expect(managedIn).toBeNull()
+  const row = (email: string) => team.find((p) => p.email === email)
+
+  expect(row(pending)).toEqual({
+    email: pending,
+    name: pending,
+    signedIn: false,
+    admin: false,
+    roles: ['office'],
+  })
+
+  expect(row(nora.email)).toMatchObject({ signedIn: true, roles: ['designer'] })
+  expect(row(hana.email)).toMatchObject({ signedIn: true, admin: true, roles: [] })
+  // The role is theirs the moment they sign in with that address.
+  expect(await sys(roles.rolesOf({ id: 'user_not_yet', email: pending }))).toEqual(['office'])
+})
+
+test("a role decides which of a pipeline's records are yours", async () => {
+  const deal = (title: string, named: Record<string, string>) =>
+    sys(
+      records.createRecord(
+        'deals',
+        { title, stage: 'open', value: '10', branch: 'north', ...named },
+        'test',
+      ),
+    )
+
+  const made = [
+    await deal('Sold by Nora', { owner: nora.id }),
+    await deal('Designed by Nora', { designer: nora.id }),
+    await deal('Sold by Ned, designed by Nora', { owner: ned.id, designer: nora.id }),
+  ]
+
+  try {
+    const summary = async (held: string[]) => {
+      const s = await as('nora', workspace.pipelineSummary(nora.id, held))
+      return s && [s.whose, s.owners, s.count]
+    }
+
+    expect(await summary(['sales'])).toEqual(['mine', ['owner'], 1])
+    expect(await summary(['designer'])).toEqual(['mine', ['designer'], 2])
+    expect(await summary(['sales', 'designer'])).toEqual(['mine', ['owner', 'designer'], 3])
+    // Shown the team: every open deal she may read, the seeded one included.
+    expect(await summary(['manager'])).toEqual(['team', ['owner', 'designer'], 4])
+    // The office has no pipeline on its Home, unless another role of theirs does.
+    expect(await summary(['office'])).toBeNull()
+    expect(await summary(['office', 'sales'])).toEqual(['mine', ['owner'], 1])
+  } finally {
+    for (const row of made) {
+      await sys(records.deleteRecord('deals', row.id))
+    }
+  }
+})

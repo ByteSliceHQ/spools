@@ -65,6 +65,7 @@ model Deal {
   productId String? @map("product_id")
   branch String?
   owner String?
+  designer String?
   contact Contact? @relation("Deal_contact", fields: [contactId], references: [id], onDelete: SetNull)
   product Product? @relation("Deal_product", fields: [productId], references: [id], onDelete: SetNull)
 
@@ -501,6 +502,24 @@ model GuideProgress {
 
   @@unique([userId, guideId])
   @@map("guide_progress")
+  @@rls
+}
+
+/// Who holds which role (`roles` in crm.config.json), one row for each role a person
+/// holds. By email, not user id, so someone can be given their role before they first sign
+/// in. Set on the Team page by the people `access.admins` names (src/server/roles.ts).
+model TeamRole {
+  id String @id @onCreate(uuid())
+  createdAt DateTime @default(now()) @onCreate(now()) @map("created_at")
+  /// The address they sign in with, in lower case.
+  email String
+  /// A key of `roles` in crm.config.json.
+  role String
+  /// The admin who gave it (the auth provider's user id).
+  setBy String? @map("set_by")
+
+  @@unique([email, role])
+  @@map("team_roles")
   @@rls
 }
 

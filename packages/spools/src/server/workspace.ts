@@ -10,9 +10,16 @@ import {
   summariseActivity,
 } from '../crm/activity'
 import { addDays, type Condition, type Filters, type Sort, todayIn } from '../crm/filters'
-import { OPEN_PIPELINE_LIMIT, summariseByOwner, summariseOpen, WIN_RATE_DAYS } from '../crm/home'
+import {
+  OPEN_PIPELINE_LIMIT,
+  ownerFields,
+  summariseByOwner,
+  summariseOpen,
+  WIN_RATE_DAYS,
+} from '../crm/home'
 import { LINKS_EXPORT, LINKS_SEPARATOR } from '../crm/links'
 import { hasProbabilities, weighted } from '../crm/options'
+import { roleHome } from '../crm/roles'
 import { fieldPath } from '../crm/sequences'
 import { textToHtml } from './email'
 import { sendFromMailbox } from './mailbox'
@@ -571,22 +578,27 @@ export const buildReports = Effect.fn('workspace.buildReports')(function* (
 
     if (selling?.object === objectKey) {
       const { stage, owner, value, closed } = selling
+      const since = closed ? addDays(todayIn(crmConfig().app.timezone), -WIN_RATE_DAYS) : undefined
 
       pipeline = {
         /** How many days back won and lost reach; null when they count every record. */
         days: closed ? WIN_RATE_DAYS : null,
         truncated: rows.length >= REPORT_ROW_LIMIT,
-        rows: summariseByOwner(
-          rows.map((r) => ({
-            owner: textOrNone(r[owner]),
-            stage: textOrNone(r[stage]),
-            value: value ? Number(r[value]) || 0 : 0,
-            closedOn: closed ? dayOf(r[closed]) : '',
-          })),
-          selling,
-          users,
-          closed ? addDays(todayIn(crmConfig().app.timezone), -WIN_RATE_DAYS) : undefined,
-        ),
+        /** The same records counted once for each owner field: by who sold them, by who designs them. */
+        by: ownerFields(owner).map((field) => ({
+          field,
+          rows: summariseByOwner(
+            rows.map((r) => ({
+              owner: textOrNone(r[field]),
+              stage: textOrNone(r[stage]),
+              value: value ? Number(r[value]) || 0 : 0,
+              closedOn: closed ? dayOf(r[closed]) : '',
+            })),
+            selling,
+            users,
+            since,
+          ),
+        })),
       }
     }
 
@@ -654,14 +666,20 @@ export const buildReports = Effect.fn('workspace.buildReports')(function* (
  * bookkeeper) is shown everyone's. Null in a Spool whose config has no
  * `home.pipeline`.
  */
-export const pipelineSummary = Effect.fn('workspace.pipelineSummary')(function* (userId: string) {
+export const pipelineSummary = Effect.fn('workspace.pipelineSummary')(function* (
+  userId: string,
+  /** The roles this person holds: they decide which owner fields make a record theirs. */
+  held: readonly string[] = [],
+) {
   const pipeline = crmConfig().home?.pipeline
+  const part = roleHome(crmConfig(), held).pipeline
 
-  if (!pipeline) {
+  // No pipeline in the config, or every role this person holds leaves it off their Home.
+  if (!pipeline || !part) {
     return null
   }
 
-  const { object: objectKey, stage, owner, value, closed, won, lost } = pipeline
+  const { object: objectKey, stage, value, closed, won, lost } = pipeline
   const stageField = getObject(objectKey).fields[stage]
 
   // The config is checked as it loads: this only tells the compiler what it found.
@@ -669,12 +687,21 @@ export const pipelineSummary = Effect.fn('workspace.pipelineSummary')(function* 
     return null
   }
 
-  const mine = { [owner]: userId }
+  // A record is someone's when any of the owner fields names them: one group of conditions
+  // for each field, and a record that meets any group is counted once.
+  const mine = (conditions: Condition[]): Filters =>
+    part.owners.map((field) => [{ field, op: 'in', value: [userId] }, ...conditions])
 
-  const whose: 'mine' | 'everyone' =
-    (yield* countMatching({ objectKey, where: mine })) > 0 ? 'mine' : 'everyone'
+  // 'team': a role that is shown everyone's. 'everyone': nobody's record names this person.
+  const whose: 'mine' | 'everyone' | 'team' = part.team
+    ? 'team'
+    : (yield* countMatching({ objectKey, filters: mine([]) })) > 0
+      ? 'mine'
+      : 'everyone'
 
-  const where = whose === 'mine' ? mine : undefined
+  const theirs = (conditions: Condition[]): Filters =>
+    whose === 'mine' ? mine(conditions) : [conditions]
+
   const within: Condition[] = closed ? [{ field: closed, op: 'inLast', value: WIN_RATE_DAYS }] : []
 
   const closedAt = (stages: string[]) =>
@@ -682,8 +709,7 @@ export const pipelineSummary = Effect.fn('workspace.pipelineSummary')(function* 
       ? Effect.succeed(0)
       : countMatching({
           objectKey,
-          where,
-          filters: [[{ field: stage, op: 'in', value: stages }, ...within]],
+          filters: theirs([{ field: stage, op: 'in', value: stages }, ...within]),
         })
 
   const open = Effect.gen(function* () {
@@ -692,8 +718,7 @@ export const pipelineSummary = Effect.fn('workspace.pipelineSummary')(function* 
     for (let offset = 0; offset < OPEN_PIPELINE_LIMIT; offset += 500) {
       const page = yield* listRecords({
         objectKey,
-        where,
-        filters: [[{ field: stage, op: 'notIn', value: [...won, ...lost] }]],
+        filters: theirs([{ field: stage, op: 'notIn', value: [...won, ...lost] }]),
         fields: value ? [stage, value] : [stage],
         relations: 'none',
         limit: 500,
@@ -723,8 +748,10 @@ export const pipelineSummary = Effect.fn('workspace.pipelineSummary')(function* 
         value: value ? Number(r[value]) || 0 : 0,
       })),
     ),
-    /** Whose records these are: the person's own, or everyone's when none name them. */
+    /** Whose records these are: the person's own, everyone's when none name them, or the team's for a role that sees it. */
     whose,
+    /** The owner fields that make a record this person's. */
+    owners: part.owners,
     won: wonCount,
     lost: lostCount,
     /** How many days back `won` and `lost` reach; null when they count every record. */

@@ -1,6 +1,7 @@
 import { ConfigProvider, Effect, Layer, ManagedRuntime } from 'effect'
 
 import { MarketingSource } from '../marketing-source'
+import { Roles } from '../roles'
 import { Scopes } from '../scopes'
 import { Sequences } from '../sequences'
 import { SignIns } from '../sign-ins'
@@ -24,6 +25,16 @@ import { type Fetch, httpLayer } from './http'
 import type { CurrentRequest } from './request'
 import { Vault } from './vault'
 
+/** Who holds which role: the app's own resolver, else the auth adapter's, else the Team page's table. */
+function rolesSource(): Layer.Layer<Roles> {
+  if (spool().extensions.roles) {
+    return Roles.cached(Roles.own)
+  }
+
+  const fromAuth = spool().auth.roles
+  return fromAuth ? Roles.cached(fromAuth) : Roles.stored
+}
+
 /**
  * The services every server program can use, and the one runtime per server
  * process that provides them. The ones the Spool chose (src/server/spool.ts)
@@ -46,6 +57,7 @@ export function appLayer(
     sequences?: Layer.Layer<Sequences>
     marketing?: Layer.Layer<MarketingSource>
     scopes?: Layer.Layer<Scopes>
+    roles?: Layer.Layer<Roles>
   } = {},
 ) {
   return Layer.mergeAll(
@@ -69,6 +81,8 @@ export function appLayer(
           ),
       ),
     ),
+    // Who holds which role: the app's own resolver, else the auth adapter's, else the Team page's table.
+    Layer.provideMerge(swap.roles ?? rolesSource()),
     Layer.provideMerge(swap.auth ?? spool().auth.layer),
     // Beneath the rest: an adapter may keep tables of its own in the Spool's database.
     Layer.provideMerge(swap.store ?? spool().database.layer),

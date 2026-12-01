@@ -209,7 +209,17 @@ const rate = (won: number, lost: number) => {
 type PipelineReport = NonNullable<Awaited<ReturnType<typeof reportsFn>>['pipeline']>
 
 /** Each person's open pipeline and how often they win (`home.pipeline` in the config). */
-function PipelineByPerson({ report }: { report: PipelineReport }) {
+function PipelineByPerson({
+  report,
+  by,
+  first,
+}: {
+  report: PipelineReport
+  /** One of the pipeline's owner fields, and its people. */
+  by: PipelineReport['by'][number]
+  /** Guides point at the first table to introduce them all. */
+  first: boolean
+}) {
   const config = useCrmConfig()
   const pipeline = config.home?.pipeline
   const obj = pipeline ? config.objects[pipeline.object] : undefined
@@ -227,8 +237,7 @@ function PipelineByPerson({ report }: { report: PipelineReport }) {
       maximumFractionDigits: 0,
     }).format(n)
 
-  const sum = (key: 'open' | 'total' | 'won' | 'lost') =>
-    report.rows.reduce((n, r) => n + r[key], 0)
+  const sum = (key: 'open' | 'total' | 'won' | 'lost') => by.rows.reduce((n, r) => n + r[key], 0)
 
   const cell = 'border-c-line border-b px-4 py-2 text-right'
   const head = 'border-c-line border-y px-4 py-2 text-right font-medium'
@@ -237,13 +246,12 @@ function PipelineByPerson({ report }: { report: PipelineReport }) {
     <section
       className="border-c-line bg-c-raised rounded-xl border lg:col-span-2"
       aria-label="Pipeline by person"
-      data-guide="report-pipeline"
+      data-guide={first ? 'report-pipeline' : undefined}
     >
       <header className="flex flex-wrap items-center gap-2 p-4 pb-3">
         <ObjectIcon icon={obj.icon} index={objectIndex(config, pipeline.object)} size="sm" />
         <h2 className="font-medium">
-          {obj.labelPlural} by{' '}
-          {fieldLabel(pipeline.owner, obj.fields[pipeline.owner]).toLowerCase()}
+          {obj.labelPlural} by {fieldLabel(by.field, obj.fields[by.field]).toLowerCase()}
         </h2>
         <span className="text-c-fg3">
           {report.days === null
@@ -264,7 +272,7 @@ function PipelineByPerson({ report }: { report: PipelineReport }) {
             </tr>
           </thead>
           <tbody>
-            {report.rows.map((r) => (
+            {by.rows.map((r) => (
               <tr key={r.id}>
                 <td className="border-c-line border-b px-4 py-2">
                   <span className="flex items-center gap-2">
@@ -298,7 +306,7 @@ function PipelineByPerson({ report }: { report: PipelineReport }) {
           </tfoot>
         </table>
       </div>
-      {(report.rows.length === 0 || report.truncated) && (
+      {(by.rows.length === 0 || report.truncated) && (
         <p className="border-c-line text-c-fg3 border-t px-4 py-3">
           {report.truncated
             ? `There are more ${obj.labelPlural.toLowerCase()} than one report can count: these figures cover the newest of them.`
@@ -318,7 +326,9 @@ export function Reports(): ReactNode {
       <TopBar icon={<BarChart3 className="text-c-fg2 size-3.5" />} title="Reports" />
       <div className="min-h-0 flex-1 overflow-y-auto p-3">
         <div className="mx-auto grid max-w-6xl grid-cols-1 gap-3 lg:grid-cols-2">
-          {pipeline && <PipelineByPerson report={pipeline} />}
+          {pipeline?.by.map((by, i) => (
+            <PipelineByPerson key={by.field} report={pipeline} by={by} first={i === 0} />
+          ))}
           <TeamActivity rows={activity.rows} truncated={activity.truncated} />
           {created.map(({ objectKey, weeks }, i) => {
             const obj = config.objects[objectKey]

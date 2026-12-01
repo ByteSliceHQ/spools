@@ -3,8 +3,9 @@ import { ArrowUp, Home as HomeIcon, Plus } from 'lucide-react'
 import { type ReactNode, useState } from 'react'
 
 import { type Condition, ME } from '../crm/filters'
-import { OPEN_PIPELINE_LIMIT, winRate } from '../crm/home'
+import { OPEN_PIPELINE_LIMIT, ownerFields, winRate } from '../crm/home'
 import { fieldLabel } from '../crm/naming'
+import { hiddenObjects, roleHome } from '../crm/roles'
 import { ObjectIcon } from '../crm/ui/icons'
 import { Button, Count, cx, dotColor, IconButton, relativeTime } from '../crm/ui/kit'
 import { NewRecordDialog } from '../crm/ui/new-record-dialog'
@@ -52,10 +53,18 @@ function Pipeline({ summary }: { summary: PipelineSummary }) {
   // A filtered list reads best as a table: a board would show one column of it.
   const table = obj.views.find((v) => v.type === 'table')?.id
 
-  const mine: Condition[] =
-    summary.whose === 'mine' ? [{ field: pipeline.owner, op: 'in', value: [ME] }] : []
+  // The fields that make a record this person's: their roles' share of the pipeline's owner fields.
+  const owners = summary.owners
 
-  const listOf = (stage: Condition) => ({ view: table, f: [[stage, ...mine]] })
+  // The person's own records: named by any of the owner fields. One group of conditions for each.
+  const listOf = (stage: Condition) => ({
+    view: table,
+    f:
+      summary.whose === 'mine'
+        ? owners.map((field): Condition[] => [stage, { field, op: 'in', value: [ME] }])
+        : [[stage]],
+  })
+
   const rate = winRate(summary.won, summary.lost)
   const period = summary.days === null ? '' : ` in the last ${summary.days} days`
 
@@ -81,8 +90,8 @@ function Pipeline({ summary }: { summary: PipelineSummary }) {
       {summary.whose === 'everyone' && (
         <p className="text-c-fg3 mb-2 text-xs">
           No {plural} name you as{' '}
-          {fieldLabel(pipeline.owner, obj.fields[pipeline.owner]).toLowerCase()}, so this is the
-          whole team.
+          {owners.map((field) => fieldLabel(field, obj.fields[field]).toLowerCase()).join(' or ')},
+          so this is the whole team.
         </p>
       )}
       <div
@@ -147,7 +156,7 @@ export function Home(): ReactNode {
   const { counts, activities, tasks, pipeline } = route.useLoaderData()
   const config = useCrmConfig()
   const navigate = useNavigate()
-  const { user } = useRouteContext({ from: '/_crm' })
+  const { user, roles } = useRouteContext({ from: '/_crm' })
   const [prompt, setPrompt] = useState('')
   const [addingTask, setAddingTask] = useState(false)
   const [creating, setCreating] = useState(false)
@@ -155,11 +164,18 @@ export function Home(): ReactNode {
   // `home.create`: the record people most often come here to add.
   const createKey = config.home?.create
   const createObj = createKey ? config.objects[createKey] : undefined
+  // What this person's roles make of Home: whether the New button is theirs, and which owner field they fill.
+  const mine = roleHome(config, roles?.held ?? [])
+  // The tiles follow the sidebar: what this person's roles leave out of one is left out of the other.
+  const hidden = hiddenObjects(config, roles?.held ?? [])
+  const shown = Object.entries(config.objects).filter(([key]) => !hidden.includes(key))
   const selling = config.home?.pipeline
 
   // Someone adding to the pipeline from their own Home is adding their own record.
   const preset =
-    user && selling && selling.object === createKey ? { [selling.owner]: user.id } : undefined
+    user && selling && selling.object === createKey
+      ? { [mine.pipeline?.owners[0] ?? ownerFields(selling.owner)[0] ?? '']: user.id }
+      : undefined
 
   const hour = new Date().getHours()
   const greeting = hour < 12 ? 'Good morning' : hour < 18 ? 'Good afternoon' : 'Good evening'
@@ -180,7 +196,7 @@ export function Home(): ReactNode {
               {greeting}
               {user ? `, ${user.name.split(' ')[0]}` : ''}.
             </h1>
-            {createObj && canAdd && (
+            {createObj && canAdd && mine.create && (
               <Button variant="primary" data-guide="home-new" onClick={() => setCreating(true)}>
                 <Plus className="size-3.5" /> New {createObj.label}
               </Button>
@@ -228,7 +244,7 @@ export function Home(): ReactNode {
 
           {config.home?.counts !== false && (
             <div data-guide="home-counts" className="mt-8 grid grid-cols-2 gap-2 sm:grid-cols-4">
-              {Object.entries(config.objects).map(([key, obj]) => (
+              {shown.map(([key, obj]) => (
                 <Link
                   key={key}
                   to="/$object"

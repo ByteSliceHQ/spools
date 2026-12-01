@@ -296,6 +296,63 @@ describe('config schema', () => {
     })
   })
 
+  describe('roles and admins', () => {
+    const withRoles = (roles: Record<string, unknown>, extra: Record<string, unknown> = {}) => ({
+      ...base,
+      roles,
+      ...extra,
+    })
+
+    test('a role has a label, and may hide objects', () => {
+      expect(issues(withRoles({ sales: { label: 'Sales', hide: ['companies'] } }))).toEqual([])
+      expect(issues(withRoles({ sales: { hide: [] } })).length).toBeGreaterThan(0)
+
+      expect(issues(withRoles({ sales: { label: 'Sales', hide: ['nope'] } })).join()).toContain(
+        'unknown object "nope"',
+      )
+    })
+
+    test("a role's part of the pipeline needs a pipeline, and one of its owner fields", () => {
+      const role = { sales: { label: 'Sales', home: { pipeline: { owner: 'seller' } } } }
+      expect(issues(withRoles(role)).join()).toContain('there is no home.pipeline')
+
+      const cfg = structuredClone(withRoles(role)) as any
+
+      cfg.objects.companies.fields = {
+        ...cfg.objects.companies.fields,
+        stage: { type: 'select', options: [{ value: 'open' }, { value: 'won' }] },
+        rep: { type: 'user' },
+      }
+
+      cfg.home = { pipeline: { object: 'companies', stage: 'stage', owner: 'rep', won: ['won'] } }
+      expect(issues(cfg).join()).toContain('"seller" is not one of home.pipeline.owner (rep)')
+
+      cfg.roles.sales.home.pipeline.owner = 'rep'
+      expect(issues(cfg)).toEqual([])
+
+      // Leaving the pipeline off a role's Home needs nothing of the pipeline.
+      expect(issues(withRoles({ office: { label: 'Office', home: { pipeline: false } } }))).toEqual(
+        [],
+      )
+    })
+
+    test('an admin must be someone the access list lets in', () => {
+      const access = (admins: string[]) => ({ access: { allowedDomains: ['example.com'], admins } })
+
+      expect(issues({ ...base, ...access(['Boss@Example.com']) })).toEqual([])
+
+      expect(issues({ ...base, ...access(['boss@elsewhere.test']) }).join()).toContain(
+        `is an admin but the access list doesn't let them in`,
+      )
+    })
+
+    test('"team" can no longer be the key of an object', () => {
+      const cfg = structuredClone(base) as any
+      cfg.objects.team = cfg.objects.companies
+      expect(issues(cfg).join()).toContain('"team" is reserved')
+    })
+  })
+
   describe('home', () => {
     const withDeals = (pipeline: Record<string, unknown>, create?: string) => {
       const cfg = structuredClone(base) as any
@@ -367,6 +424,22 @@ describe('config schema', () => {
       expect(msgs).toContain('"stage" must be a user field on deals')
       expect(msgs).toContain('"title" must be a currency field on deals')
       expect(msgs).toContain('"missing" must be a date field on deals')
+    })
+
+    test('the owner may be a few user fields, each named once', () => {
+      const cfg = withDeals({ ...pipeline, owner: ['designer', 'seller'] })
+      cfg.objects.deals.fields.seller = { type: 'user' }
+      expect(issues(cfg)).toEqual([])
+
+      expect(issues(withDeals({ ...pipeline, owner: ['designer', 'designer'] })).join()).toContain(
+        'name each field once',
+      )
+
+      expect(issues(withDeals({ ...pipeline, owner: ['designer', 'title'] })).join()).toContain(
+        '"title" must be a user field on deals',
+      )
+
+      expect(issues(withDeals({ ...pipeline, owner: [] })).length).toBeGreaterThan(0)
     })
 
     test('won and lost must be stages, different ones, and leave one open', () => {
