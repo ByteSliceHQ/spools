@@ -64,6 +64,23 @@ export const KEEP_READ_MS = 2000
 /** What a repeat whose first answer's body was not kept is answered with, beside its status. */
 export const WITHHELD = { replayed: true, body: 'withheld' } as const
 
+/** The longest an answer may be kept: past it a `keepFor` is a mistake, not a choice. */
+const KEEP_AT_MOST_MS = 10 * 365 * 86_400_000
+
+/** How long `keepFor` says, in whole milliseconds, or null when it isn't a span above 0 (and sane). */
+function keepingMs(input: Duration.Input): number | null {
+  const duration = Duration.fromInput(input)
+
+  if (duration._tag === 'None') {
+    return null
+  }
+
+  const ms = Duration.toMillis(duration.value)
+  return Number.isSafeInteger(Math.ceil(ms)) && ms > 0 && ms <= KEEP_AT_MOST_MS
+    ? Math.ceil(ms)
+    : null
+}
+
 /** What a request says of its key: none, one, or something that isn't one. */
 export type KeyRead = { readonly key: string } | 'none' | 'invalid'
 
@@ -172,7 +189,15 @@ export const replayable = <E, R>(
     const ledger = ledgerOf(yield* Store)
     const now = yield* Clock.currentTimeMillis
     const fingerprint = digest(claim.body)
-    const keepMs = Duration.toMillis(Duration.fromInputUnsafe(options.keepFor ?? KEEP_FOR))
+    const keepMs = keepingMs(options.keepFor ?? KEEP_FOR)
+
+    // The route's own setting: a bug in the route when it isn't a span of time above nothing.
+    if (keepMs === null) {
+      return yield* Effect.die(
+        new Error('replayable: `keepFor` must be a duration above 0 and under ten years'),
+      )
+    }
+
     const expiresAt = new Date(now + keepMs)
     const which = { caller: claim.caller, endpoint: claim.endpoint, key: claim.key }
     // This request's own claim: only it lets the key go, renews it or answers it.

@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, test } from 'bun:test'
 
-import { Effect, Exit } from 'effect'
+import { type Duration, Effect, Exit } from 'effect'
 
 import { apiRoute, portalRoute } from '../../src/server/handlers'
 import {
@@ -822,6 +822,43 @@ describe('what a key is for', () => {
 
     const [row] = await db.find(IdempotentRequest, { where: { key: claim.key } })
     expect(row?.status).toBe(201)
+  })
+})
+
+describe('a route’s own numbers', () => {
+  test('a `bodyLimit` or `keepFor` that isn’t one fails the request, and never reads or keeps without a bound', async () => {
+    const original = console.error
+    console.error = () => undefined
+
+    try {
+      const unbounded = portalRoute('crew', 'test.nan', () => Response.json({ ok: true }), {
+        bodyLimit: Number.NaN,
+      })
+
+      const answer = await unbounded({
+        request: crewRequest('/nan', { token: tokens.cara, body: {} }),
+        params: {},
+      })
+
+      expect(answer.status).toBe(500)
+
+      for (const keepFor of [0, -5, 'nonsense' as Duration.Input]) {
+        const claim = {
+          caller: 'portal:crew:keep',
+          endpoint: 'POST /k',
+          key: freshKey(),
+          body: '{}',
+        }
+
+        const exit = await run(
+          Effect.exit(replayable(claim, Effect.succeed(Response.json({})), { keepFor })),
+        ).catch(() => null)
+
+        expect(exit === null || Exit.isFailure(exit)).toBe(true)
+      }
+    } finally {
+      console.error = original
+    }
   })
 })
 

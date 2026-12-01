@@ -108,6 +108,39 @@ describe('in memory', () => {
     expect(answers).toEqual([true, false, true, true, true])
   })
 
+  test('refuses a limit, window or amount that isn’t a whole number above 0, and counts nothing for it', async () => {
+    const answers = await rt().runPromise(
+      Effect.gen(function* () {
+        const limiter = yield* RateLimiter
+        const day = { max: 10, windowMs: 86_400_000 }
+        const refused = []
+
+        for (const amount of [Number.NaN, -1, 0, 1.5, Number.POSITIVE_INFINITY]) {
+          refused.push((yield* Effect.flip(limiter.consume('q', 'k', amount, day)))._tag)
+        }
+
+        refused.push((yield* Effect.flip(limiter.hit('h', 'k', { max: 0, windowMs: 1000 })))._tag)
+
+        refused.push(
+          (yield* Effect.flip(limiter.hit('h', 'k', { max: 3, windowMs: Number.NaN })))._tag,
+        )
+
+        // The quota is as it was: 10 still fits, and 1 more doesn't.
+        return {
+          refused,
+          after: [
+            (yield* limiter.consume('q', 'k', 10, day)).allowed,
+            (yield* limiter.consume('q', 'k', 1, day)).allowed,
+          ],
+        }
+      }),
+    )
+
+    expect(answers.refused.every((tag) => tag === 'Invalid')).toBe(true)
+    expect(answers.refused).toHaveLength(7)
+    expect(answers.after).toEqual([true, false])
+  })
+
   test('is what a Spool gets unless it chooses another', () => {
     expect(memoryRateLimits().layer).toBe(RateLimiter.memory)
   })
@@ -232,6 +265,24 @@ describe('in the database', () => {
     expect(seen.answers).toEqual([true, true, true, false, false, true])
     expect(seen.full).toBe(3)
     expect(seen.swept).toBe(1)
+  })
+
+  test('refuses an amount that isn’t a whole number above 0 before the database is asked', async () => {
+    const rt = await made()
+
+    const outcome = await rt.runPromise(
+      Effect.gen(function* () {
+        const limiter = yield* RateLimiter
+        const day = { max: 10, windowMs: 86_400_000 }
+        const tag = (yield* Effect.flip(limiter.consume('qn', 'k', Number.NaN, day)))._tag
+        return {
+          tag,
+          rows: yield* (yield* Store).count(RateLimitSlot, { where: { bucket: 'qn' } }),
+        }
+      }),
+    )
+
+    expect(outcome).toEqual({ tag: 'Invalid', rows: 0 })
   })
 
   test('keeps no address or user id, only a hash of it', async () => {

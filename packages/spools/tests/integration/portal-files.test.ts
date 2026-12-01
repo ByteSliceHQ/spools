@@ -138,6 +138,58 @@ describe('an upload', () => {
     expect(drive.calls.length).toBe(before)
   })
 
+  test('a size that isn’t a whole number of bytes is refused first, and never spoils the day’s count', async () => {
+    const limits = spool().config.portals?.['crew']?.limits
+
+    if (!limits) {
+      throw new Error('the fixture has a crew portal')
+    }
+
+    const was = { ...limits }
+    limits.uploadsPerDay = 10
+    limits.uploadMegabytesPerDay = 1
+
+    try {
+      const before = drive.calls.length
+
+      for (const sizeBytes of [Number.NaN, -1, 0, 1.5, Number.POSITIVE_INFINITY, 2 ** 60]) {
+        const answer = await as(tokens.cara, () =>
+          api.startPortalUpload(photo({ name: 'odd.jpg', sizeBytes }), rules),
+        )
+
+        expect(answer.status).toBe(400)
+      }
+
+      expect(drive.calls.length).toBe(before)
+
+      // The day's megabyte is still counted as it should be: 600 KB fits, 600 KB more doesn't.
+      const start = (name: string) =>
+        as(tokens.cara, () => api.startPortalUpload(photo({ name, sizeBytes: 600_000 }), rules))
+
+      expect((await start('first.jpg')).status).toBe(200)
+      expect((await start('second.jpg')).status).toBe(400)
+    } finally {
+      Object.assign(limits, was)
+    }
+  })
+
+  test('a file whose size the store can’t say is not kept for a member', async () => {
+    drive.state.sizes = false
+
+    try {
+      const started = await as(tokens.cara, () =>
+        api.startPortalUpload(photo({ name: 'unsized.jpg' }), rules),
+      )
+
+      await drive.handle(started.body.answer.url, { method: 'PUT', body: BYTES.buffer })
+      const finished = await as(tokens.cara, () => api.finishPortalUpload(started.body.answer.id))
+      expect(finished.status).not.toBe(200)
+      expect([...drive.docs.values()].some((doc) => doc.name === 'unsized.jpg')).toBe(false)
+    } finally {
+      drive.state.sizes = true
+    }
+  })
+
   test('past the member’s uploads or megabytes for the day is refused, before the store is asked', async () => {
     const limits = spool().config.portals?.['crew']?.limits
 

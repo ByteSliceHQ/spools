@@ -1,7 +1,7 @@
 import { Clock, Context, Effect, Layer } from 'effect'
 
 import type { Adapter } from './adapter'
-import type { DatabaseError, ScopeRefused, Timeout } from './errors'
+import { type DatabaseError, Invalid, type ScopeRefused, type Timeout } from './errors'
 
 /**
  * Rate limits: at most `max` hits for one key in any `windowMs`, a sliding
@@ -22,7 +22,37 @@ export type Hit =
   | { readonly allowed: true }
   | { readonly allowed: false; readonly retryAfter: number }
 
-type Call<A> = Effect.Effect<A, DatabaseError | Timeout | ScopeRefused>
+type Call<A> = Effect.Effect<A, DatabaseError | Timeout | ScopeRefused | Invalid>
+
+/** A whole number above 0, as every limit, window and amount is: `NaN`, `Infinity`, 0, fractions and negatives are not. */
+export const isCount = (value: number): boolean => Number.isSafeInteger(value) && value > 0
+
+/** Refuses a limit or an amount that isn't one, before anything is counted: a bad number never spoils a count. */
+const mustCount = (limit: Limit, amount = 1): Effect.Effect<void, Invalid> =>
+  isCount(limit.max) && isCount(limit.windowMs) && isCount(amount)
+    ? Effect.void
+    : Effect.fail(
+        new Invalid({
+          message:
+            'A rate limit counts whole numbers above 0: its limit, its window and an amount.',
+        }),
+      )
+
+/**
+ * A limiter that checks every limit and amount before the one it wraps counts
+ * anything (`isCount`). Both built-in limiters are wrapped; wrap one of your own
+ * with it too.
+ */
+export const checkedLimiter = (limiter: RateLimiter['Service']): RateLimiter['Service'] =>
+  RateLimiter.of({
+    hit: (bucket, key, limit) => Effect.andThen(mustCount(limit), limiter.hit(bucket, key, limit)),
+    wait: (bucket, key, limit) =>
+      Effect.andThen(mustCount(limit), limiter.wait(bucket, key, limit)),
+    record: (bucket, key, limit) =>
+      Effect.andThen(mustCount(limit), limiter.record(bucket, key, limit)),
+    consume: (bucket, key, amount, limit) =>
+      Effect.andThen(mustCount(limit, amount), limiter.consume(bucket, key, amount, limit)),
+  })
 
 export class RateLimiter extends Context.Service<
   RateLimiter,
@@ -106,7 +136,7 @@ export function memoryLimiter(maxKeys = 10_000): RateLimiter['Service'] {
     }
   }
 
-  return RateLimiter.of({
+  return checkedLimiter({
     wait: (bucket, key, limit) =>
       Effect.map(Clock.currentTimeMillis, (now) =>
         waitFor(recent(bucket, key, limit.windowMs, now), limit, now),

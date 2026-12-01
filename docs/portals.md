@@ -379,7 +379,15 @@ kilobytes; a day is a UTC day). An upload counts when it is started, finished or
 refused for its size has spent one of the day's uploads and none of its kilobytes. A file the
 store kept that is larger than its upload declared is removed when it is finished, and the
 member is told it was not kept: the drive adapters compare what they stored with what was
-declared, and FlashDrive is asked the size of what it kept.
+declared, and FlashDrive is asked the size of what it kept. A store asked that can't say how
+large a file is has it removed too, for a member (a teammate's is kept, as before). A size that
+isn't a whole number of bytes above 0 is refused before anything else is asked or counted.
+
+An upload started and sent but never finished leaves: its row in `file_uploads`, removed when
+the same person starts another upload a day or more later; with the drive adapters (S3, a local
+disk) a pending file and its bytes, removed by the adapter's sweep about an hour after they are
+a day old; with FlashDrive, the store's own reservation and bytes, which FlashDrive expires by
+its own rules. Nothing of it is shown in the CRM, and none of it counts as a file.
 Only the member who started an upload can finish it, and the file goes on the record's timeline
 as theirs. A file store that wants uploads passed through this server (the drive on a local
 disk) can't take a member's (`unavailable`). What each store does with the declared type is in

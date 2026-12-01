@@ -35,6 +35,7 @@ import {
   Timeout,
   Unauthorized,
 } from './errors'
+import { isCount } from './rate-limit'
 
 /**
  * Where TanStack Start hands a request to an Effect program, and gets back
@@ -415,11 +416,18 @@ const once = <E, R>(
   program: (request: Request, body: string) => Effect.Effect<Response, E, R>,
 ): Effect.Effect<Response, E | Invalid | StaffError, R | Services> =>
   Effect.gen(function* () {
+    const limit = options.bodyLimit ?? BODY_LIMIT
+
+    // The route's own setting: `NaN` would read a body of any size. A bug in the route, refused.
+    if (!isCount(limit)) {
+      return yield* Effect.die(new Error('`bodyLimit` must be a whole number of bytes above 0'))
+    }
+
     if (!isWrite(request)) {
       return yield* program(request, '')
     }
 
-    const body = yield* readBody(request, options.bodyLimit ?? BODY_LIMIT)
+    const body = yield* readBody(request, limit)
 
     if (body === null) {
       return noStore({ error: 'too_large' }, 413)

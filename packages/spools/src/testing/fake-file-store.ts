@@ -44,6 +44,8 @@ export function createFakeStore(
     sdkOnly: false,
     /** Whether the fuller documents listing is refused, as on an older drive. */
     plainListingOnly: false,
+    /** Whether a document says how large it is (`source_bytes`), as a store that can't would not. */
+    sizes: true,
   }
 
   let seq = 0
@@ -432,8 +434,8 @@ export function createFakeStore(
           id: d.id,
           latest_revision: String(d.revision),
           folder_id: d.folder,
-          // What the store kept, whatever the upload declared.
-          source_bytes: d.bytes?.length ?? 0,
+          // What the store kept, whatever the upload declared (unless it is one that can't say).
+          source_bytes: state.sizes ? (d.bytes?.length ?? 0) : null,
         })
       }
 

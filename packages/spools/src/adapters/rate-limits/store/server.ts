@@ -5,6 +5,7 @@ import { Clock, Effect, Layer } from 'effect'
 import { CurrentPortal } from '../../../server/runtime/access'
 import { policies, withPolicy } from '../../../server/runtime/policies'
 import {
+  checkedLimiter,
   type Hit,
   type Limit,
   RateLimiter,
@@ -317,7 +318,7 @@ const layerOf = (rowsPerBucket: number) =>
             )
           : Effect.void
 
-      return RateLimiter.of({
+      return checkedLimiter({
         wait: (bucket, raw, limit) =>
           limited(
             'wait',

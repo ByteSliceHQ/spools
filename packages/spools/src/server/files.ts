@@ -1205,6 +1205,18 @@ export const finishUpload = Effect.fn('files.finishUpload')(function* (
     })
   }
 
+  // A store asked how large the file is that couldn't say (`null`; a store that checks sizes
+  // itself says nothing at all): a portal member's upload is counted against a quota from its
+  // declared size, so one that can't be checked is not kept. A teammate's is, as before.
+  if (outcome.sizeBytes === null && row.uploadedBy.startsWith('portal:')) {
+    yield* Effect.ignore(files.deleteFile(outcome.fileId))
+
+    return yield* new FilesError({
+      message: "The file store couldn't say how large the file is, so it was not kept.",
+      code: 'upload_size_unknown',
+    })
+  }
+
   if (row.objectKey && row.recordId) {
     const ref = { objectKey: row.objectKey, recordId: row.recordId }
 

@@ -21,7 +21,7 @@ import * as config from './runtime/config'
 import { FilesError, Invalid, NotFound, portalRefused } from './runtime/errors'
 import { FileStore } from './runtime/files'
 import { type Identity, PortalMemory } from './runtime/portal-memory'
-import { RateLimiter } from './runtime/rate-limit'
+import { isCount, RateLimiter } from './runtime/rate-limit'
 import { Tokens } from './runtime/tokens'
 import { asSystem, portalBookkeeping, scopeOnly, scopesOn } from './scopes'
 import { crmConfig, objectTable } from './spool'
@@ -128,10 +128,28 @@ export const UNKNOWN_ADDRESS = 'unknown'
  * it, nothing tells callers apart: `UNKNOWN_ADDRESS`.
  */
 export const clientAddress = Effect.fn('portals.clientAddress')(function* (headers: Headers) {
-  const hops = Number.parseInt((yield* config.variable('TRUST_PROXY')) ?? '0', 10)
-  const trusted = Number.isSafeInteger(hops) && hops > 0 ? hops : 0
+  const trusted = trustedHops(yield* config.variable('TRUST_PROXY'))
   return clientIp(headers.get('x-forwarded-for'), undefined, trusted) ?? UNKNOWN_ADDRESS
 })
+
+/** The most proxies `TRUST_PROXY` may say: more is a mistake, not a deployment. */
+const MOST_HOPS = 10
+
+/**
+ * How many proxies `TRUST_PROXY` says are in front of the server: digits only,
+ * 1 to 10. Anything else ("1abc", "-1", "1e3", "yes") is 0, no address, so a
+ * mistyped value fails closed (the server refuses to start with portals).
+ */
+export function trustedHops(raw: string | undefined): number {
+  const value = (raw ?? '').trim()
+
+  if (!/^\d{1,2}$/.test(value)) {
+    return 0
+  }
+
+  const hops = Number(value)
+  return hops >= 1 && hops <= MOST_HOPS ? hops : 0
+}
 
 /** The setting a Spool with portals and no caller address sets to start all the same. */
 export const PORTALS_ADDRESS_OPT_OUT = 'PORTALS_WITHOUT_CALLER_ADDRESS'
@@ -157,9 +175,7 @@ export function portalAddressCheck(
     (env['NODE_ENV'] === 'development' || env['NODE_ENV'] === 'test') &&
     (env['VERCEL_ENV'] === undefined || env['VERCEL_ENV'] === 'development')
 
-  const hops = Number(env['TRUST_PROXY'] ?? '')
-
-  if (!hasPortals || development || (Number.isSafeInteger(hops) && hops > 0)) {
+  if (!hasPortals || development || trustedHops(env['TRUST_PROXY']) > 0) {
     return null
   }
 
@@ -186,9 +202,7 @@ export const reportPortalAddresses = Effect.fn('portals.reportAddresses')(functi
     return
   }
 
-  const hops = Number.parseInt((yield* config.variable('TRUST_PROXY')) ?? '0', 10)
-
-  if (!Number.isSafeInteger(hops) || hops <= 0) {
+  if (trustedHops(yield* config.variable('TRUST_PROXY')) === 0) {
     yield* Effect.logWarning(
       "[portals] TRUST_PROXY is not set, so portal callers' addresses can't be told apart: failed sign-in checks are counted for everyone together. Set it to the number of proxies in front of the server (1 on Vercel or behind one reverse proxy). See docs/deployment.md.",
     )
@@ -565,6 +579,20 @@ export const startPortalUpload = Effect.fn('portals.startUpload')(function* (
   rules: PortalUploadRules,
 ) {
   const member = yield* mustBeMember
+
+  // A size is a whole number of bytes above 0, checked before anything counts or compares it:
+  // `NaN` is larger than nothing, and would pass every check below and spoil a quota's count.
+  if (!isCount(upload.sizeBytes)) {
+    return yield* new Invalid({ message: 'Say how large the file is, in bytes.' })
+  }
+
+  // The route's own rule: a bug in the route when it isn't a size, refused rather than ignored.
+  if (!isCount(rules.maxBytes)) {
+    return yield* Effect.die(
+      new Error('startPortalUpload: `maxBytes` must be a whole number above 0'),
+    )
+  }
+
   yield* folderAllowed(member, upload.objectKey, upload.folder)
   const type = upload.contentType.trim().toLowerCase()
 

@@ -7,6 +7,7 @@ import {
   PORTALS_ADDRESS_OPT_OUT,
   PORTALS_ADDRESS_OPT_OUT_VALUE,
   portalAddressCheck,
+  trustedHops,
 } from '../../src/server/portals'
 import { Auth, type AuthAdapter } from '../../src/server/runtime/auth'
 import { defineSpool, spool } from '../../src/server/spool'
@@ -248,6 +249,19 @@ describe('columns', () => {
 
 describe('start-up without a caller address', () => {
   const production = { NODE_ENV: 'production' }
+
+  test('TRUST_PROXY is digits, 1 to 10, and anything else is no address', () => {
+    expect([' 2 ', '1', '10'].map(trustedHops)).toEqual([2, 1, 10])
+
+    for (const value of [undefined, '', '0', '11', '1abc', '-1', '1e1', '1.5', 'yes', '0x1']) {
+      expect(trustedHops(value)).toBe(0)
+    }
+
+    // A mistyped value is no address, so the server refuses to start rather than trust it.
+    expect(portalAddressCheck(true, { ...production, TRUST_PROXY: '1abc' })).toHaveProperty(
+      'refuse',
+    )
+  })
 
   test('a production server with portals and no TRUST_PROXY refuses to start, saying what to set', () => {
     const check = portalAddressCheck(true, production)
