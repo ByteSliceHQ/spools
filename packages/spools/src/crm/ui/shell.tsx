@@ -40,6 +40,7 @@ import { cx, IconButton, Kbd } from './kit'
 import { MailboxDialog } from './mailbox'
 import { SearchPalette } from './search'
 import { searchIndex, switchScope } from './session'
+import { SidebarEntries } from './slots'
 
 type Favorite = { objectKey: string; recordId: string; title: string }
 type Theme = 'light' | 'dark'
@@ -284,6 +285,11 @@ export function CrmShell({
                     {config.roles && roles?.admin && (
                       <NavLink to="/team" icon={Users} label="Team" />
                     )}
+                    <SidebarEntries
+                      hidden={hidden}
+                      className={navItem}
+                      activeClassName={navActive.className}
+                    />
 
                     {favorites.length > 0 && (
                       <Section title="Favorites" anchor="nav-favorites">

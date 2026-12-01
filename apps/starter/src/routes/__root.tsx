@@ -4,8 +4,9 @@ import { createRootRoute, HeadContent, Outlet, Scripts } from '@tanstack/react-r
 
 import { AuthClientProvider } from '@swirls/spools/ui/auth'
 import { getBrandFn } from '@swirls/spools/ui/brand'
+import { SpoolUiProvider } from '@swirls/spools/ui/slots'
 
-import { authClients } from '../spool.ui'
+import { authClients, ui } from '../spool.ui'
 
 import appCss from '../styles.css?url'
 
@@ -28,15 +29,17 @@ function RootComponent() {
   const brand = Route.useLoaderData()
   return (
     <AuthClientProvider clients={authClients} id={brand?.auth}>
-      <html lang="en">
-        <head>
-          <HeadContent />
-        </head>
-        <body>
-          <Outlet />
-          <Scripts />
-        </body>
-      </html>
+      <SpoolUiProvider ui={ui}>
+        <html lang="en">
+          <head>
+            <HeadContent />
+          </head>
+          <body>
+            <Outlet />
+            <Scripts />
+          </body>
+        </html>
+      </SpoolUiProvider>
     </AuthClientProvider>
   )
 }

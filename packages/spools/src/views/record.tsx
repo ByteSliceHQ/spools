@@ -28,6 +28,7 @@ import { Avatar, Button, Count, cx, IconButton, MenuItem, MenuLabel, Popover } f
 import { NewRecordDialog } from '../crm/ui/new-record-dialog'
 import { rememberOpened } from '../crm/ui/search'
 import { TopBar } from '../crm/ui/shell'
+import { RecordPanels } from '../crm/ui/slots'
 import { useCrmConfig, useCrmObject } from '../crm/ui/use-crm'
 import {
   ActivityList,
@@ -459,6 +460,8 @@ export function RecordPage(): ReactNode {
               </dl>
             )}
           </div>
+
+          <RecordPanels objectKey={object} record={record} config={config} />
         </aside>
 
         <section className="flex min-w-0 flex-1 flex-col">

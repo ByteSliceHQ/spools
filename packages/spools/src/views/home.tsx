@@ -10,6 +10,7 @@ import { ObjectIcon } from '../crm/ui/icons'
 import { Button, Count, cx, dotColor, IconButton, relativeTime } from '../crm/ui/kit'
 import { NewRecordDialog } from '../crm/ui/new-record-dialog'
 import { objectIndex, TopBar } from '../crm/ui/shell'
+import { HomePanels } from '../crm/ui/slots'
 import { useCrmConfig } from '../crm/ui/use-crm'
 import { TaskDialog, TaskRow } from '../crm/ui/workspace'
 import { useWriteReach } from '../crm/ui/write-reach'
@@ -262,6 +263,8 @@ export function Home(): ReactNode {
               ))}
             </div>
           )}
+
+          <HomePanels config={config} hidden={hidden} />
 
           <section className="mt-8" data-guide="home-tasks">
             <header className="mb-1 flex h-7 items-center gap-1.5">
