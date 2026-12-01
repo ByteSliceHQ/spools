@@ -213,21 +213,7 @@ describe('refusals', () => {
     expect((await call(crewRequest('/x', { token: tokens.eve }))).status).toBe(200)
   })
 
-  test('with no address to go by, the portal checks at most so many tokens a minute, and none past it', async () => {
-    let checked = 0
-
-    const counting = Layer.succeed(
-      Tokens,
-      Tokens.of({
-        verify: (token) =>
-          Effect.sync(() => {
-            checked++
-            return token === tokens.cara ? users.cara.id : null
-          }),
-      }),
-    )
-
-    await installWorld({ tokens: counting })
+  test('with no address to go by, an anonymous flood never gets a valid member a 429', async () => {
     const limits = spool().config.portals?.['crew']?.limits
 
     if (!limits) {
@@ -235,17 +221,29 @@ describe('refusals', () => {
     }
 
     const was = limits.verificationsPerMinute
+    // The breaker that counts failed checks: tripped early here.
     limits.verificationsPerMinute = 8
 
     try {
-      const statuses = []
+      const flood = []
 
-      for (let i = 0; i < 12; i++) {
-        statuses.push((await call(crewRequest('/x', { token: `tok-flood-${i}` }))).status)
+      // Bad tokens and another member's valid ones, as fast as they come.
+      for (let i = 0; i < 30; i++) {
+        flood.push((await call(crewRequest('/x', { token: `tok-flood-${i}` }))).status)
+        flood.push((await call(crewRequest('/x', { token: tokens.eve }))).status)
       }
 
-      expect(statuses).toEqual([...Array(8).fill(401), ...Array(4).fill(429)])
-      expect(checked).toBe(8)
+      const bad = flood.filter((_, i) => i % 2 === 0)
+      const eve = flood.filter((_, i) => i % 2 === 1)
+
+      // The breaker counts failed checks only: past it a bad token is 429, a valid one never is
+      // (Eve's own per-member limit, 40 a minute in the fixture, is the only limit on her).
+      expect(bad.slice(0, 8)).toEqual(Array(8).fill(401))
+      expect(bad.slice(8).every((status) => status === 429)).toBe(true)
+      expect(eve.every((status) => status === 200)).toBe(true)
+
+      // And any other member goes on as before.
+      expect((await call(crewRequest('/x', { token: tokens.cara }))).status).toBe(200)
     } finally {
       limits.verificationsPerMinute = was
     }

@@ -70,4 +70,27 @@ describe('the keys known', () => {
     expect(await ring.knows('k')).toBe(false)
     expect(fetched).toBe(2)
   })
+
+  test('hands over the key itself, and fetches keys due again once, however many ask at once', async () => {
+    let fetched = 0
+    let clock = 0
+
+    const ring = keyring<string>(
+      async () => {
+        fetched++
+        await Bun.sleep(5)
+        return [['ins_key_1', `pem-${fetched}`] as const]
+      },
+      { refreshMs: 60_000, maxAgeMs: 600_000, now: () => clock },
+    )
+
+    expect(await ring.keyFor('ins_key_1')).toBe('pem-1')
+    expect(await ring.keyFor('nope')).toBeNull()
+
+    // Keys known too long are fetched again on the next use: one fetch, shared.
+    clock += 600_001
+    const all = await Promise.all(Array.from({ length: 50 }, () => ring.keyFor('ins_key_1')))
+    expect(all.every((key) => key === 'pem-2')).toBe(true)
+    expect(fetched).toBe(2)
+  })
 })

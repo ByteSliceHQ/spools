@@ -115,8 +115,9 @@ export const portalSchema = z.object({
       /** Failed sign-in checks a minute from one address, before it is refused without checking. */
       failuresPerMinute: z.number().int().min(1).max(100_000).default(30),
       /**
-       * Tokens the portal checks a minute, all together, for callers whose address
-       * can't be told (no `TRUST_PROXY`): past it, 429 before any is checked.
+       * A circuit breaker for callers whose address can't be told (no `TRUST_PROXY`):
+       * failed token checks a minute, all together, past which a bad token is 429
+       * instead of 401. Counts only failed checks; a valid token is never refused by it.
        */
       verificationsPerMinute: z.number().int().min(1).max(1_000_000).default(6000),
       /** Uploads one member may start in any day. */

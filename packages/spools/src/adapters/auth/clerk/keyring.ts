@@ -1,4 +1,4 @@
-import { Schema } from 'effect'
+import { Predicate, Schema } from 'effect'
 
 /**
  * The signing keys a Clerk instance uses, as far as this server knows them,
@@ -35,20 +35,43 @@ export type Keyring = {
   readonly knows: (kid: string) => Promise<boolean>
 }
 
-export function keyring(
-  fetchKids: () => Promise<readonly string[]>,
-  options: { readonly refreshMs?: number; readonly now?: () => number } = {},
-): Keyring {
+/** The keys themselves too, by id: for checking a token against one without the SDK fetching it. */
+export type KeyringOf<Key> = Keyring & {
+  /** The key `kid` names, or null when the instance has none by that id (as far as may be asked). */
+  readonly keyFor: (kid: string) => Promise<Key | null>
+}
+
+export function keyring<Key = true>(
+  fetchKeys: () => Promise<Iterable<string | readonly [string, Key]>>,
+  options: {
+    readonly refreshMs?: number
+    /** How long keys known are trusted before they are fetched again on the next use (a removed key goes). */
+    readonly maxAgeMs?: number
+    readonly now?: () => number
+  } = {},
+): KeyringOf<Key> {
   const refreshMs = options.refreshMs ?? 60_000
+  const maxAgeMs = options.maxAgeMs ?? 3_600_000
   const now = options.now ?? Date.now
-  let known = new Set<string>()
+  let known = new Map<string, Key | true>()
   let fetchedAt = Number.NEGATIVE_INFINITY
   let fetching: Promise<void> | null = null
 
+  // One fetch at a time, whoever asks: every request waiting on it shares it.
   const refresh = (): Promise<void> => {
-    fetching ??= fetchKids()
-      .then((kids) => {
-        known = new Set(kids)
+    fetching ??= fetchKeys()
+      .then((keys) => {
+        const next = new Map<string, Key | true>()
+
+        for (const entry of keys) {
+          if (Predicate.isString(entry)) {
+            next.set(entry, true)
+          } else {
+            next.set(entry[0], entry[1])
+          }
+        }
+
+        known = next
       })
       // A Clerk that can't be asked: the keys known stay, and it is asked again after the wait.
       .catch(() => undefined)
@@ -60,18 +83,26 @@ export function keyring(
     return fetching
   }
 
+  const lookup = async (kid: string): Promise<Key | true | null> => {
+    const stale = now() - fetchedAt >= maxAgeMs
+
+    if (known.has(kid) && !stale) {
+      return known.get(kid) ?? null
+    }
+
+    if (now() - fetchedAt < refreshMs && !fetching) {
+      return known.get(kid) ?? null
+    }
+
+    await refresh()
+    return known.get(kid) ?? null
+  }
+
   return {
-    knows: async (kid) => {
-      if (known.has(kid)) {
-        return true
-      }
-
-      if (now() - fetchedAt < refreshMs && !fetching) {
-        return false
-      }
-
-      await refresh()
-      return known.has(kid)
+    knows: async (kid) => (await lookup(kid)) !== null,
+    keyFor: async (kid) => {
+      const key = await lookup(kid)
+      return key === null || key === true ? null : key
     },
   }
 }

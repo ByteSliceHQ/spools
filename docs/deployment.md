@@ -144,8 +144,21 @@ A Spool with [portals](portals.md) needs two settings wherever it runs:
   one reverse proxy (nginx, Caddy, a load balancer) that appends the caller's address to
   `X-Forwarded-For`, set it to `1`; behind a CDN and then a load balancer, `2`. Never set it
   higher than the proxies you have: a caller could then name any address they like. Without it
-  every caller is one address. A valid token is never held back by that count, but bad tokens
-  from anywhere are limited together, and a server in production says so once when it starts.
+  a server with portals **refuses to start** outside development and tests, and says what to
+  set. If the platform in front of the server limits portal callers itself (a WAF, an API
+  gateway, Vercel's firewall rules), say so with
+  `PORTALS_WITHOUT_CALLER_ADDRESS=platform-limits-callers`: the server then starts, says so in
+  its log, and counts no failed sign-in checks per caller. A valid token is never refused for
+  what other callers send either way.
+- **An offline token key.** With `clerk()`, set `CLERK_JWT_KEY` (the instance's PEM public key,
+  from the Clerk dashboard's API keys) so tokens are checked without asking Clerk. Without it
+  the server fetches the instance's keys itself, at most once a minute for a key id it hasn't
+  seen and once an hour otherwise, shared by every request, and refuses a token naming a key the
+  instance doesn't have before asking anything.
+- **Limits in front of the portal's routes.** A portal's own limits are per member (and per
+  address with `TRUST_PROXY`). Put a request-rate limit for the portal's routes in the platform
+  in front (Vercel's firewall, Cloudflare, nginx `limit_req`) as well, so a flood is turned
+  away before it reaches the server at all.
 
 ## 5. Swirls
 

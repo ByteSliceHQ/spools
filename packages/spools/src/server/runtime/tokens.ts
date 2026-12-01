@@ -13,10 +13,11 @@ import { Context, Effect, Layer, Predicate } from 'effect'
  * every bearer token that reaches a portal route, made-up ones included. It
  * checks locally (a signature against keys it holds) or against what it has
  * cached, and never calls out per token: a lookup a token can trigger (a key
- * id it hasn't seen) happens at most once in a while, shared by every caller
- * (the Clerk adapter's keyring). The framework also caps how many tokens a
- * portal checks a minute for callers it can't tell apart
- * (`limits.verificationsPerMinute`).
+ * id it hasn't seen, keys due again) happens at most once in a while, shared by
+ * every caller (the Clerk adapter's keyring, which hands the key it holds to
+ * Clerk's SDK so the SDK never fetches keys itself). The framework counts
+ * nothing before a token is checked: a valid token is never refused for what
+ * other callers send.
  */
 
 export type VerifyOptions = {

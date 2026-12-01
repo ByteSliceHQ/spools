@@ -133,6 +133,47 @@ export const clientAddress = Effect.fn('portals.clientAddress')(function* (heade
   return clientIp(headers.get('x-forwarded-for'), undefined, trusted) ?? UNKNOWN_ADDRESS
 })
 
+/** The setting a Spool with portals and no caller address sets to start all the same. */
+export const PORTALS_ADDRESS_OPT_OUT = 'PORTALS_WITHOUT_CALLER_ADDRESS'
+
+/** The value it takes: the platform in front of the server limits portal callers itself. */
+export const PORTALS_ADDRESS_OPT_OUT_VALUE = 'platform-limits-callers'
+
+/**
+ * Whether a server may start with portals when it can't tell its callers'
+ * addresses apart (`TRUST_PROXY` unset or not a whole number above 0), outside
+ * development and tests. Without an address the per-address failed-check limit
+ * can't hold anyone back, so the server refuses to start until `TRUST_PROXY` is
+ * set, or until the app says, by `PORTALS_WITHOUT_CALLER_ADDRESS=platform-limits-callers`,
+ * that the platform in front of it limits callers (it is then said at start).
+ * Null when there is nothing to say. Read from the environment at start
+ * (entry.ts), before any request.
+ */
+export function portalAddressCheck(
+  hasPortals: boolean,
+  env: Readonly<Record<string, string | undefined>>,
+): { readonly refuse: string } | { readonly note: string } | null {
+  const development =
+    (env['NODE_ENV'] === 'development' || env['NODE_ENV'] === 'test') &&
+    (env['VERCEL_ENV'] === undefined || env['VERCEL_ENV'] === 'development')
+
+  const hops = Number(env['TRUST_PROXY'] ?? '')
+
+  if (!hasPortals || development || (Number.isSafeInteger(hops) && hops > 0)) {
+    return null
+  }
+
+  if (env[PORTALS_ADDRESS_OPT_OUT] === PORTALS_ADDRESS_OPT_OUT_VALUE) {
+    return {
+      note: `[portals] TRUST_PROXY is not set, and ${PORTALS_ADDRESS_OPT_OUT}=${PORTALS_ADDRESS_OPT_OUT_VALUE} says the platform in front of this server limits portal callers: portals start without telling callers apart (no per-address limit on failed sign-in checks).`,
+    }
+  }
+
+  return {
+    refuse: `This Spool has portals, and TRUST_PROXY is not set, so callers' addresses can't be told apart and failed sign-in checks can't be limited per caller. Set TRUST_PROXY to the number of proxies in front of the server (1 on Vercel or behind one reverse proxy; see docs/deployment.md#portals), or, if the platform in front of the server limits portal callers itself, set ${PORTALS_ADDRESS_OPT_OUT}=${PORTALS_ADDRESS_OPT_OUT_VALUE}.`,
+  }
+}
+
 /**
  * Says once, when the server starts in production, that a Spool with portals
  * can't tell its callers' addresses apart (`TRUST_PROXY` unset): the failed
@@ -250,11 +291,13 @@ export const portalCaller = Effect.fn('portals.caller')(function* (
   const cool = limits.wait(failBucket, address, failures)
 
   // A known address that has failed too often is refused before its token is looked at, and its
-  // bad tokens are counted against it. With no address to go by there is no caller to hold back:
-  // one shared count would let anyone sending bad tokens lock every member out, so a bad token is
-  // simply 401 (a front end that refreshes on 401 gets a fresh one), and what bounds the cost of
-  // checking tokens is a cap on how many this portal checks a minute for callers it can't tell
-  // apart (`limits.verificationsPerMinute`), counted before any is checked.
+  // bad tokens are counted against it. With no address to go by there is no caller to hold back,
+  // and nothing is counted before a token is checked: a valid token always goes on, whatever
+  // anyone else sends. Checking is cheap and calls out at most once in a while (the `Tokens`
+  // contract), so what bounds a flood of bad tokens there is the token check itself, a circuit
+  // breaker that counts only failed checks (`limits.verificationsPerMinute`: past it a bad token is
+  // 429 rather than 401, and the log says once that the portal is being flooded), and the limits
+  // of the platform in front of it (docs/deployment.md#portals).
   const known = address !== UNKNOWN_ADDRESS
 
   if (known) {
@@ -265,10 +308,24 @@ export const portalCaller = Effect.fn('portals.caller')(function* (
     }
   }
 
-  /** A token that proved nothing: counted against a known address, and refused. */
+  /** A token that proved nothing: counted against a known address, or the breaker, and refused. */
   const failed = Effect.gen(function* () {
     if (known) {
       yield* limits.record(failBucket, address, failures)
+      return refused({ status: 401, code: 'unauthorized' })
+    }
+
+    const breaker = yield* limits.consume(`portal:${portalKey}:failed-checks`, UNKNOWN_ADDRESS, 1, {
+      max: portal.limits.verificationsPerMinute,
+      windowMs: MINUTE,
+    })
+
+    if (!breaker.allowed) {
+      yield* memory.sayOnce(
+        `[portals] ${portalKey}: more than ${portal.limits.verificationsPerMinute} bad tokens a minute from callers whose address can't be told; they are answered 429 until it eases. Set TRUST_PROXY, and limit the portal's routes in front of the server (docs/deployment.md).`,
+      )
+
+      return coolingFor(breaker.retryAfter)
     }
 
     return refused({ status: 401, code: 'unauthorized' })
@@ -278,17 +335,6 @@ export const portalCaller = Effect.fn('portals.caller')(function* (
 
   if (!token) {
     return yield* failed
-  }
-
-  if (!known) {
-    const checked = yield* limits.consume(`portal:${portalKey}:verifications`, UNKNOWN_ADDRESS, 1, {
-      max: portal.limits.verificationsPerMinute,
-      windowMs: MINUTE,
-    })
-
-    if (!checked.allowed) {
-      return coolingFor(checked.retryAfter)
-    }
   }
 
   const userId = yield* (yield* Tokens).verify(token, {

@@ -8,10 +8,11 @@ import { withSecurityHeaders } from './headers'
 import { validateIntegrations } from './integrations'
 import { startMarketing } from './marketing'
 import { validateMarketing } from './marketing-networks'
-import { reportPortalAddresses } from './portals'
+import { portalAddressCheck, reportPortalAddresses } from './portals'
 import { runtime } from './runtime/app'
 import { reportScopesWaiting } from './scope-backfill'
 import { reportUnlisted } from './scopes'
+import { crmConfig } from './spool'
 import { startSync } from './sync'
 
 type Handler = { fetch(request: Request): Response | Promise<Response> }
@@ -45,6 +46,21 @@ export function serveSpool(start: Handler): Handler {
     }
 
     console.error(`[config] ${message}`)
+  }
+
+  // A Spool with portals that can't tell its callers apart refuses to start, unless the app says the
+  // platform in front of it limits callers (portals.ts `portalAddressCheck`).
+  const addresses = portalAddressCheck(
+    Object.keys(crmConfig().portals ?? {}).length > 0,
+    process.env,
+  )
+
+  if (addresses && 'refuse' in addresses) {
+    throw new Error(addresses.refuse)
+  }
+
+  if (addresses) {
+    console.warn(addresses.note)
   }
 
   for (const problem of validateMarketing()) {

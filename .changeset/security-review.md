@@ -35,3 +35,7 @@ Fixes from a security review of record rules, role access, the tool API and rate
   where it used to go through: wrap that part in `asSystem(() => ...)`. The same holds for an
   `apiRoute`'s or a handler's own code.
 - A rate limiter of your own must implement `consume`.
+- **A Spool with portals refuses to start outside development and tests without `TRUST_PROXY`.**
+  Set it (1 on Vercel or behind one reverse proxy), or, when the platform in front limits portal
+  callers itself, set `PORTALS_WITHOUT_CALLER_ADDRESS=platform-limits-callers`. With `clerk()`,
+  setting `CLERK_JWT_KEY` checks portal tokens offline.

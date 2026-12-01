@@ -1,3 +1,5 @@
+import { createPublicKey } from 'node:crypto'
+
 import { auth, clerkClient, clerkMiddleware } from '@clerk/tanstack-react-start/server'
 import { Effect, Layer, Option, Schema } from 'effect'
 import { z } from 'zod'
@@ -453,13 +455,28 @@ const rolesAtClerk = (from: NonNullable<ClerkOptions['roles']>) =>
  * fetching Clerk's keys. Without it, a token whose key id isn't one of the
  * instance's keys (keyring.ts: fetched at most once a minute) is refused
  * before the SDK is asked, so made-up tokens never make this server call
- * Clerk. A token Clerk refuses, or a Clerk that can't be asked, proves
- * nothing: the caller is told no more than a bad token tells them, and the
- * log says why.
+ * Clerk. The key it names is handed to the SDK (`jwtKey`), so the SDK checks
+ * the signature offline and never fetches keys itself: every request shares
+ * the keyring's one fetch, also when keys are due again. A token Clerk
+ * refuses, or a Clerk that can't be asked, proves nothing: the caller is told
+ * no more than a bad token tells them, and the log says why.
  */
-const signingKeys = keyring(async () => {
+const signingKeys = keyring<string>(async () => {
   const { keys } = await clerkClient().jwks.getJwks()
-  return (keys ?? []).flatMap((jwk) => (jwk.kid ? [jwk.kid] : []))
+
+  return (keys ?? []).flatMap((jwk) => {
+    if (!jwk.kid) {
+      return []
+    }
+
+    // The key as the SDK takes one offline: a PEM public key.
+    const pem = createPublicKey({ key: { ...jwk }, format: 'jwk' }).export({
+      type: 'spki',
+      format: 'pem',
+    })
+
+    return [[jwk.kid, pem] as const]
+  })
 })
 
 const tokens = Layer.succeed(
@@ -469,12 +486,12 @@ const tokens = Layer.succeed(
       Effect.tryPromise({
         try: async () => {
           // With the instance's public key set, the SDK checks offline: nothing to guard.
-          if (!process.env['CLERK_JWT_KEY']) {
-            const kid = kidOf(token)
+          const set = process.env['CLERK_JWT_KEY']
+          const kid = set ? null : kidOf(token)
+          const jwtKey = set ?? (kid === null ? null : await signingKeys.keyFor(kid))
 
-            if (kid === null || !(await signingKeys.knows(kid))) {
-              return null
-            }
+          if (!jwtKey) {
+            return null
           }
 
           const alone = new Request('https://portal.invalid/', {
@@ -483,6 +500,7 @@ const tokens = Layer.succeed(
 
           const state = await clerkClient().authenticateRequest(alone, {
             acceptsToken: 'session_token',
+            jwtKey,
             // Empty only in development (the boundary refuses production without origins).
             authorizedParties: authorizedParties.length > 0 ? [...authorizedParties] : undefined,
           })

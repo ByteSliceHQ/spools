@@ -3,6 +3,11 @@ import { describe, expect, test } from 'bun:test'
 import { toPublicConfig } from '../../src/crm/config'
 import { crmConfigSchema } from '../../src/crm/config-schema'
 import { portalColumns, portalOriginsVariable } from '../../src/crm/portals'
+import {
+  PORTALS_ADDRESS_OPT_OUT,
+  PORTALS_ADDRESS_OPT_OUT_VALUE,
+  portalAddressCheck,
+} from '../../src/server/portals'
 import { Auth, type AuthAdapter } from '../../src/server/runtime/auth'
 import { defineSpool, spool } from '../../src/server/spool'
 import { PORTAL_DECISIONS } from '../../src/server/store/portal'
@@ -238,6 +243,38 @@ describe('columns', () => {
   test('the origins variable is named after the portal', () => {
     expect(portalOriginsVariable('crew')).toBe('PORTAL_CREW_ORIGINS')
     expect(portalOriginsVariable('fieldCrew')).toBe('PORTAL_FIELD_CREW_ORIGINS')
+  })
+})
+
+describe('start-up without a caller address', () => {
+  const production = { NODE_ENV: 'production' }
+
+  test('a production server with portals and no TRUST_PROXY refuses to start, saying what to set', () => {
+    const check = portalAddressCheck(true, production)
+    expect(check && 'refuse' in check ? check.refuse : '').toContain('Set TRUST_PROXY')
+
+    expect(check && 'refuse' in check ? check.refuse : '').toContain(
+      `${PORTALS_ADDRESS_OPT_OUT}=${PORTALS_ADDRESS_OPT_OUT_VALUE}`,
+    )
+
+    // So does one with no NODE_ENV at all, or a TRUST_PROXY that isn't a whole number above 0.
+    expect(portalAddressCheck(true, {})).toHaveProperty('refuse')
+    expect(portalAddressCheck(true, { ...production, TRUST_PROXY: 'yes' })).toHaveProperty('refuse')
+    expect(portalAddressCheck(true, { ...production, TRUST_PROXY: '0' })).toHaveProperty('refuse')
+  })
+
+  test('starts with TRUST_PROXY, with no portals, in development, or when the app says the platform limits callers', () => {
+    expect(portalAddressCheck(true, { ...production, TRUST_PROXY: '1' })).toBeNull()
+    expect(portalAddressCheck(false, production)).toBeNull()
+    expect(portalAddressCheck(true, { NODE_ENV: 'test' })).toBeNull()
+
+    const opted = portalAddressCheck(true, {
+      ...production,
+      [PORTALS_ADDRESS_OPT_OUT]: PORTALS_ADDRESS_OPT_OUT_VALUE,
+    })
+
+    // Said at start, not silently.
+    expect(opted && 'note' in opted ? opted.note : '').toContain('platform in front')
   })
 })
 
