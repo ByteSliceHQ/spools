@@ -6,6 +6,7 @@ import {
   CurrentObjectAccess,
   CurrentPerson,
   CurrentRecord,
+  SystemWork,
 } from './access'
 
 /**
@@ -171,10 +172,11 @@ export const fromHook = <A>(
   // done with the access of whoever called it, about the one record a grant bound that access
   // to, and nothing more (access.ts).
   Effect.flatMap(
-    Effect.all([CurrentAccess, CurrentPerson, CurrentRecord, CurrentObjectAccess]),
-    ([access, person, record, objects]) =>
+    Effect.all([CurrentAccess, CurrentPerson, CurrentRecord, CurrentObjectAccess, SystemWork]),
+    ([access, person, record, objects, system]) =>
       Effect.tryPromise({
-        try: async (): Promise<Awaited<A>> => await carrying(access, call, person, record, objects),
+        try: async (): Promise<Awaited<A>> =>
+          await carrying(access, call, person, record, objects, system),
         catch: (cause) => new ExtensionError({ hook, cause }),
       }),
   )

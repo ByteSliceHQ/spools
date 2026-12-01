@@ -23,7 +23,7 @@ import {
 import { countKey, idsKey, inverseOf, LINKS_READ } from '../crm/links'
 import { fieldLabel } from '../crm/naming'
 import { reconcileDependents, touchesDependents } from '../crm/options'
-import { conditionsHold, valueKey } from '../crm/rules'
+import { conditionsHold, isLocked, valueKey } from '../crm/rules'
 import { compileFilters, containsText } from './filter-query'
 import { hiddenObjects, mustEdit, mustSee } from './object-access'
 import {
@@ -36,6 +36,7 @@ import {
   rowOf,
   rulesNeedPrevious,
 } from './record-rules'
+import { SystemWork } from './runtime/access'
 import { Invalid } from './runtime/errors'
 import { asSystem } from './scopes'
 import { touchHanging, touchRecord } from './signals'
@@ -1410,6 +1411,104 @@ const mustNotBeNeeded = Effect.fn('records.mustNotBeNeeded')(function* (
   return undefined
 })
 
+/** Who a delete is put down to, for the line on the records it pointed at. */
+type DeletedBy = { readonly id: string; readonly name: string | null } | null
+
+/**
+ * The records of other objects held by this one's state (`parentLock`) and
+ * pointing at it: removed with it when the server's own work deletes it, as
+ * nothing else may remove them while it holds them.
+ */
+const lockedChildren = Effect.fn('records.lockedChildren')(function* (
+  objectKey: string,
+  parent: CrmRecord,
+) {
+  const store = yield* Store
+  const found: { objectKey: string; id: string }[] = []
+
+  for (const [key, child] of Object.entries(crmConfig().objects)) {
+    const rule = child.parentLock
+    const on = rule ? child.fields[rule.on] : undefined
+
+    if (!rule || on?.type !== 'relation' || on.to !== objectKey) {
+      continue
+    }
+
+    if (!conditionsHold(getObject(objectKey), rule.when, parent)) {
+      continue
+    }
+
+    const rows = yield* asSystem(
+      store.find(objectTable(key), {
+        where: { [valueKey(child, rule.on)]: parent.id },
+        select: ['id'],
+      }),
+    )
+
+    found.push(...rows.map((row) => ({ objectKey: key, id: row.id })))
+  }
+
+  return found
+})
+
+/** Removes one held record with its links, its timeline and its folder's row. */
+const removeHeld = Effect.fn('records.removeHeld')(function* (objectKey: string, id: string) {
+  const store = yield* Store
+  const also = getObject(objectKey).signals?.also ?? []
+
+  // What its `signals.also` relations point at hears it went, once it has.
+  const gone =
+    also.length > 0 ? yield* store.first(objectTable(objectKey), { where: { id } }) : null
+
+  yield* touchRecord(objectKey, id, gone)
+
+  // Held while it is asked whether other records need it, so none is pointed at it meanwhile.
+  yield* mustNotBeNeeded(objectKey, id)
+  // Its links, on every links table it has an end in. (The foreign keys would delete them too.)
+  yield* removeLinks(objectKey, id)
+  yield* store.remove(objectTable(objectKey), { where: { id } })
+  // Activities aren't foreign-keyed (they span every object), so clear them explicitly.
+  yield* store.remove(Activity, { where: { objectKey, recordId: id } })
+
+  // Forget which folder was the record's. The folder and its files stay in the file store
+  // (see files.ts). In a Spool with record scopes the row is kept: it is what says whose the
+  // folder is, and without it the folder and its files would be everyone's.
+  if (!crmConfig().scopes) {
+    yield* store.remove(RecordFolder, { where: { objectKey, recordId: id } })
+  }
+})
+
+/**
+ * A line on each surviving record a locked record pointed at: who removed it,
+ * and that it was the server's own work, since its own timeline goes with it.
+ */
+const noteSystemRemoval = Effect.fn('records.noteSystemRemoval')(function* (
+  objectKey: string,
+  row: CrmRecord,
+  by: DeletedBy,
+  removed: ReadonlySet<string>,
+) {
+  const obj = getObject(objectKey)
+  const title = valueText(row[obj.titleField] ?? 'Untitled')
+
+  for (const [key, field] of Object.entries(obj.fields)) {
+    const target = field.type === 'relation' ? row[`${key}Id`] : undefined
+
+    if (field.type !== 'relation' || !Is.isString(target) || removed.has(`${field.to}:${target}`)) {
+      continue
+    }
+
+    yield* addActivity({
+      objectKey: field.to,
+      recordId: target,
+      kind: 'system',
+      summary: `deleted a locked ${obj.label.toLowerCase()} (a system removal): ${title}`,
+      actor: by?.name ?? 'The server',
+      actorId: by?.id ?? null,
+    })
+  }
+})
+
 /**
  * Delete a record, with its links, its timeline and the row that says which
  * folder was its own: all of it, or none. The record is held before anything
@@ -1418,57 +1517,108 @@ const mustNotBeNeeded = Effect.fn('records.mustNotBeNeeded')(function* (
  * then wants the link) and this (which has the link, then wants the record)
  * each waiting for the other.
  *
- * A record held by its parent's state (`parentLock`) is asked about once it
- * is held, with its parent held too. False when the record was not deleted.
+ * A record its `lock` holds, or its parent's (`parentLock`, asked with the
+ * parent held), is deleted only by the server's own work (`asSystem`): a
+ * person, the assistant and code with nobody said are refused, and so is
+ * their delete of a record whose state locks others. The server's delete of
+ * such a parent takes with it, in the same hold, the records its state locks; the surviving records they pointed at say on their timeline who
+ * removed them (`by`) and that it was a system removal. False when the record
+ * was not deleted.
  */
 export const deleteRecord = Effect.fn('records.deleteRecord')(function* (
   objectKey: string,
   id: string,
+  by: DeletedBy = null,
 ) {
   yield* mustEdit(objectKey)
   const store = yield* Store
   const obj = getObject(objectKey)
-  const also = obj.signals?.also ?? []
+  const system = yield* SystemWork
 
   // All of it, or none: with record scopes the guard may refuse the record's delete once its
   // links are gone (a link out of the deleter's reach is left, and counted).
   return yield* store.transaction(
     Effect.gen(function* () {
-      yield* holdRecords([{ table: objectTable(objectKey), id }])
+      const before = yield* store.first(objectTable(objectKey), { where: { id } })
+      const children = before ? yield* lockedChildren(objectKey, before) : []
 
-      const held = obj.parentLock
-        ? yield* store.first(objectTable(objectKey), { where: { id } })
-        : null
+      // The record and the records it locks, in one hold, in the one order everything holds rows in.
+      yield* holdRecords([
+        { table: objectTable(objectKey), id },
+        ...children.map((child) => ({ table: objectTable(child.objectKey), id: child.id })),
+      ])
 
-      // Held by its parent's state (`parentLock`): asked with the parent held too.
-      if (held && obj.parentLock) {
+      const ruled = obj.lock !== undefined || obj.parentLock !== undefined
+      const held = ruled ? yield* store.first(objectTable(objectKey), { where: { id } }) : null
+      const lockedHere = held !== null && isLocked(obj, held)
+
+      // Held by its parent's state (`parentLock`): asked with the parent held too, unless the
+      // server's own work deletes it.
+      if (held && obj.parentLock && !system) {
         yield* mustParentAllow(objectKey, [held[valueKey(obj, obj.parentLock.on)]], 'delete')
       }
 
-      // What its `signals.also` relations point at hears it went, once it has.
-      const gone =
-        also.length > 0 ? yield* store.first(objectTable(objectKey), { where: { id } }) : null
+      if (lockedHere && !system) {
+        return yield* new Invalid({
+          message: `This ${obj.label.toLowerCase()} is locked, so it can't be deleted here.`,
+        })
+      }
 
-      yield* touchRecord(objectKey, id, gone)
+      // Records its state locks would be left pointing at nothing, unlocked: only the server's own
+      // work deletes it, and them with it.
+      const [locking] = children
 
-      // Held while it is asked whether other records need it, so none is pointed at it meanwhile.
-      yield* mustNotBeNeeded(objectKey, id)
-      // Its links, on every links table it has an end in. (The foreign keys would delete them too.)
-      yield* removeLinks(objectKey, id)
-      yield* store.remove(objectTable(objectKey), { where: { id } })
-      // Activities aren't foreign-keyed (they span every object), so clear them explicitly.
-      yield* store.remove(Activity, { where: { objectKey, recordId: id } })
+      if (locking && !system) {
+        return yield* new Invalid({
+          message: `This ${obj.label.toLowerCase()} holds ${getObject(locking.objectKey).labelPlural.toLowerCase()} that it locks, so it can't be deleted here.`,
+        })
+      }
 
-      // Forget which folder was the record's. The folder and its files stay in the file store
-      // (see files.ts). In a Spool with record scopes the row is kept: it is what says whose the
-      // folder is, and without it the folder and its files would be everyone's.
-      if (!crmConfig().scopes) {
-        yield* store.remove(RecordFolder, { where: { objectKey, recordId: id } })
+      const removed = new Set([
+        `${objectKey}:${id}`,
+        ...children.map((child) => `${child.objectKey}:${child.id}`),
+      ])
+
+      for (const child of children) {
+        const row = yield* store.first(objectTable(child.objectKey), { where: { id: child.id } })
+        yield* removeHeld(child.objectKey, child.id)
+
+        if (row) {
+          yield* noteSystemRemoval(child.objectKey, row, by, removed)
+        }
+      }
+
+      yield* removeHeld(objectKey, id)
+
+      const parentLocked =
+        held !== null &&
+        obj.parentLock !== undefined &&
+        system &&
+        (yield* parentHolds(objectKey, held))
+
+      if (system && held && (lockedHere || parentLocked)) {
+        yield* noteSystemRemoval(objectKey, held, by, removed)
       }
 
       return true
     }),
   )
+})
+
+/** Whether a record's parent meets its `parentLock` now: the record is held by its parent's state. */
+const parentHolds = Effect.fn('records.parentHolds')(function* (objectKey: string, row: CrmRecord) {
+  const obj = getObject(objectKey)
+  const rule = obj.parentLock
+  const on = rule ? obj.fields[rule.on] : undefined
+  const parentId = rule ? row[valueKey(obj, rule.on)] : undefined
+
+  if (!rule || on?.type !== 'relation' || !Is.isString(parentId)) {
+    return false
+  }
+
+  const store = yield* Store
+  const parent = yield* asSystem(store.first(objectTable(on.to), { where: { id: parentId } }))
+  return parent !== null && conditionsHold(getObject(on.to), rule.when, parent)
 })
 
 export type TitleOption = { id: string; title: string }

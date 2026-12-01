@@ -57,7 +57,7 @@ export type { CrmUser } from './users'
  */
 export const asSystem = <A>(work: () => Promise<A>): Promise<A> =>
   // The system is bound to no record: saying so lifts a grant's one record with its scope.
-  carrying(SYSTEM_ACCESS, work, carriedPerson(), null, null)
+  carrying(SYSTEM_ACCESS, work, carriedPerson(), null, null, true)
 
 /**
  * What a function here is about, for work that is bound to one record. A

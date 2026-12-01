@@ -58,6 +58,16 @@ export const CurrentObjectAccess = Context.Reference<ObjectAccess | null>('spool
 })
 
 /**
+ * Whether the program running is the server's own work, said out loud with
+ * `asSystem` (either form): what alone may delete a record a `lock` or a
+ * `parentLock` holds (src/server/records.ts). A grant, a cron job or code with
+ * nobody signed in is not, unless it says `asSystem`.
+ */
+export const SystemWork = Context.Reference<boolean>('spools/access/system-work', {
+  defaultValue: () => false,
+})
+
+/**
  * An app's own code (a hook, a handler, a run target) is plain promises: it
  * calls back in through `@swirls/spools/extensions`, which starts a new program
  * that knows nothing of the one that called the hook. So the access is carried
@@ -74,6 +84,8 @@ type Carried = {
   readonly record: BoundRecord | null
   /** What the teammate the app's code was called for may not reach (role access). */
   readonly objects?: ObjectAccess | null
+  /** Whether it was called from the server's own work (`SystemWork`). */
+  readonly system?: boolean
 }
 
 declare global {
@@ -107,7 +119,11 @@ export const carrying = <A>(
   person: string | null = carriedPerson(),
   record: BoundRecord | null = carriedRecord(),
   objects: ObjectAccess | null = carriedObjectAccess(),
-): A => carrier().run({ access, person, record, objects }, call)
+  system: boolean = carriedSystemWork(),
+): A => carrier().run({ access, person, record, objects, system }, call)
+
+/** Whether the app's code this is running in was called from the server's own work. */
+export const carriedSystemWork = (): boolean => carrier().getStore()?.system ?? false
 
 /** The access of whoever called the app's code this is running in, or null. */
 export const carriedAccess = (): ScopeAccess | null => carrier().getStore()?.access ?? null

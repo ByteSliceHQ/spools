@@ -24,6 +24,7 @@ import {
   CurrentObjectAccess,
   CurrentPerson,
   CurrentRecord,
+  SystemWork,
 } from './runtime/access'
 import * as config from './runtime/config'
 import {
@@ -390,7 +391,13 @@ export const withAccess =
  * `asSystem` of `@swirls/spools/extensions` does the same.
  */
 export const asSystem = <A, E, R>(program: Effect.Effect<A, E, R>): Effect.Effect<A, E, R> =>
-  withAccess(SYSTEM_ACCESS)(Effect.provideService(program, CurrentObjectAccess, null))
+  withAccess(SYSTEM_ACCESS)(
+    program.pipe(
+      Effect.provideService(CurrentObjectAccess, null),
+      // Said out loud: what alone may delete a locked record (records.ts `deleteRecord`).
+      Effect.provideService(SystemWork, true),
+    ),
+  )
 
 /** What a person may reach, working in `wanted`: from what `Scopes` says they hold and the config's roles. */
 export const accessOf = Effect.fn('scopes.accessOf')(function* (

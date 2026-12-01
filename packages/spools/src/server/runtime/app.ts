@@ -13,10 +13,12 @@ import {
   carriedObjectAccess,
   carriedPerson,
   carriedRecord,
+  carriedSystemWork,
   CurrentAccess,
   CurrentObjectAccess,
   CurrentPerson,
   CurrentRecord,
+  SystemWork,
 } from './access'
 import { Agents } from './agents'
 import type { Auth } from './auth'
@@ -166,14 +168,17 @@ export function runServer<A, E>(program: Effect.Effect<A, E, AppServices>): Prom
   const access = carriedAccess()
   // Called for a teammate, it keeps to what their roles let them reach (object-access.ts).
   const objects = carriedObjectAccess()
+  const system = carriedSystemWork()
+
   return runtime().runPromise(
-    access || objects
+    access || objects || system
       ? program.pipe(
           Effect.provideService(CurrentAccess, access),
           Effect.provideService(CurrentPerson, carriedPerson()),
           // A grant made for one record binds what its work does to that record, here too.
           Effect.provideService(CurrentRecord, carriedRecord()),
           Effect.provideService(CurrentObjectAccess, objects),
+          Effect.provideService(SystemWork, system),
         )
       : program,
   )

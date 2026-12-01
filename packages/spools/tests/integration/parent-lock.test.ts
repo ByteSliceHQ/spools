@@ -2,9 +2,11 @@ import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
 
 import { Effect } from 'effect'
 
+import * as api from '../../src/server/extension-api'
 import type { CrmRecord } from '../../src/server/records'
 import * as records from '../../src/server/records'
 import { Invalid } from '../../src/server/runtime/errors'
+import { asSystem } from '../../src/server/scopes'
 import * as service from '../../src/server/service'
 import { crmConfig, objectTable } from '../../src/server/spool'
 import { Store } from '../../src/server/store/store'
@@ -119,6 +121,85 @@ describe('a record held by its parent’s state', () => {
     await closing
     expect(await editing).toBeInstanceOf(Invalid)
     expect((await run(records.getRecord('visits', visitId)))?.['hours']).toBeNull()
+  })
+})
+
+describe('deleting what a lock holds', () => {
+  const closeout = async (jobId: string) =>
+    (
+      await run(
+        service.createRecord(
+          'closeouts',
+          { title: 'Closeout', jobId, status: 'submitted' },
+          person,
+        ),
+      )
+    ).id
+
+  const exists = async (objectKey: string, id: string) =>
+    (await run(asSystem(records.getRecord(objectKey, id)))) !== null
+
+  test('a person is refused a locked record, one its parent locks, and a parent that locks others', async () => {
+    const jobId = await job('Lock delete: person')
+    const locked = await closeout(jobId)
+    const held = await visit(jobId)
+    await close(jobId)
+
+    for (const [objectKey, id] of [
+      ['closeouts', locked],
+      ['visits', held],
+      ['jobs', jobId],
+    ] as const) {
+      expect(await failure(service.deleteRecord(objectKey, id, person))).toBeInstanceOf(Invalid)
+      expect(await exists(objectKey, id)).toBe(true)
+    }
+  })
+
+  test('the server’s own work deletes a locked record, and its job says who and that it was', async () => {
+    const jobId = await job('Lock delete: system')
+    const locked = await closeout(jobId)
+
+    expect(await run(asSystem(service.deleteRecord('closeouts', locked, person)))).toBe(true)
+    expect(await exists('closeouts', locked)).toBe(false)
+
+    const lines = await run(asSystem(records.listActivities('jobs', jobId)))
+    const line = lines.find((one) => one.summary.includes('system removal'))
+    expect(line?.actor).toBe('Pat Office')
+    expect(line?.actorId).toBe(person.id)
+
+    // The promise form says the same.
+    const again = await closeout(jobId)
+    expect(await api.asSystem(() => api.deleteRecord('closeouts', again, null))).toBe(true)
+  })
+
+  test('the server deleting a locked parent takes the records it locks with it, in one hold', async () => {
+    const jobId = await job('Lock delete: parent')
+    const visits = [await visit(jobId), await visit(jobId)]
+    await close(jobId)
+
+    expect(await run(asSystem(service.deleteRecord('jobs', jobId, person)))).toBe(true)
+    expect(await exists('jobs', jobId)).toBe(false)
+
+    for (const id of visits) {
+      expect(await exists('visits', id)).toBe(false)
+    }
+  })
+
+  test('a change is still refused, the server’s own work included', async () => {
+    const jobId = await job('Lock delete: no change')
+    const locked = await closeout(jobId)
+    const held = await visit(jobId)
+    await close(jobId)
+
+    expect(
+      await failure(
+        asSystem(service.updateRecord('closeouts', locked, { title: 'Moved' }, person)),
+      ),
+    ).toBeInstanceOf(Invalid)
+
+    expect(
+      await failure(asSystem(service.updateRecord('visits', held, { hours: 4 }, person))),
+    ).toBeInstanceOf(Invalid)
   })
 })
 

@@ -31,7 +31,10 @@ every write path:
 - **Field and record rules**: `immutable`, `readonly`, `audit: { note }` (its note `readonly`),
   `untrusted` on a field; `lock: { when, except }`, `appendOnly` and **`parentLock: { on, when }`**
   (once the record a relation points at meets `when`, records pointing at it are not added,
-  changed, moved or deleted, checked with the parent held) on an object. A **`beforeDelete`**
+  changed, moved or deleted, checked with the parent held) on an object. A locked record, or one
+  its parent locks, is deleted only by the server's own work (`asSystem`), and deleting such a
+  parent takes the records it locks with it; a person is refused, and changes stay refused for
+  everyone. **A person can no longer delete a locked record**, as they could before. A **`beforeDelete`**
   hook refuses a delete by throwing. `spools gen` warns of untrusted fields beside a title that
   isn't marked untrusted.
 - **Role access**: `access: { deny, readOnly }` on a role, `access.default`, and `assistant.deny`,

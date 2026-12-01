@@ -457,7 +457,9 @@ export const deleteRecord = Effect.fn('service.deleteRecord')(function* (
   const store = yield* Store
 
   // The record, its timeline and its folder's row go together.
-  const deleted = yield* store.transaction(records.deleteRecord(objectKey, id))
+  const deleted = yield* store.transaction(
+    records.deleteRecord(objectKey, id, actor ? { id: actor.id, name: actorLabel(actor) } : null),
+  )
 
   if (!deleted) {
     return false

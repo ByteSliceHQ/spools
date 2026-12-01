@@ -6,6 +6,7 @@ import { z } from 'zod'
 import { isUniqueViolation, uniqueViolations } from '../../src/server/record-rules'
 import * as records from '../../src/server/records'
 import { Conflict, Invalid } from '../../src/server/runtime/errors'
+import { asSystem } from '../../src/server/scopes'
 import * as service from '../../src/server/service'
 import { objectTable } from '../../src/server/spool'
 import { crmConfig } from '../../src/server/spool'
@@ -340,8 +341,9 @@ describe('locks and append-only objects', () => {
     const reviewed = await run(service.updateRecord('closeouts', c.id, { reviewed: true }, person))
     expect(reviewed?.['reviewed']).toBe(true)
 
-    // A locked record can still be deleted.
-    expect(await run(service.deleteRecord('closeouts', c.id, person))).toBe(true)
+    // A locked record is deleted only by the server's own work, never by a person.
+    expect(await failure(service.deleteRecord('closeouts', c.id, person))).toBeInstanceOf(Invalid)
+    expect(await run(asSystem(service.deleteRecord('closeouts', c.id, person)))).toBe(true)
   })
 
   test('an append-only record is never changed, and can be deleted', async () => {

@@ -421,6 +421,18 @@ What the framework does not close, by design or for now. Each is yours to weigh:
 - `idempotent` takes only a `verifiedCaller`, but what the app verified before making one is its own: an id taken from the request instead of a verified token lets one caller replay another's answers.
 - An endpoint for outside callers is as safe as its own checks: the framework applies no field allowlist, ownership rule or role to it.
 
+### Locks and deleting
+
+A `lock` or a `parentLock` keeps a record as it is for everyone, the server's own work included:
+no change gets past one. Deleting is the one exception, so that data a lock holds is never
+undeletable for good (an erasure request, a submission made by mistake): the server's own work,
+said out loud with `asSystem`, may delete a locked record, a record its parent locks, or the
+parent, which takes the records it locks with it in one hold. A person, the assistant and code
+with nobody said are refused. Gate such an action in your app yourself (an admin-only handler or
+server function that runs it inside `asSystem`): the framework can't tell a mistaken submission
+from a wanted one. The records it pointed at say on their timeline who removed it (the actor your
+code passes) and that it was a system removal.
+
 ## Things to know
 
 - **The development parts don't run in production.** A copy with no keys uses a database
