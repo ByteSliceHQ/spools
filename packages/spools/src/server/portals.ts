@@ -5,6 +5,7 @@ import { type PortalConfig, portalColumns, portalOriginsVariable } from '../crm/
 import { NO_ACCESS, type ScopeAccess } from '../crm/scopes'
 import { clientIp } from './client-ip'
 import * as recordFiles from './files'
+import { CurrentObjectAccess } from './object-access'
 import { portalActorId, portalUploader } from './portal-access'
 import { getRecord } from './records'
 import { Roles } from './roles'
@@ -294,6 +295,11 @@ export const portalAccess = (scope: string | null): ScopeAccess | null =>
  * Runs a program as a portal member: their portal's fields (store/portal.ts),
  * their access (`portalAccess`), and nobody's person or grant: a grant the
  * server mints while this runs is the server's, about one record.
+ *
+ * Role access (object-access.ts) is a teammate's, from roles a member never
+ * holds: it is cleared here, so neither a teammate's roles nor `access.default`
+ * ("no role") is ever taken to be a member's. Their reach is the portal's
+ * allowlist and nothing else.
  */
 export const asPortalMember =
   (member: PortalMember, scope: string | null) =>
@@ -303,6 +309,7 @@ export const asPortalMember =
       Effect.provideService(CurrentAccess, portalAccess(scope)),
       Effect.provideService(CurrentPerson, null),
       Effect.provideService(CurrentRecord, null),
+      Effect.provideService(CurrentObjectAccess, null),
     )
 
 // ── Files ──────────────────────────────────────────────────────────────────

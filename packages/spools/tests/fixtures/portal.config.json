@@ -5,8 +5,10 @@
   },
   "access": {
     "allowedDomains": ["office.example"],
-    "allowedEmails": []
+    "allowedEmails": [],
+    "default": { "deny": ["payments"], "readOnly": ["jobs", "checkins"] }
   },
+  "assistant": { "deny": ["clients"] },
   "objects": {
     "crews": {
       "label": "Crew member",
@@ -202,6 +204,43 @@
           "columns": ["reference"]
         }
       ]
+    },
+    "checkins": {
+      "label": "Check-in",
+      "labelPlural": "Check-ins",
+      "titleField": "code",
+      "fields": {
+        "code": { "type": "text", "required": true, "immutable": true },
+        "crew": { "type": "relation", "to": "crews" },
+        "job": { "type": "relation", "to": "jobs" },
+        "out": { "type": "datetime" },
+        "hours": { "type": "number", "audit": { "note": "trail" } },
+        "trail": { "type": "longtext", "readonly": true },
+        "stampedBy": { "type": "text", "readonly": true },
+        "closed": { "type": "boolean" }
+      },
+      "unique": [
+        {
+          "name": "oneOpenCheckin",
+          "fields": ["crew", "job"],
+          "where": { "field": "out", "empty": true },
+          "message": "You are already checked in on this job."
+        }
+      ],
+      "lock": { "when": { "field": "closed", "equals": true } },
+      "signals": { "also": ["job"] },
+      "views": [{ "id": "all", "label": "All", "type": "table", "columns": ["code"] }]
+    },
+    "notices": {
+      "label": "Notice",
+      "labelPlural": "Notices",
+      "titleField": "text",
+      "appendOnly": true,
+      "fields": {
+        "text": { "type": "text", "required": true, "untrusted": true },
+        "job": { "type": "relation", "to": "jobs" }
+      },
+      "views": [{ "id": "all", "label": "All", "type": "table", "columns": ["text"] }]
     }
   },
   "portals": {
@@ -231,6 +270,16 @@
         "logs": {
           "read": ["note", "job", "createdAt"],
           "create": ["note", "job", "crew"]
+        },
+        "checkins": {
+          "read": ["code", "crew", "job", "out", "hours", "trail", "stampedBy", "closed"],
+          "create": ["code", "crew", "job", "hours", "stampedBy"],
+          "update": ["code", "out", "hours", "trail", "closed"]
+        },
+        "notices": {
+          "read": ["text", "job"],
+          "create": ["text", "job"],
+          "update": ["text"]
         }
       },
       "limits": {

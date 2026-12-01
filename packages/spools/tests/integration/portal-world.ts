@@ -120,6 +120,10 @@ export const sightings: { where: string; jobs: unknown; refused?: string; system
 
 const extensions: Extensions = defineExtensions({
   hooks: {
+    // A `readonly` field a member can't send is the app's to set (portal-rules.test.ts).
+    beforeCreate({ objectKey, values }) {
+      return objectKey === 'checkins' ? { ...values, stampedBy: 'hook' } : undefined
+    },
     async afterUpdate({ objectKey, record }) {
       if (objectKey !== 'jobs') {
         return

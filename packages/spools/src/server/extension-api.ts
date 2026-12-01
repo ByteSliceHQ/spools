@@ -12,6 +12,7 @@ import { carriedPerson, carrying, CurrentPortal, CurrentRecord } from './runtime
 import { type AppServices, filesProblems, runServer } from './runtime/app'
 import { Invalid, portalRefused, type ScopeRefused } from './runtime/errors'
 import * as service from './service'
+import * as signals from './signals'
 import { spool } from './spool'
 import type { Query, Which } from './store/query'
 import { Store } from './store/store'
@@ -94,6 +95,8 @@ const OPEN_TO_PORTALS = new Set([
   'startPortalUpload',
   'finishPortalUpload',
   'portalFileLink',
+  // Says nothing of a key the member can't read (signals.ts `changedSinceFor`).
+  'changedSince',
   'moduleTables.find',
   'moduleTables.first',
   'moduleTables.count',
@@ -469,3 +472,36 @@ export const portalFileLink = (file: {
   folder: string
   fileId: string
 }) => runServer(bound('portalFileLink', 'free', portals.portalFileLink(file)))
+
+// ── Change signals (src/server/signals.ts) ──────────────────────────────────
+
+export type { ChangedSince } from './signals'
+
+/**
+ * Which of these keys changed since `token` (what the last call answered, for
+ * the same keys in the same order), and the token to send next time: for a
+ * front end of the app's own that refreshes live, such as a portal's. A key is
+ * an object's (`"jobs"`) or a record's (`"jobs:<id>"`), up to ten. It answers
+ * for whoever the code runs for: in a `portalRoute`, a key of an object the
+ * member's portal reads nothing of, or of a record they can't read, says
+ * nothing (as if it never changed); for a teammate, the same by their roles
+ * and scopes. Outside both it is the server's, and says what changed.
+ */
+export const changedSince = (
+  keys: readonly string[],
+  token?: string,
+): Promise<signals.ChangedSince> => {
+  const asked = Effect.gen(function* () {
+    const input = signals.changedSinceInput.safeParse({ keys, token })
+
+    if (!input.success) {
+      return yield* new Invalid({
+        message: 'changedSince takes up to ten keys, each an object key or "<object>:<record id>"',
+      })
+    }
+
+    return yield* signals.changedSinceFor(input.data)
+  })
+
+  return runServer(bound('changedSince', 'free', asked))
+}

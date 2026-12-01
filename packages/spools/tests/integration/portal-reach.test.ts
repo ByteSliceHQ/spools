@@ -193,6 +193,8 @@ const READS: Record<string, Probe> = {
   listRecordsClients: () => api.listRecords({ objectKey: 'clients' }),
   listRecordsLogs: () => api.listRecords({ objectKey: 'logs' }),
   countMatching: () => api.countMatching({ objectKey: 'jobs' }),
+  // Marks only, and "-" for what the portal doesn't read (portal-rules.test.ts).
+  changedSince: () => api.changedSince([`jobs:${ids.job}`, 'payments']),
 }
 
 /** Refused in a portal member's request: they reach what no portal names. */

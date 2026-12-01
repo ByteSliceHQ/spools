@@ -25,6 +25,8 @@ import { bearerMatches } from './bearer'
 import * as config from './config'
 import { cronSecret, reveal } from './config'
 import {
+  Conflict,
+  ExtensionError,
   FilesError,
   Invalid,
   NotFound,
@@ -388,7 +390,7 @@ const readBody = (request: Request, limit: number) =>
 const isWrite = (request: Request) => request.method !== 'GET' && request.method !== 'HEAD'
 
 /** What a refusal or a failure says to a caller who is not staff: a code, and for `invalid` the words. */
-type Coded = { readonly error: string; readonly message?: string }
+type Coded = { readonly error: string; readonly message?: string; readonly rule?: string }
 
 /** A JSON answer nothing on the way may keep. */
 const noStore = (body: Coded, status: number, retryAfter?: number) => {
@@ -467,10 +469,50 @@ export type PortalRouteOptions = {
   keepFor?: Duration.Input
 }
 
+/**
+ * A uniqueness rule's refusal (`Conflict`, src/server/record-rules.ts), as a
+ * portal member is told it: 409 `conflict`, the rule's name and its message,
+ * which is the config's own words or one made from field labels, never a
+ * table's or a column's name.
+ */
+export const conflictResponse = (conflict: Conflict): Response =>
+  noStore({ error: 'conflict', rule: conflict.rule, message: conflict.message }, 409)
+
+/**
+ * A portal route's program with its `Conflict` answered: inside the
+ * idempotent run (`once`), so the 409 is the answer kept for the key, and a
+ * repeat of the request is given the same 409 rather than run again.
+ */
+const answeringConflicts = <E extends StaffError, R>(program: Effect.Effect<Response, E, R>) =>
+  program.pipe(
+    Effect.catchIf(
+      (error): error is Extract<E, Conflict | ExtensionError> => conflictIn(error) !== null,
+      (error) => {
+        const conflict = conflictIn(error)
+        return conflict ? Effect.succeed(conflictResponse(conflict)) : Effect.fail(error)
+      },
+    ),
+  )
+
+/** The `Conflict` a failure is, or that the app's promise code threw (through `@swirls/spools/extensions`). */
+const conflictIn = (error: StaffError): Conflict | null => {
+  if (error instanceof Conflict) {
+    return error
+  }
+
+  return error instanceof ExtensionError && error.cause instanceof Conflict ? error.cause : null
+}
+
 /** A program's failure, as a portal member is told it: a code, and for `invalid` the words. */
 function portalFailure(name: string, error: StaffError): Response {
   // The app's promise code threw: what it threw decides, when it is one of these.
   const cause = error._tag === 'ExtensionError' ? error.cause : null
+
+  const conflict = conflictIn(error)
+
+  if (conflict) {
+    return conflictResponse(conflict)
+  }
 
   const said =
     cause instanceof Invalid ||
@@ -567,7 +609,7 @@ export function portalRoute<P, E extends StaffError>(
           scope,
         )(
           once(portalActorId(member), request, options, (read, body) =>
-            program({ request: read, params, member, body }),
+            answeringConflicts(program({ request: read, params, member, body })),
           ),
         )
 
@@ -655,7 +697,8 @@ export function toolRoute<P, E extends StaffError>(
 const failureResponse = (error: StaffError) =>
   Response.json(
     { ok: false, error: error.message },
-    { status: error._tag === 'Unauthorized' ? 401 : 500 },
+    // A uniqueness rule's refusal is the request's, not the server's: 409, with the rule's words.
+    { status: error._tag === 'Unauthorized' ? 401 : error._tag === 'Conflict' ? 409 : 500 },
   )
 
 /**

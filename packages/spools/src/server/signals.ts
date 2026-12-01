@@ -3,7 +3,9 @@ import { randomUUID } from 'node:crypto'
 import { Cause, Effect } from 'effect'
 import { z } from 'zod'
 
+import { portalColumns } from '../crm/portals'
 import { canSee } from './object-access'
+import { CurrentPortal } from './runtime/access'
 import { asSystem } from './scopes'
 import { crmConfig, objectTable } from './spool'
 import type { CrmValue } from './store/objects'
@@ -186,26 +188,45 @@ export const changedSinceInput = z.object({
 })
 
 /**
- * `changedSince` for a teammate's page: a key they may not read says nothing,
- * as if it never changed. That is an object their roles keep from them, a
- * record out of their record scope, or one that isn't there: a mark is never
- * the way to learn that a record exists, or what happens to it.
+ * `changedSince` for whoever is asking, a teammate's page or a portal
+ * member's front end: a key they may not read says nothing, as if it never
+ * changed. For a teammate that is an object their roles keep from them; for a
+ * portal member (in a `portalRoute`) an object their portal reads no field of;
+ * for both a record out of their record scope, or one that isn't there. A mark
+ * is never the way to learn that a record exists, or what happens to it.
  */
 export const changedSinceFor = Effect.fn('signals.changedSinceFor')(function* (
   input: z.output<typeof changedSinceInput>,
 ) {
   const store = yield* Store
+  const member = yield* CurrentPortal
 
   const allowed = yield* Effect.forEach(input.keys, (key) =>
     Effect.gen(function* () {
       const [objectKey = '', id] = key.split(':')
 
-      if (!Object.hasOwn(crmConfig().objects, objectKey) || !(yield* canSee(objectKey))) {
+      if (!Object.hasOwn(crmConfig().objects, objectKey)) {
         return false
       }
 
-      // Read as whoever asks: the scope guard narrows it as it narrows their record page.
-      return id === undefined || (yield* store.count(objectTable(objectKey), { where: { id } })) > 0
+      // A portal member reaches what their portal reads; a teammate what their roles let them see.
+      const reads = member
+        ? (portalColumns(crmConfig(), member.portal, objectKey)?.read.size ?? 0) > 0
+        : yield* canSee(objectKey)
+
+      if (!reads) {
+        return false
+      }
+
+      // Read as whoever asks: the scope guard (and a portal's) narrows it as it narrows their pages.
+      const found =
+        id === undefined
+          ? 1
+          : yield* store
+              .count(objectTable(objectKey), { where: { id } })
+              .pipe(Effect.catchTag('ScopeRefused', () => Effect.succeed(0)))
+
+      return found > 0
     }),
   )
 
