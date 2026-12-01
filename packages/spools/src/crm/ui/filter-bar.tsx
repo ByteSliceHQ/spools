@@ -1040,7 +1040,9 @@ export function FilterBar({
   const search = (value: string, now = false) => {
     clearTimeout(timer.current)
 
-    if (value === (q ?? '')) {
+    // Nothing to send when the address says it and nothing else is on its way: `q` is the
+    // address as it is, which a search still being navigated to hasn't reached yet.
+    if (value === (q ?? '') && value === sent.current) {
       return
     }
 
@@ -1079,7 +1081,9 @@ export function FilterBar({
     setOpen(false)
     setActive(-1)
 
-    if (q) {
+    // A search sent and still being navigated to is taken back too, or it lands beside what
+    // replaces it (a filter picked while its list was loading).
+    if (q || sent.current) {
       search('', true)
     } else {
       clearTimeout(timer.current)
