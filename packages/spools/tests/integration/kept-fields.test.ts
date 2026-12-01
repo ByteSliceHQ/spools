@@ -1,74 +1,56 @@
-import { beforeEach, expect, test } from 'bun:test'
+import { beforeEach, describe, expect, test } from 'bun:test'
 
 import * as api from '../../src/server/extension-api'
-import { portalRoute } from '../../src/server/handlers'
 import * as records from '../../src/server/records'
 import { asSystem } from '../../src/server/scopes'
+import * as service from '../../src/server/service'
 import { run } from '../../src/testing/run'
-import { describe } from './portal-keys'
-import { crewRequest, ids, installWorld, portalWorld, sightings, tokens } from './portal-world'
+import { doorWorld, installWorld } from './door-world'
 
-// Kept fields: what the server keeps on a record for itself (`readonly` fields), written with
-// no timeline line, hooks or automations, as the server, and only by name.
+// Kept fields: what the server keeps on a record for itself (`readonly` fields: a job's
+// `messageCount` in the rules fixture), written with no timeline line, hooks or automations, as
+// the server, and only by name.
 
-portalWorld()
+doorWorld()
 
-const make = async (values: Record<string, unknown>) =>
-  (await run(asSystem(records.createRecord('checkins', values, 'seed')))).id
+const office = { id: 'user_olive', email: 'olive@example.com', name: 'Olive Office' }
+
+const job = async (name: string) =>
+  (await run(asSystem(service.createRecord('jobs', { name }, office)))).id
 
 beforeEach(async () => {
   await installWorld()
 })
 
 describe('a kept field', () => {
-  test('is written with no timeline line and no hook, and only a readonly field is', async () => {
-    const id = await make({ code: 'K-1', crewId: ids.cara, jobId: ids.job, out: new Date() })
-    const lines = (await run(asSystem(records.listActivities('checkins', id)))).length
-    const seen = sightings.length
+  test('is written with no timeline line, and only a readonly field is', async () => {
+    const id = await job('Kept: counted')
+    const lines = (await run(asSystem(records.listActivities('jobs', id)))).length
 
-    const written = await api.writeKeptFields('checkins', id, { stampedBy: 'server' })
-    expect(written?.['stampedBy']).toBe('server')
-    expect((await run(asSystem(records.listActivities('checkins', id)))).length).toBe(lines)
-    expect(sightings.length).toBe(seen)
+    const written = await api.writeKeptFields('jobs', id, { messageCount: 3 })
+    expect(written?.['messageCount']).toBe(3)
+    expect((await run(asSystem(records.listActivities('jobs', id)))).length).toBe(lines)
 
     // A field people write is not a kept one: refused, and nothing changed.
-    await expect(api.writeKeptFields('checkins', id, { code: 'K-2' })).rejects.toThrow('readonly')
-    expect((await run(asSystem(records.getRecord('checkins', id))))?.['code']).toBe('K-1')
+    await expect(api.writeKeptFields('jobs', id, { name: 'Renamed' })).rejects.toThrow('readonly')
+    expect((await run(asSystem(records.getRecord('jobs', id))))?.['name']).toBe('Kept: counted')
+
+    // A person still can't write it through the service.
+    await expect(
+      run(service.updateRecord('jobs', id, { messageCount: 9 }, office)),
+    ).rejects.toThrow()
   })
 
   test('with `when`, only if the record still holds those values once held', async () => {
-    const id = await make({ code: 'K-3', crewId: ids.cara, jobId: ids.job, out: new Date() })
-    await api.writeKeptFields('checkins', id, { stampedBy: 'first' })
+    const id = await job('Kept: claimed')
+    await api.writeKeptFields('jobs', id, { messageCount: 1 })
 
     const claims = await Promise.all(
-      ['a', 'b', 'c'].map((who) =>
-        api.writeKeptFields('checkins', id, { stampedBy: who }, { when: { stampedBy: 'first' } }),
+      [2, 3, 4].map((count) =>
+        api.writeKeptFields('jobs', id, { messageCount: count }, { when: { messageCount: 1 } }),
       ),
     )
 
     expect(claims.filter((claim) => claim !== null)).toHaveLength(1)
-  })
-
-  test('is not written from a portal member’s request but through asSystem', async () => {
-    const id = await make({ code: 'K-4', crewId: ids.cara, jobId: ids.job, out: new Date() })
-
-    const route = portalRoute('crew', 'test.kept', async () =>
-      Response.json({
-        refused: await api.writeKeptFields('checkins', id, { stampedBy: 'member' }).then(
-          () => false,
-          () => true,
-        ),
-        lifted: await api.asSystem(() =>
-          api.writeKeptFields('checkins', id, { stampedBy: 'route' }).then((r) => r !== null),
-        ),
-      }),
-    )
-
-    const answer = await route({
-      request: crewRequest('/kept', { token: tokens.cara, method: 'POST', body: {} }),
-      params: {},
-    })
-
-    expect(await answer.json()).toEqual({ refused: true, lifted: true })
   })
 })

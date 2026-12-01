@@ -15,7 +15,7 @@ These are the boundaries the code enforces:
 | Signed-in person **not** on the allowlist | Nothing in the CRM                                                                                                     | The boundary checks a _verified_ email against `access` in `crm.config.json`. An auth adapter hands over an address only when its provider has verified it |
 | CRM user                                  | Read and write every record, run actions, use the assistant                                                            | Every CRM server function and API route goes through the boundary (`crmHandler`, `apiRoute`); lint refuses one that doesn't                                |
 | Swirls (workflows, assistant tools)       | Call `/api/swirls/tools/*`                                                                                             | Bearer `SWIRLS_APP_TOKEN` (32+ chars, constant-time compare). Fails closed when unset                                                                      |
-| A portal member (not a teammate)          | Call the app's `portalRoute` endpoints, reaching the fields their portal names. See [Portals](#portals)                | A token from the portal's front end, their role and their roster record; then the store's portal guard                                                     |
+| An outside caller of your own door        | Call the endpoints you build behind `publicRoute`. See [Your own door](#your-own-door)                                 | Nothing of the framework's: your endpoint's own checks, in the order [Building your own door](extending.md#building-your-own-door) gives                   |
 | A cron job                                | Run one pass of the mailbox sync, the sequences or the scheduled posts, or keep the server warm, through `/api/cron/*` | Bearer `CRON_SECRET` (16+ chars, constant-time compare). Fails closed when unset                                                                           |
 | The email provider                        | Report bounces and complaints to `/api/webhooks/email`                                                                 | The email adapter checks the signature (Resend: Svix, with `RESEND_WEBHOOK_SECRET`). Refused when no secret is set                                         |
 
@@ -68,9 +68,9 @@ the data layer checks it on every read and write:
   object's records. Code that must reach further says so with `asSystem`. Your code is still
   handed what the framework hands it (a hook's record): don't send that on to someone it is
   kept from.
-- **A portal member holds no role.** Their reach is their portal's allowlist
-  ([Portals](portals.md)), and role access, `access.default` included, is never applied to
-  them. `assistant.deny` and a portal's allowlist are independent of each other.
+- **Code nobody is signed in for holds no role.** A `publicRoute`, a cron job or a script runs
+  with nothing kept from it by role access (`access.default` applies to people, not to them):
+  an endpoint for outside callers decides itself what they reach.
 
 Four ways that would otherwise have reached a denied object are closed:
 
@@ -374,69 +374,36 @@ refusal for it.
   adapter of your own inherits the guard; run the integration tests on it (`TEST_STORE`)
   before relying on it.
 
-## Portals
+## Your own door
 
-A [portal](portals.md) lets people who are not teammates call endpoints you write, with their
-own sign-in token, through a front end of yours. What the code enforces:
+Spools has no door for people who are not teammates: an app builds its own behind `publicRoute`
+from small helpers ([Building your own door](extending.md#building-your-own-door)). The
+framework enforces nothing about who such a caller is or what they reach; each helper does one
+thing, and stands on its own:
 
-| A portal member                                                                                             | Enforced by                                                                                                                                                                              |
-| ----------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Gets in only with a token issued to the portal's front end, holding its role, as one active roster record   | `portalRoute` (`runtime/boundary.ts`, `server/portals.ts`), before any of your code. With no `PORTAL_<KEY>_ORIGINS` every request is refused but in development and tests                |
-| Reaches only the records its portal's `rows` ties to them (or every record where it says `"all"`)           | The store's portal guard narrows every read, count, change and hold; `service.ts` and `records.ts` check a change and a new record; uploads, links and change signals ask the same guard |
-| Reads only the fields the portal names, and only of the objects it names                                    | The store's portal guard (`store/portal.ts`), under every read: records.ts, your hooks through `@swirls/spools/extensions`, and Effect code that reaches the store itself                |
-| Learns nothing about a field it doesn't read by asking around it                                            | The same guard refuses a condition, a sort, a search or a count on an unread field                                                                                                       |
-| Writes only the `create` and `update` fields, deletes nothing                                               | `mustPortalWrite` (`server/portal-access.ts`), before any hook, and the guard under it                                                                                                   |
-| Is named on the timeline as themself, never a teammate                                                      | `service.ts`: the actor of a member's change is `portal:<portal>:<member id>` whatever the code passes                                                                                   |
-| Reaches no other table: timeline, tasks, notes, team, connected accounts, folders, actions                  | The guard, and `@swirls/spools/extensions` refusing every function but record reads and writes and the portal's file functions                                                           |
-| Uploads only into the portal's folders of a record they read, and is handed a link only when your code asks | `server/portals.ts`, before the file store is asked anything                                                                                                                             |
-| In a Spool with scopes: their own roster record's scope, or nothing scoped when the roster object is shared | `portalAccess`, under the scope guard as everyone else                                                                                                                                   |
-| Is told a code and a status, never the database's or a refusal's words                                      | `portalRoute` answers `{ error }`, logs the rest                                                                                                                                         |
+| Helper                     | What it guarantees                                                                                                                                                                                                                                    |
+| -------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `verifyToken`              | A user id only for a token the auth adapter checks as issued to one of the origins named (`azp`); with none named, only a developer's or a test's server takes any. Never a network call per token (`clerk()`: a keyring, or `CLERK_JWT_KEY` offline) |
+| `bearerToken`              | Only the `Authorization: Bearer` header: a session cookie sent alongside counts for nothing                                                                                                                                                           |
+| `callerAddress`            | The address `TRUST_PROXY` (1 to 10, anything else is none) says to trust, or one unknown address for every caller                                                                                                                                     |
+| `hitLimit`, `consumeLimit` | Your buckets are counted as `app:<bucket>`, apart from the framework's; bad numbers are refused; with `storeRateLimits()` the same on every instance, no more than the limit however callers race                                                     |
+| `idempotent`               | A key is the caller's alone (`app:<caller>`, apart from teammates' `staff:<id>`): the caller must be the verified user id, never request input. Answers sealed by the vault for their row and caller, never kept in the clear                         |
+| `sealText`, `openText`     | Sealed for an owner you name, kept apart from the framework's secrets (`app:<owner>`); nothing sealed without a vault; text in the clear is refused                                                                                                   |
+| `writeKeptFields`          | Only `readonly` fields, so no person's change goes untold; the record's rules still hold                                                                                                                                                              |
+| `changedSinceAs`           | Narrows the answer by your own check; a check that fails says no                                                                                                                                                                                      |
+| `asSystem`                 | Lifts record scopes and role access for what your code does inside it, and nothing else: there is no other guard to lift                                                                                                                              |
 
-What to know:
+What is yours, because nothing in the framework knows your callers:
 
-- **Your code decides what leaves.** The guard decides what your code can read. What your
-  route puts in its answer is yours: a value read inside `asSystem` (the one escape) goes to
-  the member if your code sends it.
-- **Hooks are handed whole records.** A change a member makes runs your hooks with the record as
-  it is, and hooks keep the member's reach for what they read through
-  `@swirls/spools/extensions`. Don't send a hook's arguments to the member.
-- **Encrypted fields** are refused in a portal's `read` unless `allowEncrypted` names them.
-- **Rate limits and the identity cache are per server instance** unless the Spool chooses
-  `storeRateLimits()`: N instances allow up to N times each limit, and someone whose role or
-  account is taken away keeps it on an instance for up to a minute. The roster record is read
-  on every request, so unlinking or deactivating a member takes effect at once, everywhere.
-- **The failed-check limit is per address**, and without `TRUST_PROXY` there is no address:
-  a valid token is never held back or counted, so nobody can lock members out by sending bad
-  tokens, a bad one is 401 (429 once failed checks pass `limits.verificationsPerMinute`, all
-  callers together), and the token check itself never calls out per token: `clerk()` refuses a
-  token whose key id isn't one of the instance's keys before asking Clerk, fetches the keys at
-  most once a minute, shared, and hands the key to Clerk's SDK so it checks offline (or uses
-  `CLERK_JWT_KEY`). Outside development a server with portals and no `TRUST_PROXY` refuses to
-  start, unless `PORTALS_WITHOUT_CALLER_ADDRESS=platform-limits-callers` says the platform in
-  front limits callers. A front end that calls from its
-  own server is one address either way: the limit then caps bad tokens coming through it as a
-  whole. Set `TRUST_PROXY` ([Deployment](deployment.md#portals)); a production server with
-  portals says once at start-up when it isn't.
-- **Origins fail closed.** `PORTAL_<KEY>_ORIGINS` unset refuses every request on any server
-  that doesn't say it is a developer's or a test's (`NODE_ENV=development` or `test`), so a
-  production server started without `NODE_ENV=production` refuses too. The development sign-in
-  (`devAuth`) is refused only with `NODE_ENV=production`: it announces itself on every start,
-  and a portal's unset origins would not.
-- **Two roster records with one login** are refused until one is changed; nothing in the
-  database stops it being saved.
-- **Idempotent answers** are kept a week, sealed by the vault when there is one. Without a vault
-  no answer's body is kept: a repeat gets the status, and the body's SHA-256. A key changes
-  nothing about what the route's code reaches.
-- **A `before` hook's values are the server's.** A member's fields are checked before your
-  `beforeCreate`/`beforeUpdate` runs; what the hook returns is written as it is, fields the
-  member may not set included. Never copy a member's value into a field they may not write.
-- **A uniqueness rule tells whether a record exists.** It holds across every record of the
-  object, so a 409 tells a member (or a teammate in another scope) that a record with those
-  values exists, out of their reach or not. Keep the rules portals meet to fields the member
-  owns.
-- **A change signal tells when.** `changedSince` says nothing of a record out of reach, but a
-  record's key moves for a change to fields the member can't read, and an object's key for a
-  change to any of its records.
+- **Who they are.** Map a verified user id to a record of yours by a `readonly` field, written
+  only by your code, so no teammate, import or the assistant can point a record at someone else.
+- **What they reach.** Your endpoint runs with nobody signed in: a read through
+  `@swirls/spools/extensions` reaches every record (record scopes refuse a scoped object until
+  your code says `asSystem`). Check every id a caller sends against your own rules, and answer
+  one out of reach exactly as one that doesn't exist.
+- **What leaves.** Answer an explicit list of fields, never a record as it is read.
+- **What they write.** Write only the fields you name. Hooks and automations run for those
+  writes as for any other; a `before` hook's values are written as the server's.
 
 ### Residual risks you accept
 
@@ -444,13 +411,15 @@ What the framework does not close, by design or for now. Each is yours to weigh:
 
 - Uniqueness 409s tell anyone whose write clashes that a record with those values exists, across rows and record scopes.
 - An object-level `changedSince` key tells when any record of the object changed, records out of reach included.
-- Automations after a member's write run with the portal lifted (`automationsAsServer`), and act on values the member wrote.
-- Values a `before` hook returns are written as the server's: not checked against a member's `create`/`update`, rows or `readonly`.
+- Values a `before` hook returns are written as the server's: not checked against `readonly`.
 - A write can run twice if storing its idempotent answer fails on every retry: the claim then goes stale and a repeat runs.
 - Quotas count in fixed windows (a UTC day, a minute): about twice a limit can go through around a window's edge.
 - Signing keys Clerk rotates in are picked up within a minute of the first token that names them, and dropped keys within an hour.
-- With the memory limiter, rate limits and the identity cache are per server instance: N instances allow about N times a limit.
-- A file store that doesn't enforce an upload's declared type or size relies on the CRM's check at finish, which a store that can't say a size skips for teammates.
+- With the memory limiter, rate limits are per server instance: N instances allow about N times a limit, and a restart forgets.
+- Without `TRUST_PROXY` every caller is one address: a limit by address is then one limit for everyone, and only the platform in front can tell callers apart.
+- A file store that doesn't enforce an upload's declared type or size relies on the CRM's check at finish, which a store that can't say a size skips.
+- `idempotent` trusts the caller string it is given: an endpoint that passes request input there lets one caller replay another's answers.
+- An endpoint for outside callers is as safe as its own checks: the framework applies no field allowlist, ownership rule or role to it.
 
 ## Things to know
 

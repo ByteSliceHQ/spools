@@ -4,17 +4,10 @@ import { createHash } from 'node:crypto'
 import { Effect, Exit } from 'effect'
 
 import { RateLimitSlot, storeRateLimits } from '../../src/adapters/rate-limits/store/server'
-import { portalRoute } from '../../src/server/runtime/boundary'
 import { type Hit, type Limit, RateLimiter } from '../../src/server/runtime/rate-limit'
 import { db } from '../../src/testing/run'
 import { onAll, servers, shutDown } from '../support/servers'
-import {
-  crewRequest,
-  installWorld,
-  installWorldCountingInDatabase,
-  portalWorld,
-  tokens,
-} from './portal-world'
+import { doorWorld } from './door-world'
 
 // Rate limits counted in the database (src/adapters/rate-limits/store), the
 // same on every server: hits that race from several servers at once let
@@ -22,7 +15,7 @@ import {
 // free. On a Postgres store each server is a pool of its own
 // (tests/support/servers.ts), so the hits meet only in the database.
 
-portalWorld()
+doorWorld()
 
 const SERVERS = 6
 
@@ -183,31 +176,6 @@ describe('the database limiter, from many servers at once', () => {
       expect(await db.find(RateLimitSlot, { where: { bucket } })).toHaveLength(2)
     } finally {
       await shutDown(running)
-    }
-  })
-})
-
-describe('a portal on the database limiter', () => {
-  test('a member past their limit is 429, however many requests race at once', async () => {
-    await installWorldCountingInDatabase()
-
-    try {
-      const route = portalRoute('crew', 'test.limits', () =>
-        Effect.succeed(Response.json({ ok: true })),
-      )
-
-      // The fixture allows 40 requests a minute.
-      const answers = await Promise.all(
-        Array.from({ length: 55 }, () =>
-          route({ request: crewRequest('/x', { token: tokens.eve }), params: {} }),
-        ),
-      )
-
-      const statuses = answers.map((r) => r.status)
-      expect(statuses.filter((s) => s === 200)).toHaveLength(40)
-      expect(statuses.filter((s) => s === 429)).toHaveLength(15)
-    } finally {
-      await installWorld()
     }
   })
 })

@@ -2,7 +2,7 @@ import { Predicate, Schema } from 'effect'
 
 /**
  * The signing keys a Clerk instance uses, as far as this server knows them,
- * for checking portal tokens without letting a stranger make it call out.
+ * for checking tokens (`verifyToken`) without letting a stranger make it call out.
  *
  * Clerk's SDK checks a token's signature against the instance's keys, and
  * fetches them from Clerk for a key id (`kid`) it hasn't seen. A token anyone

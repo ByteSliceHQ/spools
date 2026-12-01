@@ -249,10 +249,10 @@ const immutableMessage = (label: string) =>
   `${label} stays as it was first written and can't be changed.`
 
 /**
- * The columns a portal member reads of an object, when a refusal is worded
- * for one: a message then names no field and no value outside them, and a
- * value they sent is never compared with a stored one they can't read (it
- * would tell them whether they guessed it). Null for everyone else.
+ * The columns whoever a refusal is worded for may read of an object: a message
+ * then names no field and no value outside them, and a value they sent is
+ * never compared with a stored one they can't read (it would tell them
+ * whether they guessed it). Null: every column.
  */
 export type Readable = ReadonlySet<string> | null
 
@@ -267,7 +267,7 @@ function lockMessage(obj: CrmObject, readable: Readable = null): string {
 
   const named = [...conditionList(obj.lock?.when).map((c) => c.field), ...(obj.lock?.except ?? [])]
 
-  // A lock whose condition or exceptions are fields the member can't read is described to them in no detail.
+  // A lock whose condition or exceptions are fields they can't read is described to them in no detail.
   if (!named.every((field) => known(obj, readable, field))) {
     return `This ${obj.label.toLowerCase()} is locked: it can no longer be changed here.`
   }
@@ -278,23 +278,6 @@ function lockMessage(obj: CrmObject, readable: Readable = null): string {
   return `This ${obj.label.toLowerCase()} is locked (${why}): ${
     except.length === 0 ? 'it can no longer be changed' : `only ${except.join(', ')} can change`
   }.`
-}
-
-/**
- * Refuses a portal member's delete of a record its `lock` holds: what a lock
- * keeps as it is, a member doesn't take away either. Null when it may go.
- */
-export function deleteRefusal(obj: CrmObject, row: Row, readable: Readable = null): Invalid | null {
-  if (!isLocked(obj, row)) {
-    return null
-  }
-
-  return new Invalid({
-    message: lockMessage(obj, readable).replace(
-      /it can no longer be changed( here)?|only .* can change/,
-      'it can no longer be deleted',
-    ),
-  })
 }
 
 /**
@@ -358,27 +341,8 @@ const linksSent = z.union([
 ])
 
 /**
- * The fields of an object that say who a portal's sign-in is (`members.login`)
- * and whether they are let in (`members.active`): readonly whatever the
- * object's own config says (the config's checks ask for `readonly` on them
- * too), so only the server's own code ever writes them.
- */
-export const rosterFields = (objectKey: string): ReadonlySet<string> =>
-  new Set(
-    Object.values(crmConfig().portals ?? {}).flatMap((portal) =>
-      portal.members.object === objectKey
-        ? [
-            portal.members.login,
-            ...(portal.members.active === undefined ? [] : [portal.members.active]),
-          ]
-        : [],
-    ),
-  )
-
-/**
  * Refuses values a person (or the assistant, or a CSV import) sent for a
- * `readonly` field, or a portal roster's login or active field: only the
- * server's own code writes one. A value the record
+ * `readonly` field: only the server's own code writes one. A value the record
  * already holds is no change, so a form that sends every field back is not
  * refused for it. Checked before the app's `before` hook, whose values are
  * the app's own and may set it.
@@ -390,12 +354,11 @@ export function readonlyRefusal(
   readable: Readable = null,
 ): Invalid | null {
   const obj = getObject(objectKey)
-  const roster = rosterFields(objectKey)
 
   for (const [key, sent] of Object.entries(values)) {
     const of = fieldOfKey(obj, key)
 
-    if (!of || (obj.fields[of.field]?.readonly !== true && !roster.has(of.field))) {
+    if (!of || obj.fields[of.field]?.readonly !== true) {
       continue
     }
 

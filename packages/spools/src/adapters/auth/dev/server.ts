@@ -58,12 +58,12 @@ const me = (): AuthUser =>
   toAuthUser({ id: ME, name: 'Dev User', email: env('DEV_AUTH_EMAIL') || allowed() })
 
 /**
- * Someone who is not a teammate, for trying a portal in development
- * (docs/portals.md): the directory knows them (they are never on the team
- * list), and `token` is what their portal's front end sends as
- * `Authorization: Bearer <token>`. Origins are not checked here.
+ * Someone who is not a teammate, for trying an app's own endpoint for outside
+ * callers in development (`verifyToken`, docs/extending.md): the directory
+ * knows them (they are never on the team list), and `token` is what the app's
+ * front end sends as `Authorization: Bearer <token>`. Origins are not checked here.
  */
-export type DevPortalPerson = DevPerson & { token: string }
+export type DevOutsider = DevPerson & { token: string }
 
 /** Who holds which record scope in development, by email address, and the scopes there are. */
 export type DevScopes = {
@@ -73,7 +73,7 @@ export type DevScopes = {
 
 /** Everyone is signed in as one person. Development only. */
 export function devAuth(
-  options: { teammates?: DevPerson[]; scopes?: DevScopes; portalPeople?: DevPortalPerson[] } = {},
+  options: { teammates?: DevPerson[]; scopes?: DevScopes; outsiders?: DevOutsider[] } = {},
 ): AuthAdapter {
   if (env('NODE_ENV') === 'production') {
     throw new Error(
@@ -87,7 +87,7 @@ export function devAuth(
   )
 
   const everyone = () => [me(), ...(options.teammates ?? []).map(toAuthUser)]
-  const outsiders = (options.portalPeople ?? []).map(toAuthUser)
+  const outsiders = (options.outsiders ?? []).map(toAuthUser)
   const { scopes } = options
 
   /** What each person holds, by their id: the directory is read each time, as `DEV_AUTH_EMAIL` may change. */
@@ -123,9 +123,9 @@ export function devAuth(
       }),
     ),
     scopes: scopes && Scopes.layerTest(held, scopes.list ?? []),
-    // The tokens of `portalPeople`, and nothing else.
+    // The tokens of `outsiders`, and nothing else.
     tokens: Tokens.layerTest(
-      Object.fromEntries((options.portalPeople ?? []).map((person) => [person.token, person.id])),
+      Object.fromEntries((options.outsiders ?? []).map((person) => [person.token, person.id])),
     ),
   }
 }

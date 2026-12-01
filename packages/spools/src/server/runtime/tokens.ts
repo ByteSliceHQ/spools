@@ -2,29 +2,27 @@ import { Context, Effect, Layer, Predicate } from 'effect'
 
 /**
  * Checking a sign-in token someone else's front end forwards: the second half
- * of an auth adapter, for portals (docs/portals.md). A portal's front end
- * sends each person's own token as `Authorization: Bearer <token>`, and the
- * server asks the sign-in provider which person it was issued to.
+ * of an auth adapter, behind `verifyToken` (src/server/callers.ts). A front end
+ * of the app's own sends each person's token as `Authorization: Bearer
+ * <token>`, and the server asks which person it was issued to.
  *
- * Optional: an adapter that can't check a token soundly has none, and a Spool
- * with `portals` in its config then refuses to start (spool.ts).
+ * Optional: an adapter that can't check a token soundly has none, and every
+ * token then proves nothing.
  *
- * Its cost must be bounded whatever a stranger sends: `verify` is called for
- * every bearer token that reaches a portal route, made-up ones included. It
- * checks locally (a signature against keys it holds) or against what it has
- * cached, and never calls out per token: a lookup a token can trigger (a key
- * id it hasn't seen, keys due again) happens at most once in a while, shared by
+ * Its cost must be bounded whatever a stranger sends: `verify` may be called
+ * for every bearer token an endpoint is sent, made-up ones included. It checks
+ * locally (a signature against keys it holds) or against what it has cached,
+ * and never calls out per token: a lookup a token can trigger (a key id it
+ * hasn't seen, keys due again) happens at most once in a while, shared by
  * every caller (the Clerk adapter's keyring, which hands the key it holds to
- * Clerk's SDK so the SDK never fetches keys itself). The framework counts
- * nothing before a token is checked: a valid token is never refused for what
- * other callers send.
+ * Clerk's SDK so the SDK never fetches keys itself).
  */
 
 export type VerifyOptions = {
   /**
    * The origins of the front ends whose tokens are taken (a token's `azp`). Empty
    * means any front end of the sign-in provider's, which only development allows:
-   * the boundary refuses every request before asking when production has none.
+   * `verifyToken` refuses every token before asking when production names none.
    */
   readonly authorizedParties: readonly string[]
 }

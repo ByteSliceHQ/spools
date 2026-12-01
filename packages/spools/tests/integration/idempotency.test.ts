@@ -2,7 +2,8 @@ import { beforeEach, describe, expect, test } from 'bun:test'
 
 import { type Duration, Effect, Exit } from 'effect'
 
-import { apiRoute, portalRoute } from '../../src/server/handlers'
+import * as api from '../../src/server/extension-api'
+import { apiRoute } from '../../src/server/handlers'
 import { type Claim, KEEP_BODY_BYTES, PENDING_MS, replayable } from '../../src/server/idempotency'
 import type { AppServices } from '../../src/server/runtime/app'
 import { DatabaseError } from '../../src/server/runtime/errors'
@@ -13,37 +14,44 @@ import { db, run } from '../../src/testing/run'
 import { MANY_CONNECTIONS } from '../support/fixture-store'
 import { onAll, servers, shutDown } from '../support/servers'
 import {
-  crewRequest,
+  doorWorld,
   installWorld,
-  portalWorld,
+  outsideRequest,
   SIGNED_IN_AS,
-  tokens,
   users,
   worldSql,
-} from './portal-world'
+} from './door-world'
 
-// A write sent with an Idempotency-Key runs once: the first answer below 500 is
-// given again, a key used for another body is refused, a copy that arrives
-// while the first runs is told to wait, and a failure lets the key go. On a
-// Postgres store the copies that race are sent by servers of the test's own,
-// each with its own pool (tests/support/servers.ts): they meet only in the database.
+// A write sent with an Idempotency-Key runs once (`idempotent` in @swirls/spools/extensions, and
+// `apiRoute`'s option): the first answer below 500 is given again, a key used for another body is
+// refused, a copy that arrives while the first runs is told to wait, and a failure lets the key
+// go. On a Postgres store the copies that race are sent by servers of the test's own, each with
+// its own pool (tests/support/servers.ts): they meet only in the database.
 
-portalWorld()
+doorWorld()
 
 let runs = 0
 let answer: () => Response | Promise<Response> = () => Response.json({ ok: true })
 
-const write = portalRoute('crew', 'test.write', async ({ body }) => {
-  runs++
-  const response = await answer()
-  return response.status === 299 ? Response.json({ echo: JSON.parse(body) }) : response
-})
+/** The app's own endpoint: its caller is the verified user id, and its work runs once per key. */
+const write = (request: Request, caller: string): Promise<Response> =>
+  api
+    .idempotent(request, { caller }, async (_again, body) => {
+      runs++
+      const response = await answer()
+      return response.status === 299 ? Response.json({ echo: JSON.parse(body) }) : response
+    })
+    // What the app's route answers when its work throws.
+    .catch(() => Response.json({ error: 'server_error' }, { status: 500 }))
 
 const send = (
   key: string | undefined,
   body: unknown = { note: 'hi' },
-  token: string = tokens.cara,
-) => write({ request: crewRequest('/api/crew/log', { token, key, body }), params: {} })
+  caller: string = users.ada.id,
+) => write(outsideRequest('/api/outside/log', { key, body }), caller)
+
+/** The caller a key of `send` is kept under. */
+const adaCaller = `app:${users.ada.id}`
 
 let keys = 0
 const freshKey = () => `key-${Date.now()}-${++keys}`
@@ -91,11 +99,11 @@ describe('a key', () => {
     expect(runs).toBe(1)
   })
 
-  test('belongs to its member: another member’s same key is theirs to use', async () => {
+  test('belongs to its caller: another caller’s same key is theirs to use', async () => {
     const key = freshKey()
     await send(key)
-    const eve = await send(key, { note: 'hi' }, tokens.eve)
-    expect(eve.headers.get('idempotent-replayed')).toBeNull()
+    const ben = await send(key, { note: 'hi' }, users.ben.id)
+    expect(ben.headers.get('idempotent-replayed')).toBeNull()
     expect(runs).toBe(2)
   })
 
@@ -148,7 +156,7 @@ describe('a key', () => {
 
   test('two servers claiming at once: the database lets one in (the claim is the insert)', async () => {
     const claim = {
-      caller: 'portal:crew:race',
+      caller: 'app:race',
       endpoint: 'POST /race',
       key: freshKey(),
       body: '{}',
@@ -206,8 +214,8 @@ describe('a key', () => {
     const key = freshKey()
 
     await db.insert(IdempotentRequest, {
-      caller: `portal:crew:${(await import('./portal-world')).ids.cara}:${users.cara.id}`,
-      endpoint: 'POST /api/crew/log',
+      caller: adaCaller,
+      endpoint: 'POST /api/outside/log',
       key,
       fingerprint: 'left-behind',
       status: 0,
@@ -223,12 +231,11 @@ describe('a key', () => {
 
   test('an answer past keeping is not given again: the key runs anew, and old answers are swept', async () => {
     const key = freshKey()
-    const { ids } = await import('./portal-world')
-    const caller = `portal:crew:${ids.cara}:${users.cara.id}`
+    const caller = adaCaller
 
     await db.insert(IdempotentRequest, {
       caller,
-      endpoint: 'POST /api/crew/log',
+      endpoint: 'POST /api/outside/log',
       key,
       fingerprint: 'old',
       status: 201,
@@ -238,7 +245,7 @@ describe('a key', () => {
 
     await db.insert(IdempotentRequest, {
       caller,
-      endpoint: 'POST /api/crew/other',
+      endpoint: 'POST /api/outside/other',
       key: freshKey(),
       fingerprint: 'old',
       status: 201,
@@ -302,7 +309,7 @@ describe('copies racing from several servers', () => {
   const oneRan = [201, ...Array.from({ length: SERVERS * EACH - 1 }, () => 409)]
 
   const claimOf = (key: string): Claim => ({
-    caller: 'portal:crew:racer',
+    caller: 'app:racer',
     endpoint: 'POST /race',
     key,
     body: '{"n":1}',
@@ -517,19 +524,13 @@ describe('kept answers', () => {
     expect(await again.json()).toEqual({ secret: 'kept' })
 
     // Moved to another caller (by someone who can write to the database), it opens for nobody.
-    const { ids } = await import('./portal-world')
-
-    await db.update(
-      IdempotentRequest,
-      { where: { key } },
-      { caller: `portal:crew:${ids.eve}:${users.eve.id}` },
-    )
+    await db.update(IdempotentRequest, { where: { key } }, { caller: `app:${users.ben.id}` })
 
     const original = console.error
     console.error = () => undefined
 
     try {
-      const moved = await send(key, { note: 'hi' }, tokens.eve)
+      const moved = await send(key, { note: 'hi' }, users.ben.id)
       expect(moved.status).toBe(500)
     } finally {
       console.error = original
@@ -584,7 +585,7 @@ describe('once the work is done', () => {
     })
 
   const claimOf = (): Claim => ({
-    caller: 'portal:crew:after',
+    caller: 'app:after',
     endpoint: 'POST /after',
     key: freshKey(),
     body: '{}',
@@ -775,10 +776,7 @@ describe('what a key is for', () => {
     const key = freshKey()
 
     const at = (query: string) =>
-      write({
-        request: crewRequest(`/api/crew/log?${query}`, { token: tokens.cara, key, body: {} }),
-        params: {},
-      })
+      write(outsideRequest(`/api/outside/log?${query}`, { key, body: {} }), users.ada.id)
 
     expect((await at('a=1')).headers.get('idempotent-replayed')).toBeNull()
     expect((await at('a=2')).headers.get('idempotent-replayed')).toBeNull()
@@ -786,17 +784,25 @@ describe('what a key is for', () => {
     expect(runs).toBe(2)
   })
 
-  test('the caller is the member and the sign-in both', async () => {
+  test('the caller is the app’s, kept apart from the framework’s, and must be one', async () => {
     const key = freshKey()
     await send(key)
     const [row] = await db.find(IdempotentRequest, { where: { key } })
-    const { ids } = await import('./portal-world')
-    expect(row?.caller).toBe(`portal:crew:${ids.cara}:${users.cara.id}`)
+    expect(row?.caller).toBe(adaCaller)
+
+    // The same key from a teammate's apiRoute (`staff:<id>`) is never the app's caller's.
+    expect(row?.caller.startsWith('staff:')).toBe(false)
+
+    await expect(
+      api.idempotent(outsideRequest('/x', { key, body: {} }), { caller: ' ' }, async () =>
+        Response.json({}),
+      ),
+    ).rejects.toThrow()
   })
 
   test('a running claim is renewed, so a slow request is not taken over', async () => {
     const claim = {
-      caller: 'portal:crew:slow',
+      caller: 'app:slow',
       endpoint: 'POST /slow',
       key: freshKey(),
       body: '{}',
@@ -833,7 +839,7 @@ describe('what a key is for', () => {
   })
 
   test('a request whose claim was taken over neither answers nor lets go of the new one', async () => {
-    const claim = { caller: 'portal:crew:taken', endpoint: 'POST /t', key: freshKey(), body: '{}' }
+    const claim = { caller: 'app:taken', endpoint: 'POST /t', key: freshKey(), body: '{}' }
     let finish: () => void = () => undefined
 
     const held = new Promise<void>((resolve) => {
@@ -893,20 +899,17 @@ describe('a route’s own numbers', () => {
     console.error = () => undefined
 
     try {
-      const unbounded = portalRoute('crew', 'test.nan', () => Response.json({ ok: true }), {
-        bodyLimit: Number.NaN,
-      })
+      const unbounded = api.idempotent(
+        outsideRequest('/nan', { body: {} }),
+        { caller: users.ada.id, bodyLimit: Number.NaN },
+        async () => Response.json({ ok: true }),
+      )
 
-      const answer = await unbounded({
-        request: crewRequest('/nan', { token: tokens.cara, body: {} }),
-        params: {},
-      })
-
-      expect(answer.status).toBe(500)
+      await expect(unbounded).rejects.toThrow()
 
       for (const keepFor of [0, -5, 'nonsense' as Duration.Input]) {
         const claim = {
-          caller: 'portal:crew:keep',
+          caller: 'app:keep',
           endpoint: 'POST /k',
           key: freshKey(),
           body: '{}',
@@ -921,41 +924,6 @@ describe('a route’s own numbers', () => {
     } finally {
       console.error = original
     }
-  })
-})
-
-describe('a route that is not idempotent', () => {
-  test('runs every request, keeps nothing, and hands the key on as it was sent', async () => {
-    const seen: (string | null)[] = []
-
-    const start = portalRoute(
-      'crew',
-      'test.fresh',
-      ({ request }) => {
-        seen.push(request.headers.get('idempotency-key'))
-        return Response.json({ upload: seen.length }, { status: 201 })
-      },
-      { idempotency: false },
-    )
-
-    const key = freshKey()
-
-    const send = async (sent: string) =>
-      start({
-        request: crewRequest('/api/crew/photos/start', { token: tokens.cara, key: sent, body: {} }),
-        params: {},
-      })
-
-    const first = await send(key)
-    const again = await send(key)
-    expect(await first.json()).toEqual({ upload: 1 })
-    expect(await again.json()).toEqual({ upload: 2 })
-    expect(again.headers.get('idempotent-replayed')).toBeNull()
-
-    // Not even checked: the route says what its key is.
-    expect((await send('x')).status).toBe(201)
-    expect(seen).toEqual([key, key, 'x'])
-    expect(await db.find(IdempotentRequest, { where: { key } })).toEqual([])
   })
 })
 

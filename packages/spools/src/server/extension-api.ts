@@ -1,4 +1,5 @@
 import { Effect, Predicate } from 'effect'
+import { z } from 'zod'
 
 import type { ModuleTable } from '../crm/modules'
 import { SYSTEM_ACCESS } from '../crm/scopes'
@@ -6,21 +7,17 @@ import type { RunContext, RunResult } from './actions'
 import * as actions from './actions'
 import * as appLimits from './app-limits'
 import * as appVault from './app-vault'
+import * as callers from './callers'
 import * as files from './files'
 import * as integrations from './integrations'
 import * as kept from './kept'
-import * as portals from './portals'
 import type { CrmValue, RecordInput } from './records'
 import * as records from './records'
-import {
-  carriedPerson,
-  carriedPortalRequest,
-  carrying,
-  CurrentPortal,
-  CurrentRecord,
-} from './runtime/access'
+import { carriedPerson, carrying, CurrentRecord } from './runtime/access'
 import { type AppServices, filesProblems, runServer } from './runtime/app'
-import { Invalid, portalRefused, type ScopeRefused } from './runtime/errors'
+import * as boundary from './runtime/boundary'
+import type { IdempotentOptions } from './runtime/boundary'
+import { fromHook, Invalid, type ScopeRefused } from './runtime/errors'
 import type { Hit, Limit } from './runtime/rate-limit'
 import * as service from './service'
 import * as signals from './signals'
@@ -58,9 +55,8 @@ export type { CrmUser } from './users'
  *   await asSystem(() => createRecord('contacts', { name: 'Ada', branch: 'north' }, null))
  */
 export const asSystem = <A>(work: () => Promise<A>): Promise<A> =>
-  // The system is bound to no record: saying so lifts a grant's one record with its scope, and a
-  // portal member's fields. Inside a portal route it is the one way to reach past them.
-  carrying(SYSTEM_ACCESS, work, carriedPerson(), null, null, null, carriedPortalRequest(), 'system')
+  // The system is bound to no record: saying so lifts a grant's one record with its scope.
+  carrying(SYSTEM_ACCESS, work, carriedPerson(), null, null)
 
 /**
  * What a function here is about, for work that is bound to one record. A
@@ -90,54 +86,12 @@ type About =
   | 'others'
   | { objectKey: string | null | undefined; recordId: string | null | undefined }
 
-/**
- * What a portal member's request may reach of these functions (docs/portals.md):
- * records, through the portal's fields (store/portal.ts), and a module's own
- * private tables, which are its bookkeeping and never CRM records
- * (`moduleTables`: a module ships a portal with the tables its routes keep). The
- * rest reach the team, credentials, the timeline, tasks, notes, folders or
- * actions, which are no portal's, and are refused until the code says `asSystem`.
- */
-const OPEN_TO_PORTALS = new Set([
-  'getRecord',
-  'listRecords',
-  'countMatching',
-  'createRecord',
-  'updateRecord',
-  // Only where the portal says `delete: true`, of records in the member's reach to write.
-  'deleteRecord',
-  'startPortalUpload',
-  'finishPortalUpload',
-  'portalFileLink',
-  'listPortalFiles',
-  'readPortalFile',
-  // An app's own counters, apart from the framework's (app-limits.ts).
-  'hitLimit',
-  'consumeLimit',
-  // Says nothing of a key the member can't read (signals.ts `changedSinceFor`).
-  'changedSince',
-  'moduleTables.find',
-  'moduleTables.first',
-  'moduleTables.count',
-  'moduleTables.insert',
-  'moduleTables.update',
-  'moduleTables.remove',
-])
-
 const bound = <A, E>(
   name: string,
   about: About,
   program: Effect.Effect<A, E, AppServices>,
 ): Effect.Effect<A, E | Invalid | ScopeRefused, AppServices> =>
   Effect.gen(function* () {
-    const member = yield* CurrentPortal
-
-    if (member && !OPEN_TO_PORTALS.has(name)) {
-      return yield* portalRefused(
-        `${name} is not open to a portal member's request (the portal "${member.portal}"). Code that must reach it says so with asSystem(...).`,
-      )
-    }
-
     const record = yield* CurrentRecord
 
     const within =
@@ -460,37 +414,61 @@ export const moduleTables = {
     ),
 }
 
-// ── Portals (docs/portals.md) ────────────────────────────────────────────────
+// ── Your own door: callers outside the team (docs/extending.md#building-your-own-door) ──
 
-export type { PortalUpload, PortalUploadRules, PortalUploadTicket } from './portals'
-
-/**
- * Reserves an upload by the portal member a route is running for, into one
- * folder of a record's folder that their portal names, of a type the route
- * accepts and no larger than it takes. The member's device then PUTs the bytes
- * to `url` with `headers`, and the route calls `finishPortalUpload`.
- */
-export const startPortalUpload = (
-  upload: portals.PortalUpload,
-  rules: portals.PortalUploadRules,
-): Promise<portals.PortalUploadTicket> =>
-  runServer(bound('startPortalUpload', 'free', portals.startPortalUpload(upload, rules)))
-
-/** Confirms a portal member's own upload. Null while the store is still working on it: ask again. */
-export const finishPortalUpload = (uploadId: string) =>
-  runServer(bound('finishPortalUpload', 'free', portals.finishPortalUpload(uploadId)))
+export { bearerToken, trustedHops, UNKNOWN_ADDRESS } from './callers'
+export type { IdempotentOptions } from './runtime/boundary'
 
 /**
- * A link to one file for the portal member a route is running for: a file in
- * a folder of a record's folder their portal names, on a record they read.
- * Members are never handed a store link but through this.
+ * The user id a sign-in token was issued to, checked by the auth adapter
+ * (locally: no network call per token), or null. `authorizedParties` are the
+ * origins of the front ends whose tokens are taken; with none, only a
+ * developer's or a test's server takes any.
  */
-export const portalFileLink = (file: {
-  objectKey: string
-  recordId: string
-  folder: string
-  fileId: string
-}) => runServer(bound('portalFileLink', 'free', portals.portalFileLink(file)))
+export const verifyToken = (
+  token: string,
+  options: { authorizedParties: readonly string[] },
+): Promise<string | null> =>
+  runServer(bound('verifyToken', 'free', callers.verifyToken(token, options)))
+
+/**
+ * The address a request came from, trusting as many proxies as `TRUST_PROXY`
+ * says, or `UNKNOWN_ADDRESS` (the same for every caller) without it.
+ */
+export const callerAddress = (headers: Headers): Promise<string> =>
+  runServer(bound('callerAddress', 'free', callers.callerAddress(headers)))
+
+/**
+ * Runs `work` once per `Idempotency-Key` header for `caller`, and gives its
+ * first answer below 500 again to every repeat of the same request (docs/
+ * extending.md#idempotent-requests). The body is read first, up to
+ * `bodyLimit` bytes, and `work` is handed a request that carries it again,
+ * and the body as text. `caller` must be a verified identity (a user id from
+ * `verifyToken`, a session's): never anything the request says of itself. It is
+ * kept apart from the framework's own callers (as `app:<caller>`).
+ */
+export const idempotent = (
+  request: Request,
+  options: IdempotentOptions,
+  work: (request: Request, body: string) => Promise<Response>,
+): Promise<Response> =>
+  runServer(
+    bound(
+      'idempotent',
+      'free',
+      Effect.flatMap(appCaller(options.caller), (caller) =>
+        boundary.idempotent(request, { ...options, caller }, (again, body) =>
+          fromHook('idempotent', () => work(again, body)),
+        ),
+      ),
+    ),
+  )
+
+/** An app's caller, apart from the framework's: 1 to 300 characters. */
+const appCaller = (caller: string) =>
+  caller.trim().length > 0 && caller.length <= 300
+    ? Effect.succeed(`app:${caller}`)
+    : Effect.fail(new Invalid({ message: 'Say whose request this is: 1 to 300 characters.' }))
 
 // ── Rate limits for an app's own code (src/server/app-limits.ts) ───────────
 
@@ -500,7 +478,7 @@ export type { Hit, Limit } from './runtime/rate-limit'
  * Counts one for `key` in your own `bucket` when it is under `limit`
  * (`{ max, windowMs }`). `{ allowed: false, retryAfter }` (seconds) when it
  * isn't. Counted apart from the framework's limits, by the Spool's
- * `RateLimiter`. Open in a portal member's request too.
+ * `RateLimiter`.
  */
 export const hitLimit = (bucket: string, key: string, limit: Limit): Promise<Hit> =>
   runServer(bound('hitLimit', 'free', appLimits.hitLimit(bucket, key, limit)))
@@ -525,7 +503,6 @@ export const consumeLimit = (
  * config marks `readonly`): no timeline line, hooks or automations, as the
  * server. With `when`, only if the record still holds those values once held.
  * The record as written, or null when it is gone or `when` no longer holds.
- * Not open to a portal member's request but through `asSystem`.
  */
 export const writeKeptFields = (
   objectKey: string,
@@ -546,8 +523,7 @@ export const writeKeptFields = (
 /**
  * Seal text for `owner` (a name for where it is kept, such as
  * `propertyRecords:<id>:gateCode`) before storing it. Refused without a vault:
- * nothing is ever stored in the clear. Not open to a portal member's request
- * but through `asSystem`.
+ * nothing is ever stored in the clear.
  */
 export const sealText = (text: string, owner: string): Promise<string> =>
   runServer(bound('sealText', 'free', appVault.sealText(text, owner)))
@@ -560,60 +536,73 @@ export const openText = (sealed: string, owner: string): Promise<string> =>
 export const vaultProblem = (): Promise<string | null> =>
   runServer(bound('vaultProblem', 'free', appVault.vaultProblem))
 
-export type { PortalFile, PortalFileBytes, PortalFolderFiles } from './portals'
-export { PORTAL_READ_MAX_BYTES } from './portals'
-
-/**
- * The files in a record's folders that the member's portal names (`folder`
- * alone, or every one), for a record they read: name, size, type and when it
- * was added, never who added it or where it is in the store.
- */
-export const listPortalFiles = (where: {
-  objectKey: string
-  recordId: string
-  folder?: string | undefined
-}): Promise<readonly portals.PortalFolderFiles[]> =>
-  runServer(bound('listPortalFiles', 'free', portals.listPortalFiles(where)))
-
-/**
- * One file's bytes for the member's route to look at, under the same reach as
- * `portalFileLink`, refused past `maxBytes` (at most `PORTAL_READ_MAX_BYTES`).
- */
-export const readPortalFile = (
-  file: { objectKey: string; recordId: string; folder: string; fileId: string },
-  options: { maxBytes: number },
-): Promise<portals.PortalFileBytes> =>
-  runServer(bound('readPortalFile', 'free', portals.readPortalFile(file, options)))
-
 // ── Change signals (src/server/signals.ts) ──────────────────────────────────
 
 export type { ChangedSince } from './signals'
 
+export type { SignalKey } from './signals'
+
+/** What says yes to a check of the app's: `true`, and nothing else. */
+const onlyTrue = z.literal(true)
+
+/** The keys checked and refused in one place, for both forms. */
+const signalInput = (keys: readonly string[], token: string | undefined) => {
+  const input = signals.changedSinceInput.safeParse({ keys, token })
+
+  return input.success
+    ? Effect.succeed(input.data)
+    : Effect.fail(
+        new Invalid({
+          message:
+            'changedSince takes up to ten keys, each an object key or "<object>:<record id>"',
+        }),
+      )
+}
+
 /**
  * Which of these keys changed since `token` (what the last call answered, for
  * the same keys in the same order), and the token to send next time: for a
- * front end of the app's own that refreshes live, such as a portal's. A key is
- * an object's (`"jobs"`) or a record's (`"jobs:<id>"`), up to ten. It answers
- * for whoever the code runs for: in a `portalRoute`, a key of an object the
- * member's portal reads nothing of, or of a record they can't read, says
- * nothing (as if it never changed); for a teammate, the same by their roles
- * and scopes. Outside both it is the server's, and says what changed.
+ * front end of the app's own that refreshes live. A key is an object's
+ * (`"jobs"`) or a record's (`"jobs:<id>"`), up to ten. It answers for whoever
+ * the code runs for: for a teammate, a key of an object their roles keep from
+ * them or a record out of their scope says nothing (as if it never changed).
+ * With nobody said it is the server's, and says what changed: for a caller of
+ * your own endpoint, use `changedSinceAs` with your own check.
  */
 export const changedSince = (
   keys: readonly string[],
   token?: string,
-): Promise<signals.ChangedSince> => {
-  const asked = Effect.gen(function* () {
-    const input = signals.changedSinceInput.safeParse({ keys, token })
+): Promise<signals.ChangedSince> =>
+  runServer(
+    bound(
+      'changedSince',
+      'free',
+      Effect.flatMap(signalInput(keys, token), signals.changedSinceFor),
+    ),
+  )
 
-    if (!input.success) {
-      return yield* new Invalid({
-        message: 'changedSince takes up to ten keys, each an object key or "<object>:<record id>"',
-      })
-    }
-
-    return yield* signals.changedSinceFor(input.data)
-  })
-
-  return runServer(bound('changedSince', 'free', asked))
-}
+/**
+ * `changedSince` for a caller your own code has already decided about:
+ * `mayRead` says, key by key, whether they may know of it, and a key it
+ * refuses says nothing, as if it never changed.
+ */
+export const changedSinceAs = (
+  keys: readonly string[],
+  token: string | undefined,
+  mayRead: (key: signals.SignalKey) => boolean | Promise<boolean>,
+): Promise<signals.ChangedSince> =>
+  runServer(
+    bound(
+      'changedSinceAs',
+      'free',
+      Effect.flatMap(signalInput(keys, token), (input) =>
+        signals.changedSinceAs(input, (key) =>
+          fromHook('changedSinceAs', () => mayRead(key)).pipe(
+            // Only `true` says yes, whatever the app's JavaScript hands back; a check that fails says no.
+            Effect.map((said) => onlyTrue.safeParse(said).success),
+            Effect.orElseSucceed(() => false),
+          ),
+        ),
+      ),
+    ),
+  )

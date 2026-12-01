@@ -4,8 +4,6 @@ import { Cause, Duration, Effect, Exit, type ManagedRuntime, Option } from 'effe
 import { grantNow } from '../../crm/scopes'
 import { idempotencyKey, replayable } from '../idempotency'
 import { asPerson } from '../object-access'
-import { portalActorId } from '../portal-access'
-import { asPortalMember, type Bucket, portalCaller, type Refusal } from '../portals'
 import {
   accessOf,
   asUser,
@@ -18,23 +16,12 @@ import {
 } from '../scopes'
 import { spool } from '../spool'
 import { type CrmUser, Users } from '../users'
-import { appCodeMayRun, type PortalMember } from './access'
 import { type AppServices, CurrentRequest, runtime, type Services } from './app'
 import type { Session } from './auth'
 import { bearerMatches } from './bearer'
 import * as config from './config'
 import { cronSecret, reveal } from './config'
-import {
-  Conflict,
-  ExtensionError,
-  FilesError,
-  Invalid,
-  NotFound,
-  ScopeRefused,
-  type StaffError,
-  Timeout,
-  Unauthorized,
-} from './errors'
+import { Invalid, type StaffError, Unauthorized } from './errors'
 import { isCount } from './rate-limit'
 
 /**
@@ -301,8 +288,10 @@ export function apiRoute<P, E extends StaffError>(
             // With role access in the config (docs/roles.md#access), it reaches what their roles let it.
             asPerson(user)(
               options.idempotency
-                ? once(`staff:${user.id}`, request, options.idempotency, (read) =>
-                    program({ request: read, params, user }),
+                ? idempotent(
+                    request,
+                    { ...options.idempotency, caller: `staff:${user.id}` },
+                    (read) => program({ request: read, params, user }),
                   )
                 : program({ request, params, user }),
             ),
@@ -404,18 +393,32 @@ const noStore = (body: Coded, status: number, retryAfter?: number) => {
   return Response.json(body, { status, headers })
 }
 
+/** How an idempotent write is run: whose it is, how long its answer is kept, how large a body it takes. */
+export type IdempotentOptions = {
+  /**
+   * Whose request this is: a key is theirs alone. It must come from a verified
+   * identity (a session's user id, a verified token's subject), never from the
+   * request itself, or one caller could replay another's answers.
+   */
+  readonly caller: string
+  /** How long the answer is given again (a week unless it says). */
+  readonly keepFor?: Duration.Input | undefined
+  /** The largest body taken, in bytes (1 MB unless it says). Larger is 413 `too_large`. */
+  readonly bodyLimit?: number | undefined
+}
+
 /**
  * Runs a write once per `Idempotency-Key` for `caller` (src/server/idempotency.ts):
  * its body is read here, bounded, and the program is handed a request that
  * carries it again. A read, or a write without a key, simply runs.
  */
-const once = <E, R>(
-  caller: string,
+export const idempotent = <E, R>(
   request: Request,
-  options: { keepFor?: Duration.Input; bodyLimit?: number; idempotency?: false },
+  options: IdempotentOptions,
   program: (request: Request, body: string) => Effect.Effect<Response, E, R>,
-): Effect.Effect<Response, E | Invalid | StaffError, R | Services> =>
+): Effect.Effect<Response, E | Invalid | StaffError, R | AppServices> =>
   Effect.gen(function* () {
+    const { caller } = options
     const limit = options.bodyLimit ?? BODY_LIMIT
 
     // The route's own setting: `NaN` would read a body of any size. A bug in the route, refused.
@@ -440,11 +443,6 @@ const once = <E, R>(
       signal: request.signal,
     })
 
-    // A route that is not idempotent (`idempotency: false`) has its key, if any, as it was sent.
-    if (options.idempotency === false) {
-      return yield* program(again, body)
-    }
-
     const read = idempotencyKey(request.headers)
 
     if (read === 'invalid') {
@@ -461,202 +459,6 @@ const once = <E, R>(
           keepFor: options.keepFor,
         })
   })
-
-/**
- * What a portal route's program is handed: the request (its body already
- * read, and carried again), the route's params, the member it is for, and the
- * body as text.
- */
-export type PortalInput<P> = {
-  request: Request
-  params: P
-  member: PortalMember
-  /** The request's body as text: empty for a read. */
-  body: string
-}
-
-export type PortalRouteOptions = {
-  /** Which per-member limit the route counts against: `sync` for routes an offline queue floods. */
-  bucket?: Bucket
-  /** The largest body the route takes, in bytes (1 MB unless it says). Larger is 413 `too_large`. */
-  bodyLimit?: number
-  /** How long the answer to an `Idempotency-Key` is given again (a week unless it says). */
-  keepFor?: Duration.Input
-  /**
-   * `false`: the route is not idempotent. An `Idempotency-Key` header is not
-   * read, checked or kept, and reaches the route as it was sent: every request
-   * runs (an upload start that must hand out a fresh upload on a resend).
-   */
-  idempotency?: false
-}
-
-/**
- * A uniqueness rule's refusal (`Conflict`, src/server/record-rules.ts), as a
- * portal member is told it: 409 `conflict`, the rule's name and its message,
- * which is the config's own words or one made from field labels, never a
- * table's or a column's name.
- */
-export const conflictResponse = (conflict: Conflict): Response =>
-  noStore({ error: 'conflict', rule: conflict.rule, message: conflict.message }, 409)
-
-/**
- * A portal route's program with its `Conflict` answered: inside the
- * idempotent run (`once`), so the 409 is the answer kept for the key, and a
- * repeat of the request is given the same 409 rather than run again.
- */
-const answeringConflicts = <E extends StaffError, R>(program: Effect.Effect<Response, E, R>) =>
-  program.pipe(
-    Effect.catchIf(
-      (error): error is Extract<E, Conflict | ExtensionError> => conflictIn(error) !== null,
-      (error) => {
-        const conflict = conflictIn(error)
-        return conflict ? Effect.succeed(conflictResponse(conflict)) : Effect.fail(error)
-      },
-    ),
-  )
-
-/** The `Conflict` a failure is, or that the app's promise code threw (through `@swirls/spools/extensions`). */
-const conflictIn = (error: StaffError): Conflict | null => {
-  if (error instanceof Conflict) {
-    return error
-  }
-
-  return error instanceof ExtensionError && error.cause instanceof Conflict ? error.cause : null
-}
-
-/** A program's failure, as a portal member is told it: a code, and for `invalid` the words. */
-function portalFailure(name: string, error: StaffError): Response {
-  // The app's promise code threw: what it threw decides, when it is one of these.
-  const cause = error._tag === 'ExtensionError' ? error.cause : null
-
-  const conflict = conflictIn(error)
-
-  if (conflict) {
-    return conflictResponse(conflict)
-  }
-
-  const said =
-    cause instanceof Invalid ||
-    cause instanceof NotFound ||
-    cause instanceof ScopeRefused ||
-    cause instanceof FilesError ||
-    cause instanceof Timeout
-      ? cause
-      : error
-
-  if (said._tag === 'Invalid') {
-    return noStore({ error: 'invalid', message: said.message }, 400)
-  }
-
-  if (said._tag === 'NotFound') {
-    return noStore({ error: 'not_found' }, 404)
-  }
-
-  console.warn(`[server] ${name} refused a portal member: ${said._tag}: ${said.message}`)
-
-  if (said._tag === 'ScopeRefused') {
-    // Past the portal's fields is forbidden; a record out of reach is not there.
-    return said.portal ? noStore({ error: 'forbidden' }, 403) : noStore({ error: 'not_found' }, 404)
-  }
-
-  if (said._tag === 'FilesError') {
-    // A file that is not there is not found; anything else about the store is its being unavailable.
-    return said.status === 404
-      ? noStore({ error: 'not_found' }, 404)
-      : noStore({ error: 'unavailable' }, 503)
-  }
-
-  if (said._tag === 'Timeout') {
-    return noStore({ error: 'unavailable' }, 503)
-  }
-
-  return noStore({ error: 'server_error' }, 500)
-}
-
-/** A refusal at the door, as the member is told it: the code, and when to try again. */
-const refusalResponse = (refusal: Refusal) =>
-  noStore({ error: refusal.code }, refusal.status, refusal.retryAfter)
-
-/** Every answer to a portal member says it is theirs alone: nothing on the way keeps it. */
-const kept = (response: Response): Response => {
-  if (response.headers.has('Cache-Control')) {
-    return response
-  }
-
-  const answer = new Response(response.body, response)
-  answer.headers.set('Cache-Control', 'no-store')
-  return answer
-}
-
-/**
- * A route for a portal's members (docs/portals.md): people who are not
- * teammates, signed in at the auth provider, calling through the portal's own
- * front end with their own token as `Authorization: Bearer <token>`. Before
- * any of the route's code, in order: the portal's origins, the address's
- * failed checks, the token, the member's rate limit, their account and role,
- * and their roster record (src/server/portals.ts). A refusal is JSON
- * `{ error }` with 401, 403 or 429 (and `Retry-After`) and says nothing else.
- *
- * The program then runs as the member: every store call is held to the
- * portal's fields (store/portal.ts), with their access in a Spool with record
- * scopes, and a write sent with an `Idempotency-Key` runs once. What it fails
- * with is a code too (`invalid` with its words, `not_found`, `forbidden`,
- * `unavailable`, `server_error`): the database's words, and a refusal's, go
- * to the log and never to the member. Every answer is `Cache-Control: no-store`.
- */
-export function portalRoute<P, E extends StaffError>(
-  portalKey: string,
-  name: string,
-  program: (input: PortalInput<P>) => Program<Response, E>,
-  options: PortalRouteOptions = {},
-): (ctx: { request: Request; params: P }) => Promise<Response> {
-  return ({ request, params }) =>
-    serve(
-      runtime(),
-      name,
-      // A session cookie sent alongside counts for nothing: the auth adapter is never asked for one.
-      { headers: request.headers, signal: request.signal, session: null },
-      Effect.gen(function* () {
-        const caller = yield* portalCaller(portalKey, request.headers, options.bucket ?? 'general')
-
-        if ('refused' in caller) {
-          return refusalResponse(caller.refused)
-        }
-
-        const { member, scope } = caller
-
-        const answer = yield* asPortalMember(
-          member,
-          scope,
-        )(
-          // The key is the verified sign-in's as this member: a roster record relinked to
-          // someone else doesn't hand them its answers.
-          once(`${portalActorId(member)}:${member.userId}`, request, options, (read, body) =>
-            // The route's own program is the app's code: whatever wraps it on the way (an
-            // `Idempotency-Key`), it starts only with the member's portal in force.
-            Effect.andThen(
-              appCodeMayRun(name),
-              answeringConflicts(program({ request: read, params, member, body })),
-            ),
-          ),
-        )
-
-        return kept(answer)
-      }).pipe(
-        Effect.catch((error: StaffError) => Effect.succeed(portalFailure(name, error))),
-        // A bug is the server's: logged in full, and answered as one, never as a page of HTML.
-        Effect.catchCause((cause) => {
-          if (Cause.hasInterruptsOnly(cause)) {
-            return Effect.failCause(cause)
-          }
-
-          const ref = reference()
-          console.error(`[server] ${name} failed (reference ${ref})\n${Cause.pretty(cause)}`)
-          return Effect.succeed(noStore({ error: 'server_error' }, 500))
-        }),
-      ),
-    )
-}
 
 /** Whether a request is from Swirls: `SWIRLS_APP_TOKEN` set (32+ characters) and sent as a bearer token. */
 export const toolAuthorized = (headers: Headers) =>

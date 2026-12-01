@@ -11,7 +11,7 @@ import type { StoreAdapter } from '../../src/server/store/store'
 
 /**
  * The store of a fixture Spool: one an integration test defines for itself, on
- * a config that is not the starter's (portals, record rules, modules). It is on
+ * a config that is not the starter's (record rules, modules). It is on
  * the store TEST_STORE names, as the preload file's Spool is:
  *
  *   pglite     (default) a PGlite of its own, whose tables the adapter makes

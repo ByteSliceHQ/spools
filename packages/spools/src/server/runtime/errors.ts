@@ -1,15 +1,11 @@
 import { Effect, Predicate, Schema } from 'effect'
 
 import {
-  appCodeMayRun,
   carrying,
   CurrentAccess,
   CurrentObjectAccess,
   CurrentPerson,
-  CurrentPortal,
   CurrentRecord,
-  NamedLift,
-  PortalRequest,
 } from './access'
 
 /**
@@ -72,17 +68,7 @@ export class DatabaseError extends Schema.TaggedError<DatabaseError>()('Database
  */
 export class ScopeRefused extends Schema.TaggedError<ScopeRefused>()('ScopeRefused', {
   message: Schema.String,
-  /**
-   * True when it was a portal's field allowlist that refused (src/server/store/portal.ts):
-   * a portal member's program reached a field, an object or a table its portal
-   * doesn't name. The message is for whoever writes the portal's routes; the
-   * member is answered 403 `forbidden` and told nothing more (boundary.ts).
-   */
-  portal: Schema.optional(Schema.Boolean),
 }) {}
-
-/** A refusal by a portal's field allowlist (`ScopeRefused` with `portal`). */
-export const portalRefused = (message: string) => new ScopeRefused({ message, portal: true })
 
 // ── Record rules (src/crm/rules.ts) ─────────────────────────────────────────
 
@@ -183,27 +169,14 @@ export const fromHook = <A>(
 ): Effect.Effect<Awaited<A>, ExtensionError> =>
   // The app's code calls back in through `@swirls/spools/extensions`: what it does there is
   // done with the access of whoever called it, about the one record a grant bound that access
-  // to, and nothing more (access.ts). And in a portal member's request it runs only with the
-  // member's portal in force, or inside a lift asked for by name (`appCodeMayRun`).
-  Effect.andThen(
-    appCodeMayRun(hook),
-    Effect.flatMap(
-      Effect.all([
-        CurrentAccess,
-        CurrentPerson,
-        CurrentRecord,
-        CurrentPortal,
-        CurrentObjectAccess,
-        PortalRequest,
-        NamedLift,
-      ]),
-      ([access, person, record, portal, objects, request, lift]) =>
-        Effect.tryPromise({
-          try: async (): Promise<Awaited<A>> =>
-            await carrying(access, call, person, record, portal, objects, request, lift),
-          catch: (cause) => new ExtensionError({ hook, cause }),
-        }),
-    ),
+  // to, and nothing more (access.ts).
+  Effect.flatMap(
+    Effect.all([CurrentAccess, CurrentPerson, CurrentRecord, CurrentObjectAccess]),
+    ([access, person, record, objects]) =>
+      Effect.tryPromise({
+        try: async (): Promise<Awaited<A>> => await carrying(access, call, person, record, objects),
+        catch: (cause) => new ExtensionError({ hook, cause }),
+      }),
   )
 
 /**

@@ -6,16 +6,16 @@ the links lead to the source.
 
 ## Your Spool
 
-| Import                         | Exports                                                                                                                                                                                 |
-| ------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `@swirls/spools`               | [`defineSpool`](../packages/spools/src/server/spool.ts), and the types `Spool` and `SpoolOptions`                                                                                       |
-| `@swirls/spools/extensions`    | [`defineExtensions`](../packages/spools/src/crm/extensions.ts), and the record functions for hooks and handlers                                                                         |
-| `@swirls/spools/handlers`      | [Handlers](../packages/spools/src/server/handlers.ts) for your own server functions and endpoints: `crmHandler`, `apiRoute`, `cronRoute`, `publicHandler`, `publicRoute`, `portalRoute` |
-| `@swirls/spools/oxlint`        | [Lint rules](../packages/spools/src/oxlint/index.ts) that refuse a server function or endpoint without one                                                                              |
-| `@swirls/spools/config-schema` | [The config's schema](../packages/spools/src/crm/config-schema.ts), for checking a `crm.config.json`                                                                                    |
-| `@swirls/spools/server`        | [`serveSpool`](../packages/spools/src/server/entry.ts), for `src/server.ts`                                                                                                             |
-| `@swirls/spools/start`         | [The request middleware](../packages/spools/src/server/middleware.ts), for `src/start.ts`                                                                                               |
-| `@swirls/spools/theme.css`     | The styles, for `src/styles.css`                                                                                                                                                        |
+| Import                         | Exports                                                                                                                                                                  |
+| ------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `@swirls/spools`               | [`defineSpool`](../packages/spools/src/server/spool.ts), and the types `Spool` and `SpoolOptions`                                                                        |
+| `@swirls/spools/extensions`    | [`defineExtensions`](../packages/spools/src/crm/extensions.ts), and the record functions for hooks and handlers                                                          |
+| `@swirls/spools/handlers`      | [Handlers](../packages/spools/src/server/handlers.ts) for your own server functions and endpoints: `crmHandler`, `apiRoute`, `cronRoute`, `publicHandler`, `publicRoute` |
+| `@swirls/spools/oxlint`        | [Lint rules](../packages/spools/src/oxlint/index.ts) that refuse a server function or endpoint without one                                                               |
+| `@swirls/spools/config-schema` | [The config's schema](../packages/spools/src/crm/config-schema.ts), for checking a `crm.config.json`                                                                     |
+| `@swirls/spools/server`        | [`serveSpool`](../packages/spools/src/server/entry.ts), for `src/server.ts`                                                                                              |
+| `@swirls/spools/start`         | [The request middleware](../packages/spools/src/server/middleware.ts), for `src/start.ts`                                                                                |
+| `@swirls/spools/theme.css`     | The styles, for `src/styles.css`                                                                                                                                         |
 
 `defineSpool` takes:
 
@@ -66,8 +66,8 @@ an adapter is made from. [Write your own](adapters.md#write-your-own) has worked
 | `Email`       | Sending, and reports of delivery                          | `EmailAdapter`               |
 | `Vault`       | Sealing and opening tokens                                | `VaultAdapter`               |
 | `Agents`      | Running workflows and the assistant                       | `AgentsAdapter`              |
-| `RateLimiter` | Counting requests in a sliding window (portals)           | `RateLimitAdapter`           |
-| `Tokens`      | Checking a token a portal's front end forwards            | `tokens` on an `AuthAdapter` |
+| `RateLimiter` | Counting requests in a sliding window (`hitLimit`)        | `RateLimitAdapter`           |
+| `Tokens`      | Checking a token your front end forwards (`verifyToken`)  | `tokens` on an `AuthAdapter` |
 
 ## Pages and endpoints
 

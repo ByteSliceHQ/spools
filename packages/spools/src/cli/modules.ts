@@ -54,7 +54,6 @@ for (const module of installed) {
       ...list('kept from the assistant', config.assistant?.deny ?? []),
       ...list('roles', Object.keys(config.roles ?? {})),
       ...list('guides', Object.keys(config.guides ?? {})),
-      ...list('portals', Object.keys(config.portals ?? {})),
       ...list(
         'tables',
         module.tables.map((table) => table.name),
@@ -62,9 +61,7 @@ for (const module of installed) {
       ...list('settings', module.settings ? [`modules.${module.name} in crm.config.json`] : []),
       ...list(
         'routes',
-        module.routes.map((route) =>
-          route.portal === undefined ? route.file : `${route.file} (portal ${route.portal})`,
-        ),
+        module.routes.map((route) => route.file),
       ),
     ].join('\n'),
   )

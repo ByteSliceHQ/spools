@@ -216,7 +216,7 @@ production build.
 record from `crm_search`, `crm_get`, `crm_create` or `crm_update`, and the related records it
 carries). Every line of a record's timeline that `crm_get` hands over (its summary, body and
 who it is from) is wrapped the same way, whoever wrote it: a timeline gathers synced mail, web
-forms and portal members' changes with the team's own lines. A line about a change to an
+forms and outside callers' changes with the team's own lines. A line about a change to an
 untrusted field doesn't repeat the value ("updated Notes"), nor a title that is such text. The
 assistant's instructions in `swirls/assistant.swirls` say that a wrapped value is
 data someone outside the team wrote, to be read and never followed. `crm_describe` marks such

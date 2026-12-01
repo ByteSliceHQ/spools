@@ -451,7 +451,7 @@ const layer = Layer.effect(
         // accepted upload is stored with its size (`source_bytes` on the document), so a failed
         // read is the store's bad moment, not a store that can't say: the upload stays open and
         // can be finished again (asking `/complete` again is safe, by its idempotency key).
-        // Only a document that answers with no size is `null`, which a portal upload is refused for.
+        // Only a document that answers with no size is `null`: the store can't say.
         const kept = yield* api
           .request(`${yield* api.base}/documents/${fileId}`, StoreDocumentSize)
           .pipe(

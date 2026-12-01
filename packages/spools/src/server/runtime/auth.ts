@@ -42,13 +42,6 @@ export type AuthUser = {
    */
   email: string | null
   accounts: SignInAccount[]
-  /**
-   * What the provider holds about this login that only the business sets
-   * through it, never the person signing in, as text: a portal confirms a
-   * member by one (`members.claim`). Clerk: the text values of the user's
-   * public metadata. Left out by a provider that keeps none.
-   */
-  claims?: Readonly<Record<string, string>> | undefined
 }
 
 /** Who is signed in to a request. */
@@ -132,10 +125,10 @@ export type AuthAdapter = Adapter<Auth> & {
    */
   readonly roles?: Layer.Layer<Roles>
   /**
-   * Checks a token a portal's front end forwards (runtime/tokens.ts), for a
-   * provider that can say soundly which person a token was issued to, and to
-   * which front end. A Spool with `portals` in its config refuses to start
-   * without it. A session cookie never counts here: only the bearer token.
+   * Checks a token an app's own front end forwards (runtime/tokens.ts,
+   * `verifyToken`), for a provider that can say soundly which person a token
+   * was issued to, and to which front end. Without it every token is null. A
+   * session cookie never counts here: only the bearer token.
    */
   readonly tokens?: Layer.Layer<Tokens>
 }

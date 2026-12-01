@@ -7,7 +7,7 @@ import { LIBRARY_LABEL, MAX_UPLOAD_BYTES, safeName } from '../crm/files'
 import { EVERY_SCOPE, type ScopeAccess } from '../crm/scopes'
 import { hiddenObjects, mustSee } from './object-access'
 import { addActivity, getRecord, valueText } from './records'
-import { asRequestMember, CurrentAccess } from './runtime/access'
+import { CurrentAccess } from './runtime/access'
 import { FilesError, fromHook, NotFound, type StaffError } from './runtime/errors'
 import { type FileChange, FileStore, type FolderChange, type StoredFolder } from './runtime/files'
 import { asSystem, hungScope, mustWrite, recordScope, scopesOn } from './scopes'
@@ -813,10 +813,8 @@ const plannedPath = Effect.fn('files.plannedPath')(function* (
     return yield* fail('That record no longer exists.')
   }
 
-  // The app's code: in a portal member's request it runs as the member, as their hooks do, even
-  // when the folder is being made as the framework's bookkeeping (access.ts `asRequestMember`).
-  const custom = yield* asRequestMember(
-    fromHook('files.location', () => spool().extensions.files?.location?.({ objectKey, record })),
+  const custom = yield* fromHook('files.location', () =>
+    spool().extensions.files?.location?.({ objectKey, record }),
   )
 
   const chosen = custom ? cleanPath(custom) : ''
@@ -1216,18 +1214,6 @@ export const finishUpload = Effect.fn('files.finishUpload')(function* (
     return yield* new FilesError({
       message: 'That file is larger than its upload said, so it was not kept. Add it again.',
       code: 'upload_size_mismatch',
-    })
-  }
-
-  // A store asked how large the file is that couldn't say (`null`; a store that checks sizes
-  // itself says nothing at all): a portal member's upload is counted against a quota from its
-  // declared size, so one that can't be checked is not kept. A teammate's is, as before.
-  if (outcome.sizeBytes === null && row.uploadedBy.startsWith('portal:')) {
-    yield* Effect.ignore(files.deleteFile(outcome.fileId))
-
-    return yield* new FilesError({
-      message: "The file store couldn't say how large the file is, so it was not kept.",
-      code: 'upload_size_unknown',
     })
   }
 

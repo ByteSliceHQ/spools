@@ -2,7 +2,6 @@ import { createHash } from 'node:crypto'
 
 import { Clock, Effect, Layer } from 'effect'
 
-import { CurrentPortal } from '../../../server/runtime/access'
 import { policies, withPolicy } from '../../../server/runtime/policies'
 import {
   checkedLimiter,
@@ -48,7 +47,7 @@ import {
  * `record` counts nothing), so a flood of new keys (addresses, made-up user
  * ids) can't grow the table without bound. A full bucket makes no new row for
  * any key, so the cap is also the most hits a bucket lets through in a window
- * (200,000 unless it says: a portal's requests, or its failed checks). The
+ * (200,000 unless it says). The
  * rows of buckets nobody has hit for a day are swept now and then too.
  */
 
@@ -75,10 +74,9 @@ export const RateLimitSlot = defineTable({
 
 const hashed = (key: string) => createHash('sha256').update(key).digest('hex')
 
-/** A call of the limiter's own: its table is nobody's, a portal member's request included. */
+/** A call of the limiter's own, with its time limit. */
 const limited = <A, E>(name: string, work: Effect.Effect<A, E>) =>
   work.pipe(
-    Effect.provideService(CurrentPortal, null),
     withPolicy(policies.rateLimits, () => false),
     Effect.withSpan(`RateLimiter.${name}`),
   )

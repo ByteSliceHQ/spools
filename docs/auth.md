@@ -184,24 +184,22 @@ What a person holds is kept for a minute, as the access list is, so the provider
 on every click. Taking a scope away from someone takes effect within that minute. Switching
 the scope you work in is not kept: it applies to the next request.
 
-## Portals
+## Tokens from your own front end
 
-A [portal](portals.md)'s front end forwards each member's own sign-in token. Checking it is an
-optional capability of an auth adapter (`tokens` on the adapter, the `Tokens` port in
-`packages/spools/src/server/runtime/tokens.ts`): `verify(token, { authorizedParties })` says the
-user id it was issued to, or null, and never fails. A Spool with `portals` whose adapter has
-none refuses to start.
+A front end of your own for people who are not teammates forwards each person's sign-in token
+([Building your own door](extending.md#building-your-own-door)). Checking it is an optional
+capability of an auth adapter (`tokens` on the adapter, the `Tokens` port in
+`packages/spools/src/server/runtime/tokens.ts`), behind `verifyToken(token, { authorizedParties
+})` in `@swirls/spools/extensions`: the user id it was issued to, or null, never a failure.
+Without it every token is null.
 
 | Adapter        | Tokens                                                                                                                                                                                                                                                                                                                                                                    |
 | -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `clerk()`      | A session token of the same Clerk instance, issued to one of the portal's origins (`azp`), checked with Clerk's `authenticateRequest` on a request that carries only the bearer header. `CLERK_JWT_KEY` lets it check offline; without it a token naming a key the instance doesn't have is refused before Clerk is asked, and the keys are fetched at most once a minute |
-| `devAuth()`    | The tokens of `portalPeople: [{ id, name, email, token }]`, people the directory knows who are never on the team list. Origins are not checked                                                                                                                                                                                                                            |
-| `betterAuth()` | None. Its session tokens are the session cookie's value, with no audience: a teammate's token from the CRM itself would count, and nothing ties one to a portal's front end. A Spool with portals can't use it yet                                                                                                                                                        |
+| `clerk()`      | A session token of the same Clerk instance, issued to one of the origins you name (`azp`), checked with Clerk's `authenticateRequest` on a request that carries only the bearer header. `CLERK_JWT_KEY` lets it check offline; without it a token naming a key the instance doesn't have is refused before Clerk is asked, and the keys are fetched at most once a minute |
+| `devAuth()`    | The tokens of `outsiders: [{ id, name, email, token }]`, people the directory knows who are never on the team list. Origins are not checked                                                                                                                                                                                                                               |
+| `betterAuth()` | None. Its session tokens are the session cookie's value, with no audience: a teammate's token from the CRM itself would count, and nothing ties one to your front end. `verifyToken` gets null for every token                                                                                                                                                            |
 
-The portal's `role` is read through your [roles](roles.md) source: with Clerk,
-`clerk({ roles: 'metadata' })` reads it from the person's public metadata, which only your
-secret key or Clerk's dashboard can write. A session cookie sent with a portal request counts
-for nothing.
+A session cookie sent with such a request counts for nothing: only the bearer token is checked.
 
 ## Your own
 

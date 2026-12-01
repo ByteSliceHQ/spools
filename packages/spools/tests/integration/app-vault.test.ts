@@ -1,18 +1,16 @@
-import { beforeEach, expect, test } from 'bun:test'
+import { beforeEach, describe, expect, test } from 'bun:test'
 
 import { Effect } from 'effect'
 
 import * as api from '../../src/server/extension-api'
-import { portalRoute } from '../../src/server/handlers'
 import { Vault } from '../../src/server/runtime/vault'
 import { run } from '../../src/testing/run'
-import { describe } from './portal-keys'
-import { crewRequest, installWorld, portalWorld, tokens } from './portal-world'
+import { doorWorld, installWorld } from './door-world'
 
 // An app's own secrets through the public vault API: sealed for an owner the app names, kept
-// apart from the framework's, never in the clear, and not open to a portal member's request.
+// apart from the framework's, and never in the clear.
 
-portalWorld()
+doorWorld()
 
 /** A stand-in cipher whose ciphertext is not its plaintext, and that refuses anything else. */
 const cipher = {
@@ -61,24 +59,5 @@ describe('the app vault', () => {
     await installWorld({ vault: Vault.none })
     expect(await api.vaultProblem()).toMatch(/vault/i)
     await expect(api.sealText('Gate 4471', 'propertyRecords:1:gateCode')).rejects.toThrow()
-  })
-
-  test('is not open to a portal member’s request but through asSystem', async () => {
-    const route = portalRoute('crew', 'test.vault', async () =>
-      Response.json({
-        sealed: await api.asSystem(() => api.sealText('ok', 'crewNotes:1')).then(Boolean),
-        refused: await api.sealText('no', 'crewNotes:1').then(
-          () => false,
-          () => true,
-        ),
-      }),
-    )
-
-    const answer = await route({
-      request: crewRequest('/vault', { token: tokens.cara, method: 'POST', body: {} }),
-      params: {},
-    })
-
-    expect(await answer.json()).toEqual({ sealed: true, refused: true })
   })
 })

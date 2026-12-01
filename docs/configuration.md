@@ -31,7 +31,6 @@ bun run db:push   # with DATABASE_URL set: apply the schema to that database
 | `campaigns`        | no       | Durable email sequences. See [Campaigns](#campaigns).                                                                                                                                                               |
 | `guides`           | no       | Replace, turn off or add the short guides that show people around. See [Guides](guides.md#your-own-guides).                                                                                                         |
 | `modules`          | no       | Settings of the Spool's [modules](modules.md), by module name. See [Module settings](#module-settings).                                                                                                             |
-| `portals`          | no       | People who are not teammates (crews, clients, vendors) reaching the fields named here through a front end of yours. See [Portals](portals.md).                                                                      |
 | `assistant`        | no       | How the Ask page presents the assistant, and the objects the tool API never reaches (`deny`). See [The assistant's page](#the-assistants-page).                                                                     |
 | `live`             | no       | How often list, board and record pages check for changes and refresh themselves: `{ "seconds": 20 }`. Without it they don't. See [Live updates](#live-updates).                                                     |
 
@@ -395,7 +394,7 @@ database keeps uniqueness, and the pages leave out the inputs a rule refuses.
 "messages": { "appendOnly": true }
 ```
 
-**Conditions** (`where`, `lock.when`, a portal's `rows`) are a small, closed language: one
+**Conditions** (`where`, `lock.when`, `parentLock.when`) are a small, closed language: one
 condition or a list of up to five that must all hold. `{ "field": "status", "equals":
 "submitted" }` compares a text, select, number, yes/no, relation (by the related record's id) or
 teammate field with a value. `{ "field": "stage", "in": ["won", "lost"] }` holds when the field
@@ -405,7 +404,7 @@ none of them (an empty field is none of them). `{ "field": "checkedOutAt", "empt
 least one of two to five groups does, each one condition or a list that must all hold; it takes
 its place in a list like a condition, and holds no other `anyOf`. Every store says the same
 thing: the data layer, PGlite's and Prisma's partial unique indexes (`in` is `IN (...)`, `notIn`
-is `IS NULL OR NOT IN (...)`, `anyOf` is `OR`), and a portal's reach. An encrypted field can't
+is `IS NULL OR NOT IN (...)`, `anyOf` is `OR`). An encrypted field can't
 be named.
 
 ```jsonc
@@ -773,13 +772,3 @@ the Spool doesn't list are refused. A module's objects, fields, roles and guides
 written here: they come with the module, and become part of the config this page describes.
 To change one, define it here too and name it in `overrides` in `src/spool.server.ts`
 ([How the parts are put together](modules.md#how-the-parts-are-put-together)).
-
-## Portals
-
-`portals.<key>` lets people who are not teammates reach the fields it names through endpoints
-you write with `portalRoute`. Deny by default: an object or a field it doesn't name is not
-there for them. The keys (`label`, `members`, `role`, `objects` with `read`, `create`,
-`update`, `allowEncrypted` and `files`, and `limits`), what `crm:gen` checks, and the
-`PORTAL_<KEY>_ORIGINS` variable are in [Portals](portals.md#set-one-up). A portal's config
-never reaches the browser. A [module](modules.md#a-module-that-ships-a-portal) may bring a
-portal with it.

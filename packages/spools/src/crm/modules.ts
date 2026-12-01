@@ -43,8 +43,6 @@ export type RoleInput = NonNullable<ConfigInput['roles']>[string]
 export type GuideInput = NonNullable<ConfigInput['guides']>[string]
 /** An automation: what runs when records of an object change. */
 export type AutomationInput = NonNullable<ConfigInput['automations']>[number]
-/** A portal (`portals` in crm.config.json): people who are not teammates, through a front end (docs/portals.md). */
-export type PortalInput = NonNullable<ConfigInput['portals']>[string]
 
 /**
  * What a module adds to an object someone else defines: the app, or another
@@ -73,11 +71,6 @@ export type ModuleConfig = {
   readonly guides?: Readonly<Record<string, GuideInput>>
   /** Run after the automations of modules listed before it, and before the app's own. */
   readonly automations?: readonly AutomationInput[]
-  /**
-   * Portals the module ships, by key: checked with the rest of the composed
-   * config, so a portal may name the app's objects and the module's alike.
-   */
-  readonly portals?: Readonly<Record<string, PortalInput>>
   /**
    * Objects the tool API never reaches (`assistant.deny`): added to the app's,
    * and every other module's. An object's own `unique`, `lock`, `appendOnly`
@@ -235,12 +228,6 @@ export type RouteClaim = {
   readonly from: string
   /** The name it is exported as. */
   readonly export: string
-  /**
-   * For an endpoint made with `portalRoute`: the portal it serves, by key. The
-   * composed config must have that portal, and `spools modules` says which
-   * portal each endpoint is for.
-   */
-  readonly portal?: string
 }
 
 // ── The module ──────────────────────────────────────────────────────────────
@@ -260,7 +247,6 @@ export type ConfigPathsOf<C extends ModuleConfig> =
   | FieldPaths<C['extend']>
   | `roles.${Keys<C['roles']>}`
   | `guides.${Keys<C['guides']>}`
-  | `portals.${Keys<C['portals']>}`
 
 /** What an app may override of a module's config made from its settings: any key, checked when the Spool is defined. */
 type AnyConfigPath =
@@ -268,7 +254,6 @@ type AnyConfigPath =
   | `objects.${string}.fields.${string}`
   | `roles.${string}`
   | `guides.${string}`
-  | `portals.${string}`
 
 /** What an app may override of a module's code (checked when the Spool is defined). */
 export type CodePath =

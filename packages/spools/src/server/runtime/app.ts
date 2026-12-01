@@ -10,19 +10,13 @@ import { type Store, storeLayer } from '../store/store'
 import { Users } from '../users'
 import {
   carriedAccess,
-  carriedLift,
   carriedObjectAccess,
   carriedPerson,
-  carriedPortal,
-  carriedPortalRequest,
   carriedRecord,
   CurrentAccess,
   CurrentObjectAccess,
   CurrentPerson,
-  CurrentPortal,
   CurrentRecord,
-  NamedLift,
-  PortalRequest,
 } from './access'
 import { Agents } from './agents'
 import type { Auth } from './auth'
@@ -30,7 +24,6 @@ import { Email } from './email'
 import { DatabaseError } from './errors'
 import { FileStore } from './files'
 import { type Fetch, httpLayer } from './http'
-import { PortalMemory } from './portal-memory'
 import { RateLimiter } from './rate-limit'
 import type { CurrentRequest } from './request'
 import { Tokens } from './tokens'
@@ -74,10 +67,9 @@ export function appLayer(
   } = {},
 ) {
   return Layer.mergeAll(
-    // Portals: the auth adapter's token check, where rate limits are counted, and what is kept in memory.
+    // The auth adapter's token check (`verifyToken`), and where rate limits are counted.
     swap.tokens ?? spool().auth.tokens ?? Tokens.none,
     swap.rateLimits ?? spool().rateLimits?.layer ?? RateLimiter.memory,
-    PortalMemory.layer,
     swap.files ?? spool().files?.layer ?? FileStore.none,
     swap.vault ?? spool().vault?.layer ?? Vault.none,
     swap.signIns ?? SignIns.layer,
@@ -172,25 +164,16 @@ export function runServer<A, E>(program: Effect.Effect<A, E, AppServices>): Prom
   // Called from an app's hook, this works with the access of whoever called the hook (access.ts).
   // Called from anywhere else, nobody has said, and a scoped table refuses until the program does.
   const access = carriedAccess()
-  // Called for a portal member, it keeps to what their portal lets them reach (store/portal.ts).
-  const portal = carriedPortal()
   // Called for a teammate, it keeps to what their roles let them reach (object-access.ts).
   const objects = carriedObjectAccess()
-  // The portal member the request began as, and the lift asked for by name, for the guard on the
-  // app's code it may call in turn (`appCodeMayRun` in access.ts).
-  const request = carriedPortalRequest()
-  const lift = carriedLift()
   return runtime().runPromise(
-    access || portal || objects || request || lift
+    access || objects
       ? program.pipe(
           Effect.provideService(CurrentAccess, access),
           Effect.provideService(CurrentPerson, carriedPerson()),
           // A grant made for one record binds what its work does to that record, here too.
           Effect.provideService(CurrentRecord, carriedRecord()),
-          Effect.provideService(CurrentPortal, portal),
           Effect.provideService(CurrentObjectAccess, objects),
-          Effect.provideService(PortalRequest, request),
-          Effect.provideService(NamedLift, lift),
         )
       : program,
   )

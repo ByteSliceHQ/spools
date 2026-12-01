@@ -23,10 +23,7 @@ import {
   CurrentAccess,
   CurrentObjectAccess,
   CurrentPerson,
-  CurrentPortal,
   CurrentRecord,
-  NamedLift,
-  PortalWriter,
 } from './runtime/access'
 import * as config from './runtime/config'
 import {
@@ -388,67 +385,12 @@ export const withAccess =
  * backfill, a seed script). Each use is a place where scopes don't apply, so
  * there should be few, and each should say why.
  *
- * Inside a portal member's request it lifts the portal's field allowlist too
- * (store/portal.ts): the server's own work is not the member's. It is the one
- * escape an app's portal route uses, so a search for `asSystem` finds every
- * place a portal route reaches past what its members may.
- *
  * And it lifts role access (object-access.ts): nothing is kept from the
  * server's own work, whichever teammate's request it runs in. The promise
  * `asSystem` of `@swirls/spools/extensions` does the same.
  */
 export const asSystem = <A, E, R>(program: Effect.Effect<A, E, R>): Effect.Effect<A, E, R> =>
-  withAccess(SYSTEM_ACCESS)(
-    program.pipe(
-      Effect.provideService(CurrentPortal, null),
-      Effect.provideService(PortalWriter, null),
-      Effect.provideService(CurrentObjectAccess, null),
-      // Asked for by name: the app's code may run inside it (access.ts `appCodeMayRun`).
-      Effect.provideService(NamedLift, 'system'),
-    ),
-  )
-
-/**
- * The framework's own bookkeeping inside a portal member's request: the line
- * on the timeline that says the member changed a record, the record read back
- * before a change and handed to the app's hooks, a record's folder found for
- * an upload. It lifts the portal's field allowlist (store/portal.ts) and
- * nothing else: unlike `asSystem` it keeps the member's own access, so record
- * scopes still hold for it. A sibling of `asSystem`, not the same function,
- * because bookkeeping done for a member must never reach a scope the member
- * doesn't hold. Never hand what it reads to the member unprojected.
- */
-export const portalBookkeeping = <A, E, R>(
-  program: Effect.Effect<A, E, R>,
-): Effect.Effect<A, E, R> =>
-  Effect.flatMap(Effect.all([CurrentPortal, PortalWriter]), ([member, writer]) =>
-    program.pipe(
-      Effect.provideService(CurrentPortal, null),
-      // Whose bookkeeping it is stays known: a refusal is still worded for them (PortalWriter).
-      Effect.provideService(PortalWriter, member ?? writer),
-    ),
-  )
-
-/**
- * The config's automations after a portal member's change, as the server's
- * own work: they are the Spool's, written in crm.config.json, and may run the
- * app's `local:` handlers, which then reach past the member's portal (its
- * fields and rows lifted, as after a teammate's change; the member's record
- * scope kept). Nothing they produce is handed to the member: the record the
- * change answers with is projected before (service.ts). The one place the
- * framework runs the app's code with a member's portal lifted, named so a
- * search finds it. They run inside the member's request, as a teammate's do:
- * not after the answer, where a serverless host may freeze the work and a
- * failure would be told to nobody.
- */
-export const automationsAsServer = <A, E, R>(
-  program: Effect.Effect<A, E, R>,
-): Effect.Effect<A, E, R> =>
-  program.pipe(
-    Effect.provideService(CurrentPortal, null),
-    Effect.provideService(PortalWriter, null),
-    Effect.provideService(NamedLift, 'automations'),
-  )
+  withAccess(SYSTEM_ACCESS)(Effect.provideService(program, CurrentObjectAccess, null))
 
 /** What a person may reach, working in `wanted`: from what `Scopes` says they hold and the config's roles. */
 export const accessOf = Effect.fn('scopes.accessOf')(function* (

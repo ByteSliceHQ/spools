@@ -79,7 +79,7 @@ const wrapText = (text: string | null): UntrustedText | null =>
 /**
  * A line of a record's timeline as the tool API hands it to the assistant: its
  * words wrapped. A timeline gathers what outsiders wrote (synced mail, a web
- * form, a portal member's change, a name on a sender's account) with the team's
+ * form, an outside caller's change, a name on a sender's account) with the team's
  * own lines, and the model can't tell them apart, so none is handed over bare.
  */
 export const markActivity = <

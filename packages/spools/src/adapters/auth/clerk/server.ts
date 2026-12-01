@@ -1,7 +1,7 @@
 import { createPublicKey } from 'node:crypto'
 
 import { auth, clerkClient, clerkMiddleware } from '@clerk/tanstack-react-start/server'
-import { Effect, Layer, Option, Predicate, Schema } from 'effect'
+import { Effect, Layer, Option, Schema } from 'effect'
 import { z } from 'zod'
 
 import { isProvider, PROVIDERS, splitScopes } from '../../../crm/mailbox'
@@ -36,8 +36,6 @@ export type ClerkUser = {
   externalAccounts?:
     | { provider: string; emailAddress: string; approvedScopes?: string | null }[]
     | null
-  /** Set by the business, never the user: read as claims (`claimsFromMetadata`). */
-  publicMetadata?: PublicMetadata | undefined
 }
 
 /**
@@ -73,21 +71,7 @@ export function toAuthUser(u: ClerkUser, testAddresses = false): AuthUser {
       email: a.emailAddress,
       scopes: splitScopes(a.approvedScopes),
     })),
-    // Public metadata is set by the business (the dashboard, the backend API), never by the user.
-    claims: claimsFromMetadata(u.publicMetadata),
   }
-}
-
-/** Public metadata as Clerk hands it: an object of anything, or nothing. */
-const metadataEntries = z.record(z.string(), z.unknown()).catch({})
-
-/** A user's public metadata as claims: its text values, by key. Anything else there is left out. Pure. */
-export function claimsFromMetadata(metadata: PublicMetadata | undefined): Record<string, string> {
-  return Object.fromEntries(
-    Object.entries(metadataEntries.parse(metadata ?? {})).filter(
-      (entry): entry is [string, string] => Predicate.isString(entry[1]),
-    ),
-  )
 }
 
 /** The HTTP status of an error Clerk answered with; anything else (a network failure) has none. */
@@ -463,8 +447,8 @@ const rolesAtClerk = (from: NonNullable<ClerkOptions['roles']>) =>
   )
 
 /**
- * A token a portal's front end forwards, checked by Clerk (runtime/tokens.ts):
- * a session token of this Clerk instance, issued to one of the portal's
+ * A token an app's own front end forwards, checked by Clerk (runtime/tokens.ts):
+ * a session token of this Clerk instance, issued to one of the app's
  * front-end origins (its `azp`). It is checked on a request that carries
  * nothing but the bearer header, so a CRM session cookie sent alongside counts
  * for nothing. `CLERK_JWT_KEY`, when set, lets Clerk's SDK check it without
@@ -510,7 +494,7 @@ const tokens = Layer.succeed(
             return null
           }
 
-          const alone = new Request('https://portal.invalid/', {
+          const alone = new Request('https://token.invalid/', {
             headers: { authorization: `Bearer ${token}` },
           })
 
@@ -528,7 +512,7 @@ const tokens = Layer.succeed(
         withPolicy({ ...policies.authUsers, service: 'Clerk' }, () => false),
         Effect.catch((error) =>
           Effect.as(
-            Effect.logError(`[auth] Clerk could not check a portal token: ${error.message}`),
+            Effect.logError(`[auth] Clerk could not check a token: ${error.message}`),
             null,
           ),
         ),

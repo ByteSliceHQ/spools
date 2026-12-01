@@ -2,7 +2,7 @@ import { describe, expect, test } from 'bun:test'
 
 import { keyring, kidOf } from '../../src/adapters/auth/clerk/keyring'
 
-// Portal tokens checked with Clerk: a made-up token never makes the server call
+// Tokens checked with Clerk (`verifyToken`): a made-up token never makes the server call
 // Clerk more than once a refresh, however many arrive (keyring.ts).
 
 /** A JWT's header: what the keyring reads of a token. */

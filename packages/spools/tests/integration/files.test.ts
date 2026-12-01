@@ -366,6 +366,34 @@ test("a file goes from the browser to the store, and onto the record's timeline 
   )
 })
 
+test('a size FlashDrive fails to say for a moment keeps the upload open, and it finishes after', async () => {
+  const ticket = await run(
+    startUpload({ folderId: null, name: 'later.txt', sizeBytes: 5, sha256: sha }, user),
+  )
+
+  await fake.handle(ticket.url, { method: 'PUT', body: new TextEncoder().encode('hello').buffer })
+  fake.state.documentReadsFail = true
+
+  try {
+    await expect(run(finishUpload(ticket.id, user))).rejects.toThrow('how large')
+    // Not taken for a store that can't say: the file stays, and the upload can still be finished.
+    expect([...fake.docs.values()].some((doc) => doc.name === 'later.txt')).toBe(true)
+  } finally {
+    fake.state.documentReadsFail = false
+  }
+
+  expect((await run(finishUpload(ticket.id, user)))?.name).toBe('later.txt')
+
+  // A store that says nothing of the size at all: a teammate's upload is kept, as before.
+  fake.state.sizes = false
+
+  try {
+    expect((await upload('unsized.txt', null))?.name).toBe('unsized.txt')
+  } finally {
+    fake.state.sizes = true
+  }
+})
+
 test('files can be renamed, moved, found by name and deleted', async () => {
   const company = await run(recordFolder('companies', companyId))
   const file = await upload(`Price list ${tag}.pdf`, company.folderId)

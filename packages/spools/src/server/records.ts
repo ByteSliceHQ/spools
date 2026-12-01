@@ -23,22 +23,12 @@ import {
 import { countKey, idsKey, inverseOf, LINKS_READ } from '../crm/links'
 import { fieldLabel } from '../crm/naming'
 import { reconcileDependents, touchesDependents } from '../crm/options'
-import { portalColumns } from '../crm/portals'
 import { conditionsHold, valueKey } from '../crm/rules'
 import { compileFilters, containsText } from './filter-query'
 import { hiddenObjects, mustEdit, mustSee } from './object-access'
 import {
-  memberReaches,
-  mustPortalWrite,
-  mustReachRelated,
-  ownRow,
-  portalActorId,
-  projectRecord,
-} from './portal-access'
-import {
   changeRefusal,
   clashOr,
-  deleteRefusal,
   frozenLinks,
   frozenMessage,
   mustBeUnique,
@@ -46,9 +36,8 @@ import {
   rowOf,
   rulesNeedPrevious,
 } from './record-rules'
-import { CurrentPortal, type PortalMember, PortalWriter } from './runtime/access'
 import { Invalid } from './runtime/errors'
-import { asSystem, portalBookkeeping } from './scopes'
+import { asSystem } from './scopes'
 import { touchHanging, touchRecord } from './signals'
 import { crmConfig, getObject, objectTable } from './spool'
 import { holdAll, type Wanted } from './store/hold'
@@ -465,9 +454,7 @@ export const listRecords = Effect.fn('records.listRecords')(function* ({
   const found =
     relations === 'none' ? rows : yield* withLinks(objectKey, rows, { only: wanted, links })
 
-  // The store has cut each row down to what a portal member reads; what is added to it here is too.
-  const member = yield* CurrentPortal
-  return member ? found.map((row) => projectRecord(member, objectKey, row)) : found
+  return found
 })
 
 /** How many records match a query (ignores paging). */
@@ -592,9 +579,7 @@ export const getRecord = Effect.fn('records.getRecord')(function* (objectKey: st
     include: related(getObject(objectKey), 'full', undefined, yield* hiddenObjects),
   })
 
-  const found = record ? yield* withItsLinks(objectKey, record) : null
-  const member = yield* CurrentPortal
-  return found && member ? projectRecord(member, objectKey, found) : found
+  return record ? yield* withItsLinks(objectKey, record) : null
 })
 
 // ── Many-to-many relations ──────────────────────────────────────────────────
@@ -958,7 +943,7 @@ function withDependents(
   // Values are only compared and copied there, so a stored record and checked input mix.
   const { values, issues } = reconcileDependents<unknown>(obj.fields, input, previous)
 
-  // A portal member is not told what a field they can't read holds, nor its name.
+  // Whoever can't read a field is not told what it holds, nor its name.
   const worded = issues.map((issue) => {
     const field = obj.fields[issue.field]
     const control = field?.type === 'select' ? field.dependsOn : undefined
@@ -977,38 +962,15 @@ function withDependents(
     : Effect.succeed(values)
 }
 
-/** The columns the portal member a write is for reads of an object, or null for anyone else (record-rules.ts `Readable`). */
-const readableFor = (objectKey: string): Effect.Effect<Readable> =>
-  Effect.map(PortalWriter, (writer) =>
-    writer
-      ? (portalColumns(crmConfig(), writer.portal, objectKey)?.read ?? new Set<string>())
-      : null,
-  )
-
-/**
- * Create a record. For a portal member, only the fields their portal's
- * `create` names, made by them, and handed back as they may read it.
- */
+/** Create a record. */
 export const createRecord = Effect.fn('records.createRecord')(function* (
   objectKey: string,
   data: RecordInput,
   actorId: string,
 ) {
-  // A teammate's role access (object-access.ts). A portal member has none: their reach is the portal's.
+  // A teammate's role access (object-access.ts).
   yield* mustEdit(objectKey)
-  const member = yield* CurrentPortal
-
-  if (!member) {
-    return yield* createChecked(objectKey, data, actorId)
-  }
-
-  // What the member sent is checked here, before the config's defaults and dependent values are
-  // filled in: those are the record layer's own, written as its bookkeeping.
-  yield* mustPortalWrite(objectKey, data, 'create')
-  // In their reach (`rows`): the field that says it is theirs is theirs.
-  const own = yield* ownRow(objectKey, data)
-  const made = yield* portalBookkeeping(createChecked(objectKey, own, portalActorId(member)))
-  return projectRecord(member, objectKey, made)
+  return yield* createChecked(objectKey, data, actorId)
 })
 
 const createChecked = Effect.fn('records.createChecked')(function* (
@@ -1036,7 +998,7 @@ const createChecked = Effect.fn('records.createChecked')(function* (
   }
 
   const { values: columns, changes } = splitLinks(objectKey, input)
-  const values = yield* withDependents(obj, columns, undefined, yield* readableFor(objectKey))
+  const values = yield* withDependents(obj, columns, undefined, null)
   const store = yield* Store
 
   // The object's uniqueness rules (src/crm/rules.ts), said first in staff's words. Two writes that
@@ -1105,23 +1067,7 @@ export const changeRecord = Effect.fn('records.changeRecord')(function* (
   data: RecordInput,
 ) {
   yield* mustEdit(objectKey)
-  const member = yield* CurrentPortal
-
-  if (!member) {
-    return yield* changeChecked(objectKey, id, data)
-  }
-
-  // As a new record's: what the member sent is checked, the rest is the record layer's own.
-  yield* mustPortalWrite(objectKey, data, 'update')
-
-  // A record out of their reach (`rows`) is not there.
-  if (!(yield* memberReaches(member, objectKey, id, 'write'))) {
-    return null
-  }
-
-  yield* mustReachRelated(member, objectKey, data)
-  const changed = yield* portalBookkeeping(changeChecked(objectKey, id, data))
-  return changed && { ...changed, record: projectRecord(member, objectKey, changed.record) }
+  return yield* changeChecked(objectKey, id, data)
 })
 
 const changeChecked = Effect.fn('records.changeChecked')(function* (
@@ -1155,7 +1101,7 @@ const changeChecked = Effect.fn('records.changeChecked')(function* (
       return null
     }
 
-    const readable = yield* readableFor(objectKey)
+    const readable: Readable = null
 
     if (previous && dependents) {
       input = yield* withDependents(obj, input, previous, readable)
@@ -1472,16 +1418,12 @@ const mustNotBeNeeded = Effect.fn('records.mustNotBeNeeded')(function* (
  * then wants the link) and this (which has the link, then wants the record)
  * each waiting for the other.
  *
- * For a portal member (`by`), asked again once the record is held, so nothing
- * moves it meanwhile: still in their reach to write (false, nothing deleted,
- * when it isn't), and not held by its `lock`. The records it pointed at then
- * say on their timeline that the member deleted it, since its own timeline
- * goes with it. False when the record was not deleted.
+ * A record held by its parent's state (`parentLock`) is asked about once it
+ * is held, with its parent held too. False when the record was not deleted.
  */
 export const deleteRecord = Effect.fn('records.deleteRecord')(function* (
   objectKey: string,
   id: string,
-  by: { readonly member: PortalMember } | null = null,
 ) {
   yield* mustEdit(objectKey)
   const store = yield* Store
@@ -1494,25 +1436,13 @@ export const deleteRecord = Effect.fn('records.deleteRecord')(function* (
     Effect.gen(function* () {
       yield* holdRecords([{ table: objectTable(objectKey), id }])
 
-      const held =
-        by || obj.parentLock ? yield* store.first(objectTable(objectKey), { where: { id } }) : null
+      const held = obj.parentLock
+        ? yield* store.first(objectTable(objectKey), { where: { id } })
+        : null
 
       // Held by its parent's state (`parentLock`): asked with the parent held too.
       if (held && obj.parentLock) {
         yield* mustParentAllow(objectKey, [held[valueKey(obj, obj.parentLock.on)]], 'delete')
-      }
-
-      if (by) {
-        if (!held || !(yield* memberReaches(by.member, objectKey, id, 'write'))) {
-          return false
-        }
-
-        const readable = portalColumns(crmConfig(), by.member.portal, objectKey)?.read ?? new Set()
-        const refused = deleteRefusal(obj, held, readable)
-
-        if (refused) {
-          return yield* refused
-        }
       }
 
       // What its `signals.also` relations point at hears it went, once it has.
@@ -1536,43 +1466,9 @@ export const deleteRecord = Effect.fn('records.deleteRecord')(function* (
         yield* store.remove(RecordFolder, { where: { objectKey, recordId: id } })
       }
 
-      if (by && held) {
-        yield* noteMemberDelete(by.member, objectKey, held)
-      }
-
       return true
     }),
   )
-})
-
-/**
- * A line on each record a member's deleted record pointed at, naming them
- * and what went: the record's own timeline goes with it.
- */
-const noteMemberDelete = Effect.fn('records.noteMemberDelete')(function* (
-  member: PortalMember,
-  objectKey: string,
-  row: CrmRecord,
-) {
-  const obj = getObject(objectKey)
-  const title = valueText(row[obj.titleField] ?? 'Untitled')
-
-  for (const [key, field] of Object.entries(obj.fields)) {
-    const target = field.type === 'relation' ? row[`${key}Id`] : undefined
-
-    if (field.type !== 'relation' || !Is.isString(target) || target === '') {
-      continue
-    }
-
-    yield* addActivity({
-      objectKey: field.to,
-      recordId: target,
-      kind: 'system',
-      summary: `deleted a ${obj.label.toLowerCase()}: ${title}`,
-      actor: member.name,
-      actorId: portalActorId(member),
-    })
-  }
 })
 
 export type TitleOption = { id: string; title: string }

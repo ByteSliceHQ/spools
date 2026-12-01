@@ -3,9 +3,7 @@ import { randomUUID } from 'node:crypto'
 import { Cause, Effect } from 'effect'
 import { z } from 'zod'
 
-import { portalColumns } from '../crm/portals'
 import { canSee } from './object-access'
-import { CurrentPortal } from './runtime/access'
 import { asSystem } from './scopes'
 import { crmConfig, objectTable } from './spool'
 import type { CrmValue } from './store/objects'
@@ -187,49 +185,14 @@ export const changedSinceInput = z.object({
   token: z.string().max(400).optional(),
 })
 
-/**
- * `changedSince` for whoever is asking, a teammate's page or a portal
- * member's front end: a key they may not read says nothing, as if it never
- * changed. For a teammate that is an object their roles keep from them; for a
- * portal member (in a `portalRoute`) an object their portal reads no field of;
- * for both a record out of their record scope, or one that isn't there. A mark
- * is never the way to learn that a record exists, or what happens to it.
- */
-export const changedSinceFor = Effect.fn('signals.changedSinceFor')(function* (
+/** A key as `changedSinceFor` hands it to an app's own check: an object, and a record of it or none. */
+export type SignalKey = { readonly objectKey: string; readonly recordId: string | null }
+
+/** The answer for `input` with the keys not allowed saying nothing (a stamp of `-`, never changed). */
+const narrowed = Effect.fn('signals.narrowed')(function* (
   input: z.output<typeof changedSinceInput>,
+  allowed: readonly boolean[],
 ) {
-  const store = yield* Store
-  const member = yield* CurrentPortal
-
-  const allowed = yield* Effect.forEach(input.keys, (key) =>
-    Effect.gen(function* () {
-      const [objectKey = '', id] = key.split(':')
-
-      if (!Object.hasOwn(crmConfig().objects, objectKey)) {
-        return false
-      }
-
-      // A portal member reaches what their portal reads; a teammate what their roles let them see.
-      const reads = member
-        ? (portalColumns(crmConfig(), member.portal, objectKey)?.read.size ?? 0) > 0
-        : yield* canSee(objectKey)
-
-      if (!reads) {
-        return false
-      }
-
-      // Read as whoever asks: the scope guard (and a portal's) narrows it as it narrows their pages.
-      const found =
-        id === undefined
-          ? 1
-          : yield* store
-              .count(objectTable(objectKey), { where: { id } })
-              .pipe(Effect.catchTag('ScopeRefused', () => Effect.succeed(0)))
-
-      return found > 0
-    }),
-  )
-
   const said = yield* changedSince(input.keys, input.token)
   const stamps = said.token.split('.').map((s, i) => (allowed[i] ? s : '-'))
 
@@ -239,4 +202,66 @@ export const changedSinceFor = Effect.fn('signals.changedSinceFor')(function* (
   }
 
   return answer
+})
+
+const keyOf = (key: string): SignalKey => {
+  const [objectKey = '', id] = key.split(':')
+  return { objectKey, recordId: id ?? null }
+}
+
+/**
+ * `changedSince` for whoever is asking, a teammate's page or the app's own
+ * code on their behalf: a key they may not read says nothing, as if it never
+ * changed. That is an object their roles keep from them, a record out of
+ * their record scope, or one that isn't there. A mark is never the way to
+ * learn that a record exists, or what happens to it.
+ */
+export const changedSinceFor = Effect.fn('signals.changedSinceFor')(function* (
+  input: z.output<typeof changedSinceInput>,
+) {
+  const store = yield* Store
+
+  const allowed = yield* Effect.forEach(input.keys, (key) =>
+    Effect.gen(function* () {
+      const { objectKey, recordId } = keyOf(key)
+
+      if (!Object.hasOwn(crmConfig().objects, objectKey) || !(yield* canSee(objectKey))) {
+        return false
+      }
+
+      // Read as whoever asks: the scope guard narrows it as it narrows their pages.
+      const found =
+        recordId === null
+          ? 1
+          : yield* store
+              .count(objectTable(objectKey), { where: { id: recordId } })
+              .pipe(Effect.catchTag('ScopeRefused', () => Effect.succeed(0)))
+
+      return found > 0
+    }),
+  )
+
+  return yield* narrowed(input, allowed)
+})
+
+/**
+ * `changedSince` for someone the app's own code has already decided about
+ * (a caller of its own endpoint, checked by its own rules): `mayRead` says,
+ * key by key, whether they may know of it. A key it refuses says nothing, as
+ * if it never changed; an object the config doesn't have says nothing either.
+ * The answer is the app's to have decided: nothing here asks who is calling.
+ */
+export const changedSinceAs = Effect.fn('signals.changedSinceAs')(function* (
+  input: z.output<typeof changedSinceInput>,
+  mayRead: (key: SignalKey) => Effect.Effect<boolean>,
+) {
+  const allowed = yield* Effect.forEach(input.keys, (key) => {
+    const asked = keyOf(key)
+
+    return Object.hasOwn(crmConfig().objects, asked.objectKey)
+      ? mayRead(asked)
+      : Effect.succeed(false)
+  })
+
+  return yield* narrowed(input, allowed)
 })

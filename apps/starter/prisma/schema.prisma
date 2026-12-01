@@ -458,7 +458,7 @@ model IdempotentRequest {
   id String @id @onCreate(uuid())
   createdAt DateTime @default(now()) @onCreate(now()) @map("created_at")
   updatedAt temporal.UpdatedAt @map("updated_at")
-  /// Whose key it is: "staff:<user id>" or "portal:<portal>:<member id>:<user id>".
+  /// Whose key it is: "staff:<user id>" for a teammate, "app:<caller>" for an app's own endpoint.
   caller String
   /// The method, path and query, e.g. "POST /api/field/jobs/1/log?draft=1".
   endpoint String

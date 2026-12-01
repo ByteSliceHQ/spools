@@ -475,7 +475,7 @@ repeat. Not a CRM object: no page, search or assistant reads it.`,
     createdAt: createdAt(),
     updatedAt: updatedAt(),
     caller: text({
-      doc: 'Whose key it is: "staff:<user id>" or "portal:<portal>:<member id>:<user id>".',
+      doc: 'Whose key it is: "staff:<user id>" for a teammate, "app:<caller>" for an app\'s own endpoint.',
     }),
     endpoint: text({
       doc: 'The method, path and query, e.g. "POST /api/field/jobs/1/log?draft=1".',

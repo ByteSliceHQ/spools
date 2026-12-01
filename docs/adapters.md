@@ -89,8 +89,6 @@ const back = await openText(sealed, owner)
 - **Never in the clear.** Without a vault `sealText` fails, and `vaultProblem()` says why.
   `openText` takes only what `sealText` sealed for that owner: text stored in the clear, or a value
   sealed for another owner, is refused.
-- **Portals.** Not open to a portal member's request but through `asSystem`, like the rest of what
-  reaches no record.
 - **Files.** Each record remembers which store its folder is in, so it gets a new,
   empty folder in the new store. Nothing is copied.
 
@@ -99,12 +97,13 @@ write the same tables.
 
 ### Rate limits
 
-[Portals](portals.md#rate-limits) count requests through the `RateLimiter` port
-(`packages/spools/src/server/runtime/rate-limit.ts`): `hit` counts one when a key is under its
+Your own endpoints count requests through the `RateLimiter` port
+(`packages/spools/src/server/runtime/rate-limit.ts`, and `hitLimit`/`consumeLimit` in
+`@swirls/spools/extensions`, [Extending](extending.md#rate-limits)): `hit` counts one when a key is under its
 limit in a sliding window, `wait` says how long until it would be, `record` counts one
 regardless (a failed sign-in check), and `consume` counts an amount against a quota in a fixed
 window (a UTC day, a minute on the minute): all of it when it fits, nothing when it doesn't, in
-one step. Portals count uploads and their kilobytes with `consume`. `rateLimits` in
+one step. `rateLimits` in
 `defineSpool` chooses where:
 
 - `memoryRateLimits()` (the default) keeps counts in this server's memory. Each instance has its
@@ -129,9 +128,11 @@ KV store) is an adapter like any other.
 
 ### Token checks
 
-An auth adapter may check tokens a portal's front end forwards: give it `tokens`, a layer of
-the `Tokens` port (`verify(token, { authorizedParties })`, a user id or null, never a failure).
-See [Signing in](auth.md#portals).
+An auth adapter may check tokens your own front end forwards (`verifyToken` in
+`@swirls/spools/extensions`): give it `tokens`, a layer of the `Tokens` port
+(`verify(token, { authorizedParties })`, a user id or null, never a failure). Its cost must be
+bounded whatever a stranger sends: check locally, never call out per token. See
+[Building your own door](extending.md#building-your-own-door).
 
 ## Write your own
 

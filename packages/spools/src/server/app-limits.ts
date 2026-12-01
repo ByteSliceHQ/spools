@@ -7,12 +7,11 @@ import { type Limit, RateLimiter } from './runtime/rate-limit'
 /**
  * Rate limits for an app's own code (`hitLimit`, `consumeLimit` in
  * `@swirls/spools/extensions`), counted by the Spool's `RateLimiter`: in
- * memory per instance, or in the database with `storeRateLimits()`, as the
- * portals' limits are.
+ * memory per instance, or in the database with `storeRateLimits()`.
  *
  * An app's buckets are counted apart from the framework's: a bucket the app
- * names is counted as `app:<bucket>`, so no app counter adds to or empties a
- * portal's (`portal:<key>:...`), whatever it is called. Numbers that aren't a
+ * names is counted as `app:<bucket>`, so no app counter adds to or empties
+ * one of the framework's, whatever it is called. Numbers that aren't a
  * whole count above 0 are refused (`Invalid`) by the limiter itself.
  */
 

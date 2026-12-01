@@ -447,7 +447,7 @@ describe('text from outside the team, in every place the tool API hands it over'
 
     await run(service.updateRecord('jobs', job.id, { notes: `${payload} two` }, person))
 
-    // What synced mail, a web form or a portal member puts on the timeline: subject, body, sender.
+    // What synced mail, a web form or an outside caller puts on the timeline: subject, body, sender.
     await run(
       records.addActivity({
         objectKey: 'jobs',

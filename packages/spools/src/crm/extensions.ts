@@ -57,18 +57,6 @@ export type Hooks = {
    */
   beforeDelete?: (e: { objectKey: string; record: CrmRecord; actor: Actor }) => Promise<void> | void
   afterDelete?: (e: { objectKey: string; record: CrmRecord; actor: Actor }) => Promise<void> | void
-  /**
-   * Confirm a portal member once the sign-in is checked and the roster record
-   * found, before any of their request runs: return `true` to let them in.
-   * Anything else, or a throw, is 403. `claims` is what the sign-in provider
-   * holds about the login (`AuthUser.claims`). Every module's and the app's
-   * must say `true`.
-   */
-  confirmPortalMember?: (e: {
-    portal: string
-    member: { objectKey: string; id: string; userId: string; name: string }
-    claims: Readonly<Record<string, string>>
-  }) => Promise<boolean> | boolean
 }
 
 /** What a network's code is handed to reach the account. */

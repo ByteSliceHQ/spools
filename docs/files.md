@@ -214,37 +214,31 @@ says so.
 The store's key never reaches the browser, only a link that is good for one upload and
 expires in minutes. An upload that is started and never finished is removed after a day.
 
-### Uploads by portal members
+### A declared type
 
-A [portal](portals.md#files) member uploads through your route's code
-(`startPortalUpload`, `finishPortalUpload`), into a folder of a record's own folder that the
-portal names, with a declared content type the route accepts and a size it takes. It is the
-same reservation and confirmation as a teammate's (`file_uploads`), as the member: the upload
-is theirs alone to finish, and the file goes on the record's timeline in their name. The bytes
-must go straight to the store, so a drive on a disk can't take a member's upload.
-
-The declared type is passed to the file store (`contentType` on `FileStore.startUpload`). What
+An upload may say what it is (`contentType` on `startUpload`, as a route of your own that takes
+only photos would: "image/jpeg"). The declared type is passed to the file store (`contentType` on `FileStore.startUpload`). What
 each does with it:
 
 | Store                     | The declared type                                                                                                                                                           |
 | ------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `drive` with `s3Blobs`    | Sent as the upload's `content-type` header, and given to the presigned PUT. Bun signs only the host of a presigned URL, so the bucket does not refuse a PUT of another type |
-| `drive` with `localBlobs` | Not used: a disk takes uploads through this server, which a portal member can't                                                                                             |
+| `drive` with `localBlobs` | Not used: a disk takes uploads through this server                                                                                                                          |
 | `flashdrive`              | Not passed: FlashDrive tells a file's type from its name. Name the file with the extension the route accepts                                                                |
 
-Whatever the store does, the route's `accept` list is checked on the server before anything is
-reserved, and the CRM serves a file by its extension, never by what its uploader said it was.
+Whatever the store does, check the type your route takes on the server before anything is
+reserved; the CRM serves a file by its extension, never by what its uploader said it was.
 
 #### The stored size at finish
 
-A member's upload is counted against the portal's daily megabytes from its declared size, so
-the CRM must know that what the store kept is no larger. Each store, at `finishUpload`:
+A quota of your own (`consumeLimit`) counts an upload from its declared size, so the CRM must
+know that what the store kept is no larger. Each store, at `finishUpload`:
 
 | Store                                      | How the stored size is checked                                                                                                                                                                                                                                                                                                                                                   |
 | ------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `drive` (`s3Blobs`, or any `blobs`)        | The adapter checks it itself: it asks the bucket for the object (`stat`, a HEAD) and refuses, and deletes, an object whose size differs from the declared size. A failed `stat` fails the finish and leaves the upload open to finish again. It reports no size to the CRM (a store that checks sizes itself says nothing).                                                      |
 | `flashdrive`                               | After the upload is `accepted`, the adapter reads the document (`GET /v1/drives/<drive>/documents/<id>`) and reports its `source_bytes`. FlashDrive stores a file with its size as soon as its bytes are stored, so the size is there at finish. A failed read fails the finish (`upload_size_unavailable`) and leaves the upload open to finish again; the file is not deleted. |
-| A store of your own whose answer is `null` | The store can't say: a teammate's upload is kept, a portal member's is refused (`upload_size_unknown`) and its file deleted.                                                                                                                                                                                                                                                     |
+| A store of your own whose answer is `null` | The store can't say: the upload is kept. Don't count a quota from a store that can't say.                                                                                                                                                                                                                                                                                        |
 
 A larger stored file than declared is refused (`upload_size_mismatch`) and deleted, for anyone.
 
@@ -260,11 +254,11 @@ uploader's browser said a file was is never repeated.
 
 ## What the database holds
 
-| Table            | What it is                                                                             |
-| ---------------- | -------------------------------------------------------------------------------------- |
-| `record_folders` | Which folder is a record's own, so its Files tab opens there                           |
-| `file_uploads`   | A file on its way in, until the store confirms it (a teammate's, or a portal member's) |
-| `file_nodes`     | With `drive`: the folders and files, and where each file's bytes are                   |
+| Table            | What it is                                                           |
+| ---------------- | -------------------------------------------------------------------- |
+| `record_folders` | Which folder is a record's own, so its Files tab opens there         |
+| `file_uploads`   | A file on its way in, until the store confirms it                    |
+| `file_nodes`     | With `drive`: the folders and files, and where each file's bytes are |
 
 ## Limits
 

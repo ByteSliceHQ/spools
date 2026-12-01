@@ -4,7 +4,6 @@ import { Cause, Clock, Duration, Effect, Fiber, Schedule } from 'effect'
 import { z } from 'zod'
 
 import { Vault } from './runtime/vault'
-import { portalBookkeeping } from './scopes'
 import { and, eq, lte, type Which } from './store/query'
 import { Store, type StoreShape } from './store/store'
 import { IdempotentRequest } from './store/tables'
@@ -34,8 +33,8 @@ import { IdempotentRequest } from './store/tables'
  *   (`Idempotent-Body-SHA256`). An answer is never kept in the clear.
  *
  * The route's own work runs exactly as it would without a key: the same
- * member, the same portal guard, the same access. Only the calls on the
- * idempotency table itself (`ledgerOf`) are the server's bookkeeping.
+ * person, the same access. Only the calls on the idempotency table itself
+ * (`ledgerOf`) are the server's bookkeeping.
  *
  * The claim is the insert: the unique index on (caller, endpoint, key) lets one
  * row in, whichever server tries, and the others read what it holds. Taking
@@ -94,7 +93,11 @@ export function idempotencyKey(headers: Headers): KeyRead {
 
 /** What a request is, for the keys it may claim. */
 export type Claim = {
-  /** Whose key it is: "staff:<user id>" or "portal:<portal>:<member id>:<user id>". */
+  /**
+   * Whose key it is: "staff:<user id>" for a teammate's `apiRoute`, "app:<caller>"
+   * for an app's own endpoint (`idempotent` in @swirls/spools/extensions). Always
+   * a verified identity, never anything the request says of itself.
+   */
   readonly caller: string
   /** "POST /api/field/jobs/1/log?draft=1": the method, path and query. */
   readonly endpoint: string
@@ -122,18 +125,17 @@ type Row = NonNullable<typeof IdempotentRequest.row>
 type Insert = NonNullable<typeof IdempotentRequest.insert>
 
 /**
- * The idempotency table's own calls, and nothing else, as the server's
- * bookkeeping: the table is no record's, and no portal reaches it, so each
- * call lifts a portal member's guard (`portalBookkeeping`) for itself alone.
- * The route's work is never run through here: inside it the member, their
- * portal's guard and their access are exactly what they would be without a key.
+ * The idempotency table's own calls, and nothing else: the table is no
+ * record's, so no scope or role holds it. The route's work is never run
+ * through here: inside it the person and their access are exactly what they
+ * would be without a key.
  */
 const ledgerOf = (store: StoreShape) => ({
-  insert: (values: Insert) => portalBookkeeping(store.insert(IdempotentRequest, values)),
-  first: (which: Which<Row>) => portalBookkeeping(store.first(IdempotentRequest, { ...which })),
+  insert: (values: Insert) => store.insert(IdempotentRequest, values),
+  first: (which: Which<Row>) => store.first(IdempotentRequest, { ...which }),
   update: (which: Which<Row>, changes: Partial<Insert>) =>
-    portalBookkeeping(store.update(IdempotentRequest, which, changes)),
-  remove: (which: Which<Row>) => portalBookkeeping(store.remove(IdempotentRequest, which)),
+    store.update(IdempotentRequest, which, changes),
+  remove: (which: Which<Row>) => store.remove(IdempotentRequest, which),
 })
 
 /** The kept answer of a claim, as a response that says it is one. */
@@ -170,8 +172,7 @@ const replayOf = Effect.fn('idempotency.replay')(function* (row: Row, claim: Cla
  * for the same request. The caller has checked who is asking already.
  *
  * `work` runs as it is given, in the caller's own context: nothing here
- * changes who it runs for or what it reaches. Only the idempotency table's
- * calls (`ledgerOf`) are lifted past a portal's guard.
+ * changes who it runs for or what it reaches.
  */
 export const replayable = <E, R>(
   claim: Claim,

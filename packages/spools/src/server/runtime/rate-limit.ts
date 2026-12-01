@@ -5,8 +5,8 @@ import { type DatabaseError, Invalid, type ScopeRefused, type Timeout } from './
 
 /**
  * Rate limits: at most `max` hits for one key in any `windowMs`, a sliding
- * window. Portals count each member's requests and each address's failed
- * sign-in checks with it (src/server/portals.ts).
+ * window. An app counts its own with it (`hitLimit`, `consumeLimit` in
+ * @swirls/spools/extensions), apart from the framework's buckets.
  *
  * Adapters are in src/adapters/rate-limits/. Without one a Spool uses
  * `RateLimiter.memory`, kept in this server's memory: on a host that runs

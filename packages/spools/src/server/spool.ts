@@ -4,7 +4,6 @@ import {
   looseConfig,
   moduleNameClashes,
   Overrides,
-  portalRouteProblems,
   readLoose,
   routeClashes,
   tableClashes,
@@ -67,7 +66,7 @@ export type SpoolOptions<Modules extends readonly SpoolModule[] = readonly Spool
   vault?: VaultAdapter
   /** What runs agents and workflows. Without one, workflows are skipped and the assistant is off. */
   agents?: AgentsAdapter
-  /** Where rate limits are counted (portals). Without one, in this server's memory: per instance. */
+  /** Where rate limits are counted. Without one, in this server's memory: per instance. */
   rateLimits?: RateLimitAdapter
   /**
    * Feature sets this Spool uses, in order: their hooks run in this order,
@@ -79,7 +78,7 @@ export type SpoolOptions<Modules extends readonly SpoolModule[] = readonly Spool
    * "objects.<key>", "objects.<key>.fields.<field>", "roles.<key>",
    * "guides.<key>", "handlers.<name>", "runTargets.<kind>", "integrations.<id>",
    * "marketing.posts.<key>", "marketing.ads.<key>", "email", "roles", "scopes",
-   * "files.location", "portals.<key>". Anything else the app and a module both define is refused.
+   * "files.location". Anything else the app and a module both define is refused.
    */
   overrides?: readonly OverridePath<Modules[number]>[]
 }
@@ -153,15 +152,6 @@ export function defineSpool<const Modules extends readonly SpoolModule[] = reado
       tables,
       routes,
     })),
-  }
-
-  // Portals take each member's own sign-in token, which only an adapter that can check one can do.
-  const portals = Object.keys(made.config.portals ?? {})
-
-  if (portals.length > 0 && !made.auth.tokens) {
-    throw new Error(
-      `The config has portals (${portals.join(', ')}), from crm.config.json or a module, whose members send their own sign-in token, and the auth adapter "${made.auth.label}" can't check one. Use an auth adapter that can (clerk(), or devAuth() in development), or take "portals" out of the config.`,
-    )
   }
 
   // Without modules, `spools gen` is what compares tables, as it was.
@@ -279,10 +269,7 @@ function compose(
 
   const parsed = crmConfigSchema.parse(config.config)
 
-  const routes = [
-    ...routeClashes(modules, Object.keys(parsed.objects)),
-    ...portalRouteProblems(modules, Object.keys(parsed.portals ?? {})),
-  ]
+  const routes = routeClashes(modules, Object.keys(parsed.objects))
 
   if (routes.length > 0) {
     throw new ModuleConflict(routes)

@@ -286,11 +286,12 @@ Point `DATABASE_URL` at a database made for tests, with the schema pushed
 (`bun run db:push` in `apps/starter`). The tests write to it.
 
 The tests of record rules, role access and change signals (`rules.test.ts`,
-`role-access.test.ts`, `signals.test.ts`), portals (`portal-*.test.ts`) and modules
+`role-access.test.ts`, `signals.test.ts`), an app's own door (`door*.test.ts`,
+`idempotency.test.ts`, `rate-limits.test.ts`) and modules
 (`modules.test.ts`, `module-rules.test.ts`) run on Spools of their own, on the store
 `TEST_STORE` names (`packages/spools/tests/support/fixture-store.ts`). On a real Postgres each
 has a database of its own beside the one `DATABASE_URL` names, with its name after it
-(`_rules`, `_portal`, `_portal_modules`, `_portal_scopes`, `_modules`, `_module_rules`), on the
+(`_rules`, `_door`, `_modules`, `_module_rules`), on the
 same server. The tests make it if it isn't there, empty it, and push the Spool's schema to it
 as an app's is: the Prisma schema `spools gen` would write (modules' objects and private tables
 in it, uniqueness rules as partial unique indexes), its contract emitted, and

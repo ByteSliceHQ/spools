@@ -1,7 +1,6 @@
 import { Effect } from 'effect'
 
 import { sameValue } from '../crm/rules'
-import { mustNotBePortal } from './portal-access'
 import { fieldOfKey } from './record-rules'
 import * as records from './records'
 import type { CrmValue, RecordInput } from './records'
@@ -18,14 +17,12 @@ import { Store } from './store/store'
  * Why it may skip what every other write goes through:
  *
  * - **Only `readonly` fields.** A field the config marks `readonly` is one no
- *   person writes (src/crm/rules.ts): not a teammate, not the assistant, not a
- *   portal member. So a write here hides no person's change from the
+ *   person writes (src/crm/rules.ts): not a teammate, not the assistant, not an
+ *   import. So a write here hides no person's change from the
  *   timeline, a hook or an automation; there is none to tell. Any other field
  *   is refused, so this is no way around a hook for a field people write.
  * - **As the server, said out loud.** It runs as `asSystem` would, so role
- *   access and record scopes don't refuse the server's own bookkeeping. In a
- *   portal member's request it is refused unless the route says `asSystem`,
- *   as everything else that reaches past the member is.
+ *   access and record scopes don't refuse the server's own bookkeeping.
  * - **Still the record's rules.** Values are checked as any write's are, and a
  *   uniqueness rule, a `lock` (add the field to its `except` to keep it
  *   counting on a locked record) and `appendOnly` still hold. A change signal
@@ -59,7 +56,6 @@ export const writeKeptFields = Effect.fn('kept.writeKeptFields')(function* (
   values: RecordInput,
   options: { readonly when?: Readonly<Record<string, CrmValue>> | undefined } = {},
 ) {
-  yield* mustNotBePortal(`write kept fields of ${objectKey}`)
   const refused = notKept(objectKey, values)
 
   if (refused !== null) {

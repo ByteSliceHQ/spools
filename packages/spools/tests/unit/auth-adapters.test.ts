@@ -33,19 +33,9 @@ describe('Clerk', () => {
       name: 'Ana Ortiz',
       email: 'ana@example.com',
       accounts: [],
-      claims: {},
     })
 
     expect(toAuthUser(clerkUser({ firstName: null, lastName: null })).name).toBeNull()
-  })
-
-  test('claims are the text values of the public metadata the business sets, nothing else', () => {
-    const metadata = { crewId: 'rec_1', roles: ['crew'], level: 3, note: 'ok' }
-
-    expect(toAuthUser(clerkUser({ publicMetadata: metadata })).claims).toEqual({
-      crewId: 'rec_1',
-      note: 'ok',
-    })
   })
 
   test("an address Clerk hasn't verified is no address: it must not open an allowed domain", () => {

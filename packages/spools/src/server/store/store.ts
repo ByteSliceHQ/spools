@@ -4,7 +4,6 @@ import type { HttpClient } from 'effect/http'
 import type { Adapter } from '../runtime/adapter'
 import { DatabaseError, type ScopeRefused, type Timeout } from '../runtime/errors'
 import { policies, withPolicy } from '../runtime/policies'
-import { portalGuard } from './portal'
 import type { PerGroup, Predicate, Query, Scalar, Which } from './query'
 import { type AnyQuery, type AnyWhich, type Guarded, guard, type RawStore } from './scope'
 import type { AnyTable, Table } from './table'
@@ -515,9 +514,8 @@ export function makeStore<BackendError>(backend: Backend<BackendError>): StoreSh
     ),
   }
 
-  // Every store is made here, so this is where record scopes are kept (scope.ts), and outside
-  // them what a portal's members may reach (portal.ts).
-  const kept = portalGuard(guard(shape))
+  // Every store is made here, so this is where record scopes are kept (scope.ts).
+  const kept = guard(shape)
 
   // The guard gives a narrowed person's write a condition of its own (their scopes), which
   // would satisfy `required` underneath. So the caller's own condition is asked for here, above

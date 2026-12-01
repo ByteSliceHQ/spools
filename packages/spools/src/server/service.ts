@@ -2,25 +2,14 @@ import { Clock, Effect } from 'effect'
 
 import type { Actor, Hooks } from '../crm/extensions'
 import { fieldLabel } from '../crm/naming'
-import { portalColumns } from '../crm/portals'
 import { deniedBeside } from '../crm/roles'
 import { isUntrustedField } from '../crm/rules'
 import { fireAutomations } from './actions'
-import {
-  memberReaches,
-  mustPortalDelete,
-  mustReachRelated,
-  mustPortalWrite,
-  ownRow,
-  portalActor,
-  projectRecord,
-} from './portal-access'
 import { auditTrail, clashOr, readonlyRefusal } from './record-rules'
 import type { CrmRecord, CrmValue, RecordInput } from './records'
 import * as records from './records'
-import { CurrentPortal } from './runtime/access'
 import { fromHook } from './runtime/errors'
-import { automationsAsServer, mustBeScope, mustWrite, portalBookkeeping } from './scopes'
+import { mustBeScope, mustWrite } from './scopes'
 import { crmConfig, getObject, objectTable, spool } from './spool'
 import { startsWith } from './store/query'
 import { Store } from './store/store'
@@ -42,12 +31,7 @@ import { Activity } from './store/tables'
  *    kept. They are not part of the transaction: a hook reaches the store on
  *    another connection, which would not see the change yet. If a hook fails
  *    here the change stays, and staff are told it was saved and what failed.
- *
- * For a portal member (docs/portals.md) the fields a change sets are checked
- * against their portal first, before any hook; the change is theirs on the
- * timeline, whatever actor the caller named; the record read back, the
- * timeline and the automations are the server's own bookkeeping
- * (`portalBookkeeping`), and what is handed back is cut to what they read.
+
  */
 
 const hooks = (): Hooks => spool().extensions.hooks ?? {}
@@ -254,17 +238,11 @@ const titleList = (options: readonly records.TitleOption[]): string => {
 export const createRecord = Effect.fn('service.createRecord')(function* (
   objectKey: string,
   sent: RecordInput,
-  named: Actor,
+  actor: Actor,
   options: { summary?: string; automations?: boolean } = {},
 ) {
-  const member = yield* CurrentPortal
-  // A portal member's change is theirs, whoever the caller named.
-  const actor = member ? portalActor(member) : named
-
-  // Before the app's hook: it runs only for a change that can go ahead. A member's record is made
-  // in their reach (`rows`): the field that says it is theirs is set here, for the hook to see.
-  yield* mustPortalWrite(objectKey, sent, 'create')
-  const values = yield* ownRow(objectKey, sent)
+  // Before the app's hook: it runs only for a change that can go ahead.
+  const values = sent
   yield* mustWrite(objectKey, undefined, values)
 
   // A `readonly` field is the server's own (src/crm/rules.ts): whoever a change is put down to
@@ -281,42 +259,40 @@ export const createRecord = Effect.fn('service.createRecord')(function* (
     values
 
   // After the hook, which may have said the scope itself.
-  yield* portalBookkeeping(mustBeScope(objectKey, next))
+  yield* mustBeScope(objectKey, next)
   const store = yield* Store
 
   // The record and the line that says who made it: both, or neither.
-  const record = yield* portalBookkeeping(
-    store
-      .transaction(
-        Effect.gen(function* () {
-          const made = yield* records.createRecord(objectKey, next, actor?.id ?? 'website')
+  const record = yield* store
+    .transaction(
+      Effect.gen(function* () {
+        const made = yield* records.createRecord(objectKey, next, actor?.id ?? 'website')
 
-          yield* records.addActivity({
-            objectKey,
-            recordId: made.id,
-            kind: 'system',
-            summary: options.summary ?? `created this ${getObject(objectKey).label.toLowerCase()}`,
-            actor: actorLabel(actor),
-            actorId: actor?.id ?? null,
-          })
+        yield* records.addActivity({
+          objectKey,
+          recordId: made.id,
+          kind: 'system',
+          summary: options.summary ?? `created this ${getObject(objectKey).label.toLowerCase()}`,
+          actor: actorLabel(actor),
+          actorId: actor?.id ?? null,
+        })
 
-          return made
-        }),
-      )
-      .pipe(
-        // Two writes that raced past a uniqueness rule: the database kept one, and this one is told which rule.
-        Effect.catchTag('DatabaseError', clashOr(objectKey, records.rowAfter(objectKey, next))),
-      ),
-  )
+        return made
+      }),
+    )
+    .pipe(
+      // Two writes that raced past a uniqueness rule: the database kept one, and this one is told which rule.
+      Effect.catchTag('DatabaseError', clashOr(objectKey, records.rowAfter(objectKey, next))),
+    )
 
   yield* fromHook('afterCreate', () => hooks().afterCreate?.({ objectKey, record, actor }))
 
   // Bulk imports pass `automations: false` so one upload can't start hundreds of workflows.
   if (options.automations !== false) {
-    yield* automationsAsServer(fireAutomations('created', { objectKey, record, actor }))
+    yield* fireAutomations('created', { objectKey, record, actor })
   }
 
-  return member ? projectRecord(member, objectKey, record) : record
+  return record
 })
 
 /** How many rows' problems an import reports. */
@@ -360,25 +336,9 @@ export const updateRecord = Effect.fn('service.updateRecord')(function* (
   objectKey: string,
   id: string,
   values: RecordInput,
-  named: Actor,
+  actor: Actor,
 ) {
-  const member = yield* CurrentPortal
-  const actor = member ? portalActor(member) : named
-
-  // A portal member's fields are checked before the record is read for them, and a record out of
-  // their reach (`rows`) is not there.
-  yield* mustPortalWrite(objectKey, values, 'update')
-
-  if (member && !(yield* memberReaches(member, objectKey, id, 'write'))) {
-    return null
-  }
-
-  // And every relation they set leads to a record they reach.
-  if (member) {
-    yield* mustReachRelated(member, objectKey, values)
-  }
-
-  const before = yield* portalBookkeeping(records.getRecord(objectKey, id))
+  const before = yield* records.getRecord(objectKey, id)
 
   if (!before) {
     return null
@@ -386,13 +346,8 @@ export const updateRecord = Effect.fn('service.updateRecord')(function* (
 
   yield* mustWrite(objectKey, before, values)
 
-  // As on create: a `readonly` field is the server's own. A value the record already holds is no
-  // change, for someone who reads what it holds: a portal member is not let compare one they can't.
-  const readable = member
-    ? (portalColumns(crmConfig(), member.portal, objectKey)?.read ?? new Set<string>())
-    : null
-
-  const refused = actor === null ? null : readonlyRefusal(objectKey, values, before, readable)
+  // As on create: a `readonly` field is the server's own. A value the record already holds is no change.
+  const refused = actor === null ? null : readonlyRefusal(objectKey, values, before)
 
   if (refused) {
     return yield* refused
@@ -403,80 +358,72 @@ export const updateRecord = Effect.fn('service.updateRecord')(function* (
       hooks().beforeUpdate?.({ objectKey, id, values, previous: before, actor }),
     )) ?? values
 
-  yield* portalBookkeeping(mustBeScope(objectKey, next, before))
+  yield* mustBeScope(objectKey, next, before)
   const store = yield* Store
 
-  const changed = yield* portalBookkeeping(
-    store
-      .transaction(
-        Effect.gen(function* () {
-          // Held until the change is kept. A value that depends on another field (a stage on its
-          // pipeline) is then checked against what the record really holds, not what it held a moment ago.
-          // The records its relations fields are about to link are held with it, all in one order.
-          if (!(yield* records.holdRecord(objectKey, id, next))) {
-            return null
-          }
+  const changed = yield* store
+    .transaction(
+      Effect.gen(function* () {
+        // Held until the change is kept. A value that depends on another field (a stage on its
+        // pipeline) is then checked against what the record really holds, not what it held a moment ago.
+        // The records its relations fields are about to link are held with it, all in one order.
+        if (!(yield* records.holdRecord(objectKey, id, next))) {
+          return null
+        }
 
-          // Held, and still the member's: it may have left their reach since it was read.
-          if (member && !(yield* memberReaches(member, objectKey, id, 'write'))) {
-            return null
-          }
+        const previous = yield* records.getRecord(objectKey, id)
 
-          const previous = yield* records.getRecord(objectKey, id)
+        // A person's change to an audited field adds a line to its trail (src/crm/rules.ts), in the
+        // same write. Checked values only: values that don't check are refused by the change itself.
+        const checked = previous
+          ? yield* Effect.option(records.parseInput(objectKey, next, true))
+          : undefined
 
-          // A person's change to an audited field adds a line to its trail (src/crm/rules.ts), in the
-          // same write. Checked values only: values that don't check are refused by the change itself.
-          const checked = previous
-            ? yield* Effect.option(records.parseInput(objectKey, next, true))
-            : undefined
+        const trail =
+          previous && actor !== null && checked?._tag === 'Some'
+            ? auditTrail(
+                objectKey,
+                previous,
+                checked.value,
+                actorLabel(actor),
+                new Date(yield* Clock.currentTimeMillis),
+              )
+            : {}
 
-          const trail =
-            previous && actor !== null && checked?._tag === 'Some'
-              ? auditTrail(
-                  objectKey,
-                  previous,
-                  checked.value,
-                  actorLabel(actor),
-                  new Date(yield* Clock.currentTimeMillis),
-                )
-              : {}
+        const made = previous && (yield* records.changeRecord(objectKey, id, { ...next, ...trail }))
 
-          const made =
-            previous && (yield* records.changeRecord(objectKey, id, { ...next, ...trail }))
+        if (!previous || !made) {
+          return null
+        }
 
-          if (!previous || !made) {
-            return null
-          }
+        // Re-read so the result includes related records, like `previous` does.
+        const record = yield* records.getRecord(objectKey, id)
 
-          // Re-read so the result includes related records, like `previous` does.
-          const record = yield* records.getRecord(objectKey, id)
+        if (!record) {
+          return null
+        }
 
-          if (!record) {
-            return null
-          }
+        for (const change of describeChanges(objectKey, previous, record, made.links)) {
+          yield* records.addActivity({
+            objectKey,
+            recordId: id,
+            kind: 'change',
+            summary: change.summary,
+            field: change.field,
+            actor: actorLabel(actor),
+            actorId: actor?.id ?? null,
+          })
+        }
 
-          for (const change of describeChanges(objectKey, previous, record, made.links)) {
-            yield* records.addActivity({
-              objectKey,
-              recordId: id,
-              kind: 'change',
-              summary: change.summary,
-              field: change.field,
-              actor: actorLabel(actor),
-              actorId: actor?.id ?? null,
-            })
-          }
-
-          return { previous, record }
-        }),
-      )
-      .pipe(
-        Effect.catchTag(
-          'DatabaseError',
-          clashOr(objectKey, records.rowAfter(objectKey, next, id), id),
-        ),
+        return { previous, record }
+      }),
+    )
+    .pipe(
+      Effect.catchTag(
+        'DatabaseError',
+        clashOr(objectKey, records.rowAfter(objectKey, next, id), id),
       ),
-  )
+    )
 
   if (!changed) {
     return null
@@ -488,30 +435,16 @@ export const updateRecord = Effect.fn('service.updateRecord')(function* (
     hooks().afterUpdate?.({ objectKey, record, previous, actor }),
   )
 
-  yield* automationsAsServer(fireAutomations('updated', { objectKey, record, actor }, previous))
-  return member ? projectRecord(member, objectKey, record) : record
+  yield* fireAutomations('updated', { objectKey, record, actor }, previous)
+  return record
 })
 
 export const deleteRecord = Effect.fn('service.deleteRecord')(function* (
   objectKey: string,
   id: string,
-  named: Actor,
+  actor: Actor,
 ) {
-  const member = yield* CurrentPortal
-  // A portal member's delete is theirs, whoever the caller named.
-  const actor = member ? portalActor(member) : named
-
-  // A portal member deletes only what their portal says (`delete: true`), and only records in their
-  // reach to write: one out of it is not there.
-  if (member) {
-    yield* mustPortalDelete(member, objectKey)
-
-    if (!(yield* memberReaches(member, objectKey, id, 'write'))) {
-      return false
-    }
-  }
-
-  const record = yield* portalBookkeeping(records.getRecord(objectKey, id))
+  const record = yield* records.getRecord(objectKey, id)
 
   if (!record) {
     return false
@@ -523,16 +456,14 @@ export const deleteRecord = Effect.fn('service.deleteRecord')(function* (
   yield* fromHook('beforeDelete', () => hooks().beforeDelete?.({ objectKey, record, actor }))
   const store = yield* Store
 
-  // The record, its timeline and its folder's row go together. A member's is asked again once held.
-  const deleted = yield* portalBookkeeping(
-    store.transaction(records.deleteRecord(objectKey, id, member ? { member } : null)),
-  )
+  // The record, its timeline and its folder's row go together.
+  const deleted = yield* store.transaction(records.deleteRecord(objectKey, id))
 
   if (!deleted) {
     return false
   }
 
   yield* fromHook('afterDelete', () => hooks().afterDelete?.({ objectKey, record, actor }))
-  yield* automationsAsServer(fireAutomations('deleted', { objectKey, record, actor }))
+  yield* fireAutomations('deleted', { objectKey, record, actor })
   return true
 })
