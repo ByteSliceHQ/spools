@@ -382,13 +382,18 @@ export const Route = createFileRoute('/api/stock/$sku')({
 })
 ```
 
-| Handler         | Who it answers                                                                               |
-| --------------- | -------------------------------------------------------------------------------------------- |
-| `crmHandler`    | A server function, for signed-in teammates on the access list                                |
-| `apiRoute`      | An endpoint, for the same people. Anyone else gets 401                                       |
-| `cronRoute`     | A scheduled job with `CRON_SECRET`. Anyone else gets 401                                     |
-| `publicHandler` | A server function that answers anyone. Nothing staff-only belongs here                       |
-| `publicRoute`   | An endpoint that answers anyone, such as a webhook. Check its signature before anything else |
+| Handler         | Who it answers                                                                                                  |
+| --------------- | --------------------------------------------------------------------------------------------------------------- |
+| `crmHandler`    | A server function, for signed-in teammates on the access list                                                   |
+| `apiRoute`      | An endpoint, for the same people. Anyone else gets 401                                                          |
+| `cronRoute`     | A scheduled job with `CRON_SECRET`. Anyone else gets 401                                                        |
+| `publicHandler` | A server function that answers anyone. Nothing staff-only belongs here                                          |
+| `publicRoute`   | An endpoint that answers anyone, such as a webhook. Check its signature before anything else                    |
+| `portalRoute`   | An endpoint for a [portal](portals.md)'s members, who are not teammates: their own token, their portal's fields |
+
+`apiRoute` and `portalRoute` also run a write sent with an `Idempotency-Key` once
+([Portals](portals.md#idempotent-requests)): automatic in `portalRoute`, and with
+`{ idempotency: {} }` in `apiRoute`.
 
 Each checks who is asking before your code runs, hands it the person, stops when the browser goes
 away, and shows the page the message of an error you throw. A new Spool's `bun run lint` refuses a

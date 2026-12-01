@@ -31,6 +31,7 @@ bun run db:push   # with DATABASE_URL set: apply the schema to that database
 | `campaigns`        | no       | Durable email sequences. See [Campaigns](#campaigns).                                                                                                                                                               |
 | `guides`           | no       | Replace, turn off or add the short guides that show people around. See [Guides](guides.md#your-own-guides).                                                                                                         |
 | `assistant`        | no       | How the Ask page presents the assistant. See [The assistant's page](#the-assistants-page).                                                                                                                          |
+| `portals`          | no       | People who are not teammates (crews, clients, vendors) reaching the fields named here through a front end of yours. See [Portals](portals.md).                                                                      |
 
 ## Access
 
@@ -633,3 +634,12 @@ can do is not set here: that is its tools, in `swirls/assistant.swirls` (see
 | `name`        | What the assistant is called on the page: the box says "Ask <name>". Default `"Assistant"`, up to 40 characters.                                                                                                          |
 | `greeting`    | The line a new chat opens with. Default `"What can I help with?"`.                                                                                                                                                        |
 | `suggestions` | Up to six prompts offered under the box of a new chat. `label` is the button (up to 40 characters); `prompt` is what gets asked when it is pressed. Without any, the page writes four from the first object in `objects`. |
+
+## Portals
+
+`portals.<key>` lets people who are not teammates reach the fields it names through endpoints
+you write with `portalRoute`. Deny by default: an object or a field it doesn't name is not
+there for them. The keys (`label`, `members`, `role`, `objects` with `read`, `create`,
+`update`, `allowEncrypted` and `files`, and `limits`), what `crm:gen` checks, and the
+`PORTAL_<KEY>_ORIGINS` variable are in [Portals](portals.md#set-one-up). A portal's config
+never reaches the browser.

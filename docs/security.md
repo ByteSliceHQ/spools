@@ -15,6 +15,7 @@ These are the boundaries the code enforces:
 | Signed-in person **not** on the allowlist | Nothing in the CRM                                                                                                     | The boundary checks a _verified_ email against `access` in `crm.config.json`. An auth adapter hands over an address only when its provider has verified it |
 | CRM user                                  | Read and write every record, run actions, use the assistant                                                            | Every CRM server function and API route goes through the boundary (`crmHandler`, `apiRoute`); lint refuses one that doesn't                                |
 | Swirls (workflows, assistant tools)       | Call `/api/swirls/tools/*`                                                                                             | Bearer `SWIRLS_APP_TOKEN` (32+ chars, constant-time compare). Fails closed when unset                                                                      |
+| A portal member (not a teammate)          | Call the app's `portalRoute` endpoints, reaching the fields their portal names. See [Portals](#portals)                | A token from the portal's front end, their role and their roster record; then the store's portal guard                                                     |
 | A cron job                                | Run one pass of the mailbox sync, the sequences or the scheduled posts, or keep the server warm, through `/api/cron/*` | Bearer `CRON_SECRET` (16+ chars, constant-time compare). Fails closed when unset                                                                           |
 | The email provider                        | Report bounces and complaints to `/api/webhooks/email`                                                                 | The email adapter checks the signature (Resend: Svix, with `RESEND_WEBHOOK_SECRET`). Refused when no secret is set                                         |
 
@@ -308,6 +309,44 @@ refusal for it.
   from different ends against each other, a move of scope among them. A database
   adapter of your own inherits the guard; run the integration tests on it (`TEST_STORE`)
   before relying on it.
+
+## Portals
+
+A [portal](portals.md) lets people who are not teammates call endpoints you write, with their
+own sign-in token, through a front end of yours. What the code enforces:
+
+| A portal member                                                                                             | Enforced by                                                                                                                                                               |
+| ----------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Gets in only with a token issued to the portal's front end, holding its role, as one active roster record   | `portalRoute` (`runtime/boundary.ts`, `server/portals.ts`), before any of your code. Production with no `PORTAL_<KEY>_ORIGINS` refuses every request                      |
+| Reads only the fields the portal names, and only of the objects it names                                    | The store's portal guard (`store/portal.ts`), under every read: records.ts, your hooks through `@swirls/spools/extensions`, and Effect code that reaches the store itself |
+| Learns nothing about a field it doesn't read by asking around it                                            | The same guard refuses a condition, a sort, a search or a count on an unread field                                                                                        |
+| Writes only the `create` and `update` fields, deletes nothing                                               | `mustPortalWrite` (`server/portal-access.ts`), before any hook, and the guard under it                                                                                    |
+| Is named on the timeline as themself, never a teammate                                                      | `service.ts`: the actor of a member's change is `portal:<portal>:<member id>` whatever the code passes                                                                    |
+| Reaches no other table: timeline, tasks, notes, team, connected accounts, folders, actions                  | The guard, and `@swirls/spools/extensions` refusing every function but record reads and writes and the portal's file functions                                            |
+| Uploads only into the portal's folders of a record they read, and is handed a link only when your code asks | `server/portals.ts`, before the file store is asked anything                                                                                                              |
+| In a Spool with scopes: their own roster record's scope, or nothing scoped when the roster object is shared | `portalAccess`, under the scope guard as everyone else                                                                                                                    |
+| Is told a code and a status, never the database's or a refusal's words                                      | `portalRoute` answers `{ error }`, logs the rest                                                                                                                          |
+
+What to know:
+
+- **Your code decides what leaves.** The guard decides what your code can read. What your
+  route puts in its answer is yours: a value read inside `asSystem` (the one escape) goes to
+  the member if your code sends it.
+- **Hooks are handed whole records.** A change a member makes runs your hooks with the record as
+  it is, and hooks keep the member's reach for what they read through
+  `@swirls/spools/extensions`. Don't send a hook's arguments to the member.
+- **Encrypted fields** are refused in a portal's `read` unless `allowEncrypted` names them.
+- **Rate limits and the identity cache are per server instance** unless the Spool chooses
+  `storeRateLimits()`: N instances allow up to N times each limit, and someone whose role or
+  account is taken away keeps it on an instance for up to a minute. The roster record is read
+  on every request, so unlinking or deactivating a member takes effect at once, everywhere.
+- **The failed-check limit is per address**, and without `TRUST_PROXY` every request counts as
+  one address. A front end that calls from its own server is one address either way: the limit
+  then caps bad tokens coming through it as a whole.
+- **Two roster records with one login** are refused until one is changed; nothing in the
+  database stops it being saved.
+- **Idempotent answers** are kept a week, sealed by the vault when there is one. Without a vault
+  they are stored as they were sent.
 
 ## Things to know
 

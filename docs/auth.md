@@ -184,6 +184,25 @@ What a person holds is kept for a minute, as the access list is, so the provider
 on every click. Taking a scope away from someone takes effect within that minute. Switching
 the scope you work in is not kept: it applies to the next request.
 
+## Portals
+
+A [portal](portals.md)'s front end forwards each member's own sign-in token. Checking it is an
+optional capability of an auth adapter (`tokens` on the adapter, the `Tokens` port in
+`packages/spools/src/server/runtime/tokens.ts`): `verify(token, { authorizedParties })` says the
+user id it was issued to, or null, and never fails. A Spool with `portals` whose adapter has
+none refuses to start.
+
+| Adapter        | Tokens                                                                                                                                                                                                                        |
+| -------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `clerk()`      | A session token of the same Clerk instance, issued to one of the portal's origins (`azp`), checked with Clerk's `authenticateRequest` on a request that carries only the bearer header. `CLERK_JWT_KEY` lets it check offline |
+| `devAuth()`    | The tokens of `portalPeople: [{ id, name, email, token }]`, people the directory knows who are never on the team list. Origins are not checked                                                                                |
+| `betterAuth()` | None. Its session tokens are the session cookie's value, with no audience: a teammate's token from the CRM itself would count, and nothing ties one to a portal's front end. A Spool with portals can't use it yet            |
+
+The portal's `role` is read through your [roles](roles.md) source: with Clerk,
+`clerk({ roles: 'metadata' })` reads it from the person's public metadata, which only your
+secret key or Clerk's dashboard can write. A session cookie sent with a portal request counts
+for nothing.
+
 ## Your own
 
 An auth adapter has a server half (a directory of people, the session of a request, and
