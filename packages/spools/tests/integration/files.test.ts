@@ -19,6 +19,7 @@ import {
   shareRecordFolder,
   startUpload,
 } from '../../src/server/files'
+import { withObjectAccess } from '../../src/server/object-access'
 import * as records from '../../src/server/records'
 import { crmConfig } from '../../src/server/spool'
 import { FileUpload, RecordFolder } from '../../src/server/store/tables'
@@ -540,4 +541,22 @@ test('the store is told what it needs to hear about its caller, and a refusal is
   fake.state.minimumClient = '1.1.1'
   await installStandIns({ fetch: (url, init) => fake.handle(url, init) })
   await run(deleteFolder(made.id))
+})
+
+test("a record's files are not found for whoever role access keeps its object from, by search or by folder", async () => {
+  const company = await run(recordFolder('companies', companyId))
+  const inside = await run(createFolder(company.folderId, `Kept ${tag}`))
+  await upload(`Secret plan ${tag}.pdf`, inside.id)
+
+  // Kept from them: as the boundary sets it for a person whose roles deny companies.
+  const kept = withObjectAccess({ hidden: ['companies'], readOnly: [] })
+
+  expect(names((await run(searchFiles(`secret plan ${tag}`))).files)).toEqual([
+    `Secret plan ${tag}.pdf`,
+  ])
+
+  expect((await run(kept(searchFiles(`secret plan ${tag}`)))).files).toEqual([])
+
+  const opened = await run(Effect.flip(kept(listFolder(inside.id))))
+  expect(opened.message).toBe('Folder not found')
 })

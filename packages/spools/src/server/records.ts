@@ -13,8 +13,10 @@ import {
   ACTIVITY_KINDS,
   CONTACT_KINDS,
   cleanSort,
+  type Condition,
   type Filters,
   fieldOf,
+  resolveTarget,
   type Sort,
   SYSTEM_COLUMNS,
 } from '../crm/filters'
@@ -294,15 +296,63 @@ function whereColumns(
   return Effect.succeed(columns)
 }
 
+/**
+ * Whether a condition looks into an object kept from whoever asks
+ * (object-access.ts): a field of a related record of it (`source.path`), the
+ * records of it that point here (`~ledger.job`), or a relation or relations
+ * field that holds its records. Such a condition would say whether a record
+ * kept from them exists, or what it holds.
+ */
+function reachesHidden(
+  objectKey: string,
+  condition: Condition,
+  hidden: readonly string[],
+): boolean {
+  const target = resolveTarget(crmConfig().objects, objectKey, condition.field)
+
+  if (!target) {
+    return false
+  }
+
+  if (hidden.includes(target.objectKey)) {
+    return true
+  }
+
+  // "Has …" conditions look at the other object's records, through their own fields.
+  if ((condition.where ?? []).some((inner) => reachesHidden(target.objectKey, inner, hidden))) {
+    return true
+  }
+
+  const field = target.kind === 'field' ? target.field : undefined
+  return (field?.type === 'relation' || field?.type === 'relations') && hidden.includes(field.to)
+}
+
+/**
+ * Filters without the conditions that look into an object kept from whoever
+ * asks: for them there is no such condition, as there is no such object.
+ * Taking one out of a group widens that group, over records they may read.
+ */
+const withoutHidden = (
+  objectKey: string,
+  filters: Filters | undefined,
+  hidden: readonly string[],
+): Filters | undefined =>
+  filters && hidden.length > 0
+    ? filters.map((group) =>
+        group.filter((condition) => !reachesHidden(objectKey, condition, hidden)),
+      )
+    : filters
+
 /** A query's conditions and text search, as one condition. Shared by listing and counting. */
 function matches(
   objectKey: string,
   { q, filters, viewerId }: Pick<ListQuery, 'q' | 'filters' | 'viewerId'>,
+  hidden: readonly string[] = [],
 ): Predicate | undefined {
   const obj = getObject(objectKey)
 
   const parts = [
-    compileFilters(objectKey, filters, { userId: viewerId }),
+    compileFilters(objectKey, withoutHidden(objectKey, filters, hidden), { userId: viewerId }),
     matchingText(obj, searchableFields(obj), q),
   ].filter((p): p is Predicate => p !== undefined)
 
@@ -352,9 +402,17 @@ export const listRecords = Effect.fn('records.listRecords')(function* ({
   yield* mustSee(objectKey)
   const obj = getObject(objectKey)
   const columns = yield* whereColumns(obj, where)
+  const hidden = yield* hiddenObjects
 
   const order = cleanSort(crmConfig().objects, objectKey, sort).map(({ field, dir }): Order => {
     const def = fieldOf(obj, field)
+
+    // A relation to records kept from whoever asks sorts by their ids, which say nothing: by their
+    // titles the order would spell them out.
+    if (def?.type === 'relation' && hidden.includes(def.to)) {
+      return { by: `${field}Id`, dir, nulls: 'last' }
+    }
+
     // Empty values go last whichever way the column is sorted. A relation sorts by its record's title.
     return {
       by: def?.type === 'relation' ? [field, getObject(def.to).titleField] : field,
@@ -380,13 +438,13 @@ export const listRecords = Effect.fn('records.listRecords')(function* ({
 
   const rows = yield* store.find(objectTable(objectKey), {
     where: columns,
-    filter: matches(objectKey, { q, filters, viewerId }),
+    filter: matches(objectKey, { q, filters, viewerId }, hidden),
     // Without a list of fields, every column comes back. A scoped object's records always say
     // their scope: the page shows a record's edit controls by it (`writeReach`).
     select: own && [
       ...new Set(['id', 'createdAt', 'updatedAt', ...scopeColumn(objectKey), ...system, ...own]),
     ],
-    include: related(obj, relations, wanted, yield* hiddenObjects),
+    include: related(obj, relations, wanted, hidden),
     // The id settles ties, so paging never shows a record twice or skips one.
     order: [...order, asc('id')],
     limit: Math.min(limit, 500),
@@ -410,7 +468,7 @@ export const countMatching = Effect.fn('records.countMatching')(function* (
   const store = yield* Store
   return yield* store.count(objectTable(query.objectKey), {
     where,
-    filter: matches(query.objectKey, query),
+    filter: matches(query.objectKey, query, yield* hiddenObjects),
   })
 })
 

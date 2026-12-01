@@ -23,7 +23,7 @@ import { roleHome } from '../crm/roles'
 import { fieldPath } from '../crm/sequences'
 import { textToHtml } from './email'
 import { sendFromMailbox } from './mailbox'
-import { canSee, mustSee, seen } from './object-access'
+import { canSee, mustSee, outsideHidden, seen } from './object-access'
 import {
   addActivity,
   countMatching,
@@ -513,8 +513,14 @@ export const activityReport = Effect.fn('workspace.activityReport')(function* (
   range: DateRange,
   users: { id: string; name: string }[],
 ) {
-  const within = (column: string) => and(gte(column, range.from), lt(column, range.to))
   const store = yield* Store
+  // Work on records kept from whoever asks is not counted for them (object-access.ts).
+  const outside = yield* outsideHidden()
+
+  const within = (column: string) =>
+    outside
+      ? and(gte(column, range.from), lt(column, range.to), outside)
+      : and(gte(column, range.from), lt(column, range.to))
 
   const [activities, tasks, notes] = yield* Effect.all(
     [

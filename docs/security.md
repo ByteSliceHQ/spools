@@ -60,14 +60,23 @@ the data layer checks it on every read and write:
   found to it. Keep internal objects there.
 - **The app's own code is not narrowed.** A hook, a handler or a script runs with nothing kept
   from it, and so do the config's automations (they run after a change was let through).
-- **Filters don't look through a denied object.** A list of an object the person may read can
-  still be filtered by a condition on a related record of a denied object
-  (`source.path contains ...`), which says whether such a record exists. It never shows the
-  related record.
-- **Aggregates count.** The team activity report counts logged calls and emails on every
-  record, a denied object's included, without naming them.
-- **The Files page searches every file.** A denied record's folder can't be opened, but the
-  file search on the Files page finds file names in it.
+- **The app's own staff routes are the app's.** Promise code an `apiRoute` or handler runs
+  (`@swirls/spools/extensions`) is app code, not narrowed by the caller's roles. The
+  framework's own server functions and routes are.
+- **A portal member holds no role.** Their reach is their portal's allowlist
+  ([Portals](portals.md)), and role access, `access.default` included, is never applied to
+  them. `assistant.deny` and a portal's allowlist are independent of each other.
+
+Three ways that would otherwise have reached a denied object are closed:
+
+- **Filters and sorts.** A condition that looks into a denied object (a field of a related
+  record of it, `source.path contains ...`; the records of it that point here, `~ledger.job`;
+  a relation or relations field holding its records) is not there for the person: their list
+  is what it is without it. A sort by a relation to one is by the related record's id.
+- **The team activity report** counts no call, email, meeting, task or note on a denied
+  object's records.
+- **File search** finds no file in a denied record's folder or below it, as the folder itself
+  can't be opened.
 
 ## Record scopes
 

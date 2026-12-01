@@ -319,3 +319,80 @@ describe('the tool API', () => {
     expect(got).toMatchObject({ ok: true })
   })
 })
+
+describe('what used to reach a denied object some other way', () => {
+  const unfiltered = async (user: typeof office, objectKey: string) =>
+    (await as(user)(records.listRecords({ objectKey, limit: 500 }))).map((r) => r.id).toSorted()
+
+  test('a filter through a relation, back from it, or at a relations field is not there for them', async () => {
+    const plain = (
+      await run(service.createRecord('messages', { body: 'No ledger', jobId: job }, office))
+    ).id
+
+    const throughRelation = [[{ field: 'source.path', op: 'contains' as const, value: 'smith' }]]
+    const atLinks = [[{ field: 'entries', op: 'anyOf' as const, value: [entry] }]]
+    const back = [[{ field: '~ledger.job', op: 'has' as const }]]
+
+    // The office sees what the conditions pick out.
+    const officeRows = await as(office)(
+      records.listRecords({ objectKey: 'messages', filters: throughRelation }),
+    )
+
+    expect(officeRows.map((r) => r.id)).toEqual([message])
+
+    // For the designer there are no such conditions: the list is what it is without them.
+    for (const filters of [throughRelation, atLinks]) {
+      const rows = await as(designer)(
+        records.listRecords({ objectKey: 'messages', filters, limit: 500 }),
+      )
+
+      expect(rows.map((r) => r.id).toSorted()).toEqual(await unfiltered(designer, 'messages'))
+      expect(rows.map((r) => r.id)).toContain(plain)
+
+      const count = await as(designer)(records.countMatching({ objectKey: 'messages', filters }))
+      expect(count).toBe(rows.length)
+    }
+
+    const jobs = await as(designer)(
+      records.listRecords({ objectKey: 'jobs', filters: back, limit: 500 }),
+    )
+
+    expect(jobs.map((r) => r.id).toSorted()).toEqual(await unfiltered(designer, 'jobs'))
+  })
+
+  test('a sort by a relation to it is by id, never by its titles', async () => {
+    const sorted = await as(designer)(
+      records.listRecords({
+        objectKey: 'messages',
+        sort: { field: 'source', dir: 'asc' },
+        limit: 500,
+      }),
+    )
+
+    expect(JSON.stringify(sorted)).not.toContain('smith-ledger')
+    expect(sorted.length).toBe((await unfiltered(designer, 'messages')).length)
+  })
+
+  test('the team activity report counts no work on its records', async () => {
+    await run(
+      records.addActivity({
+        objectKey: 'ledger',
+        recordId: entry,
+        kind: 'call',
+        summary: 'called about the ledger',
+        actorId: office.id,
+        occurredAt: new Date(),
+      }),
+    )
+
+    const range = { from: new Date(Date.now() - 3_600_000), to: new Date(Date.now() + 3_600_000) }
+    const people = [{ id: office.id, name: office.name }]
+
+    const calls = (report: { rows: { id: string; calls: number }[] }) =>
+      report.rows.find((row) => row.id === office.id)?.calls ?? 0
+
+    const forOffice = calls(await as(office)(workspace.activityReport(range, people)))
+    const forDesigner = calls(await as(designer)(workspace.activityReport(range, people)))
+    expect(forOffice).toBe(forDesigner + 1)
+  })
+})

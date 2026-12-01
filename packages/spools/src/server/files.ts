@@ -459,6 +459,32 @@ const describeRecord = Effect.fn('files.describeRecord')(function* (ref: RecordR
   }
 })
 
+/**
+ * Whether a folder is a record's folder, or inside one, whose object role
+ * access keeps from whoever asks (object-access.ts). The record folders are
+ * found by the folder and the folders on the way to it. False at once when
+ * nothing is kept from them.
+ */
+const inHiddenRecordFolder = Effect.fn('files.inHiddenRecordFolder')(function* (
+  folderId: string | null,
+) {
+  const hidden = yield* hiddenObjects
+
+  if (hidden.length === 0 || folderId === null) {
+    return false
+  }
+
+  const db = yield* Store
+  const ids = [folderId, ...(yield* trailTo(folderId)).map((crumb) => crumb.id)]
+
+  const theirs = yield* db.find(RecordFolder, {
+    filter: oneOf('folderId', ids),
+    select: ['objectKey'],
+  })
+
+  return theirs.some((row) => hidden.includes(row.objectKey))
+})
+
 /** What is in a folder (`null` for the store's top level): its folders, then its files, by name. */
 export const listFolder = Effect.fn('files.listFolder')(function* (folderId: string | null) {
   const files = yield* FileStore
@@ -469,19 +495,8 @@ export const listFolder = Effect.fn('files.listFolder')(function* (folderId: str
   yield* folderInReach(folderId, 'read')
 
   // A record's folder, and every folder inside it, is not there for whoever may not see its object.
-  const hidden = yield* hiddenObjects
-
-  if (hidden.length > 0 && folderId) {
-    const ids = [folderId, ...(yield* trailTo(folderId)).map((crumb) => crumb.id)]
-
-    const theirs = yield* db.find(RecordFolder, {
-      filter: oneOf('folderId', ids),
-      select: ['objectKey'],
-    })
-
-    if (theirs.some((row) => hidden.includes(row.objectKey))) {
-      return yield* new NotFound({ what: 'Folder' })
-    }
+  if (yield* inHiddenRecordFolder(folderId)) {
+    return yield* new NotFound({ what: 'Folder' })
   }
 
   if (folderId === null) {
@@ -601,6 +616,13 @@ export const searchFiles = Effect.fn('files.searchFiles')(function* (q: string) 
         Effect.catchTag('FilesError', () => Effect.succeed(false)),
       ),
     )
+  }
+
+  // Nor are the files of a record whose object whoever asks may not see, in its folder or below it.
+  for (const [folderId, reaches] of reachable) {
+    if (reaches && (yield* inHiddenRecordFolder(folderId))) {
+      reachable.set(folderId, false)
+    }
   }
 
   const reached = found.files.filter((f) => reachable.get(f.folderId) === true)
