@@ -1,13 +1,15 @@
 # Roles
 
 A role is what someone does in the business: sells, designs, runs the office. In
-Spools a role decides what the CRM puts in front of them. It changes what **Home** and
-the **sidebar** show (and the tiles on Home, which follow the sidebar), and nothing else.
+Spools a role decides what the CRM puts in front of them: what **Home** and the
+**sidebar** show (and the tiles on Home, which follow the sidebar). With [`access`](#access)
+it also decides which objects they may open and change, and the server enforces that.
 
-A role is not access control. Someone whose sidebar leaves purchase orders out can still
-open them from search or a link, and every record can be read and changed by the same
-people as before. To keep groups of people to their own records, use
-[record scopes](security.md#record-scopes).
+The two are different things. `hide` only tidies the sidebar: someone whose sidebar leaves
+purchase orders out can still open them from search or a link. `access` is enforced on every
+read and write: an object a role is denied is not there for its holders, by any path. Roles
+keep **kinds of record** apart; to keep **groups of people** (branches, regions) to their own
+records, use [record scopes](security.md#record-scopes). Both can be on, and the stricter wins.
 
 ## Defining roles
 
@@ -44,6 +46,7 @@ Roles are in `crm.config.json`. Without the `roles` key there are none, and no T
 | `home.pipeline`       | no       | This role's part of [`home.pipeline`](configuration.md#home), or `false` to leave the pipeline off its Home.             |
 | `home.pipeline.owner` | no       | Which of the pipeline's owner fields make a record this role's: one field or a list. Without it, every one of them does. |
 | `home.pipeline.team`  | no       | `true` shows this role everyone's records, under "Team pipeline".                                                        |
+| `access`              | no       | What the role may reach: `{ "deny": [objects], "readOnly": true or [objects] }`. See [Access](#access).                  |
 
 With a pipeline whose `owner` is `["owner", "designer"]`, a salesperson's pipeline is the
 deals they own, a designer's is the deals they design, and management sees the team's.
@@ -62,6 +65,45 @@ Someone can hold more than one role, and gets what any of them is given:
 
 Someone with no role sees Home and the sidebar as the config has them, as everyone did
 before roles.
+
+## Access
+
+```json
+"roles": {
+  "office": { "label": "Office" },
+  "designer": {
+    "label": "Designer",
+    "access": { "deny": ["ledger"], "readOnly": ["jobs", "visits"] }
+  },
+  "viewer": { "label": "Look only", "access": { "deny": ["ledger"], "readOnly": true } }
+},
+"access": {
+  "allowedDomains": ["example.com"],
+  "default": { "readOnly": true }
+}
+```
+
+- `deny`: objects whose records the role's holders never read or change. To them the records
+  are not found, everywhere: lists, record pages, search, relation pickers and titles, saved
+  views, the timeline, tasks and notes, reports, exports, imports, files and actions. A
+  relation to one shows no title.
+- `readOnly`: `true` for every object, or a list. Its holders read the records and change none
+  of them; the page doesn't offer the controls, and the server refuses in words.
+- A role without `access` allows everything.
+
+Someone with several roles gets what **any** of them allows: an object is hidden from them
+only when every role they hold denies it, and read-only only when none of their roles may
+change it. A designer who is also in the office edits everything.
+
+**Someone who holds no role** reaches everything, as before roles, unless `access.default`
+says otherwise. With `"default": { "readOnly": true }` a new teammate looks until an admin gives
+them a role. A config with no `roles` at all and an `access.default` applies it to everyone.
+
+The Team page shows what each role may do with each object. The
+[security page](security.md#role-access) says exactly what role access keeps apart and what it
+doesn't. Notably, the assistant's tool calls can't say which person they are for, so roles
+don't narrow the assistant: `assistant.deny`
+([configuration](configuration.md#the-assistants-page)) keeps objects from it.
 
 ## Where roles come from
 

@@ -30,7 +30,8 @@ bun run db:push   # with DATABASE_URL set: apply the schema to that database
 | `app.sendingHours` | no       | The hours a sequence's later emails may go out in, on the clock of `app.timezone`: `{ "from": "08:00", "to": "18:00" }`, weekdays only unless `"weekdaysOnly": false`. See [Campaigns](campaigns.md#sending-hours). |
 | `campaigns`        | no       | Durable email sequences. See [Campaigns](#campaigns).                                                                                                                                                               |
 | `guides`           | no       | Replace, turn off or add the short guides that show people around. See [Guides](guides.md#your-own-guides).                                                                                                         |
-| `assistant`        | no       | How the Ask page presents the assistant. See [The assistant's page](#the-assistants-page).                                                                                                                          |
+| `assistant`        | no       | How the Ask page presents the assistant, and the objects the tool API never reaches (`deny`). See [The assistant's page](#the-assistants-page).                                                                     |
+| `live`             | no       | How often list, board and record pages check for changes and refresh themselves: `{ "seconds": 20 }`. Without it they don't. See [Live updates](#live-updates).                                                     |
 
 ## Access
 
@@ -49,6 +50,10 @@ Restrictions) so strangers can't create accounts at all.
 
 `"admins": ["pat@acme.com"]` names the people who give everyone their [role](roles.md)
 on the Team page. Each must be let in by the lists above.
+
+`"default": { "deny": [...], "readOnly": [...] }` is what someone who holds no role may
+reach, when roles say what people may reach ([Roles: access](roles.md#access)). Without it,
+someone with no role reaches everything, as before roles.
 
 ## Scopes
 
@@ -138,6 +143,10 @@ database). `companies` becomes the `Company` model and the `companies` table.
 | `fields`               | yes      | See [Fields](#fields).                                                                                                                                                                                                                                                                                 |
 | `views`                | yes      | At least one. See [Views](#views).                                                                                                                                                                                                                                                                     |
 | `actions`              | no       | Buttons on the record page. See [Actions](#actions).                                                                                                                                                                                                                                                   |
+| `unique`               | no       | Sets of fields no two records may share, optionally among the records a condition picks out. See [Record rules](#record-rules).                                                                                                                                                                        |
+| `lock`                 | no       | `{ "when": <condition>, "except": [fields] }`: once a record meets the condition, nothing but the excepted fields changes. See [Record rules](#record-rules).                                                                                                                                          |
+| `appendOnly`           | no       | `true`: records are added and deleted, never changed. See [Record rules](#record-rules).                                                                                                                                                                                                               |
+| `signals`              | no       | `{ "also": [relation fields] }`: a change to a record also refreshes the pages of the records these relations point at. See [Live updates](#live-updates).                                                                                                                                             |
 | `files`                | no       | Give each of this object's records a folder in the file store and a Files tab. `{ "folders": ["Drawings", "Proposal"] }` names folders made inside each record's folder; `"under": "<relation field>"` nests a record's folder inside the related record's. See [Files](files.md#a-folder-per-record). |
 
 Reserved object keys: `assistant`, `settings`, `new`, `tasks`, `notes`, `reports`, `workflows`, `integrations`, `files`, `api`, `crm`, `unsubscribe`. Every object also gets
@@ -156,6 +165,10 @@ Common options for every field:
 | `required`    | Not-null column and a required input.                                                                                                                           |
 | `searchable`  | Found by [search](search-and-filters.md#search): Cmd+K, the box on every list, and relation pickers. Text-like fields only. The title field is always searched. |
 | `encrypted`   | Field-level encryption intent. See [Encryption](#encryption).                                                                                                   |
+| `immutable`   | Set when the record is made, refused afterwards, whoever asks. See [Record rules](#record-rules).                                                               |
+| `readonly`    | Written only by the server's own code: not offered in forms, imports or to the assistant. See [Record rules](#record-rules).                                    |
+| `audit`       | `{ "note": "<text field>" }`: each change a person makes adds who, when, before and after to that field. See [Record rules](#record-rules).                     |
+| `untrusted`   | Text people outside the team write. The assistant is handed it marked as data, not instructions. See [Record rules](#record-rules).                             |
 
 | Type                                        | Stored as              | Extra options                                                                                                                          |
 | ------------------------------------------- | ---------------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
@@ -346,6 +359,98 @@ index the browser searches, apart from a record's title.
 > fields are currently stored as **plaintext**. `crm:gen` prints a warning for each
 > one. Keep the markers: once support lands, the generator will emit encrypted
 > column types and no config change will be needed.
+
+## Record rules
+
+Guarantees about an object's records that hold however a record is written: the CRM's
+forms and inline edits, server functions, the assistant and workflows (the tool API), CSV
+imports, and your own code (`@swirls/spools/extensions`, or `records.ts` directly). The data
+layer enforces them (`packages/spools/src/server/records.ts`, `record-rules.ts`), the
+database keeps uniqueness, and the pages leave out the inputs a rule refuses.
+
+```json
+"visits": {
+  "fields": {
+    "member": { "type": "text", "required": true, "immutable": true },
+    "job": { "type": "relation", "to": "jobs", "immutable": true },
+    "checkedOutAt": { "type": "datetime" },
+    "hours": { "type": "number", "audit": { "note": "timeNote" } },
+    "timeNote": { "type": "longtext", "readonly": true },
+    "crewNote": { "type": "longtext", "untrusted": true }
+  },
+  "unique": [
+    {
+      "name": "oneOpenVisit",
+      "fields": ["member", "job"],
+      "where": { "field": "checkedOutAt", "empty": true },
+      "message": "This person already has an open visit on this job."
+    }
+  ]
+},
+"closeouts": {
+  "lock": { "when": { "field": "status", "equals": "submitted" }, "except": ["reviewed"] }
+},
+"messages": { "appendOnly": true }
+```
+
+**Conditions** (`where`, `lock.when`) are a small, closed language: one condition or a list
+of up to five that must all hold. `{ "field": "status", "equals": "submitted" }` compares a
+text, select, number, yes/no, relation (by the related record's id) or teammate field with a
+value. `{ "field": "checkedOutAt", "empty": true }` (or `false`) asks whether any field is
+empty. An encrypted field can't be named.
+
+| Key          | On     | What it does                                                                                                                                                                                                                                                                                                                                |
+| ------------ | ------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `unique`     | object | Up to ten rules, each `{ "fields": [...], "where"?, "name"?, "message"? }`. No two records that meet `where` share the values of `fields`. An empty value never clashes. A write that would break one fails with a `Conflict` naming the rule (`name`, or the fields joined by `+`) and saying `message`, or a sentence made from the rule. |
+| `lock`       | object | `{ "when", "except"?, "message"? }`. Once a record meets `when`, a change to any field but those in `except` is refused. The change that makes the record meet it is allowed. The record can still be deleted.                                                                                                                              |
+| `appendOnly` | object | Records are created and deleted, never changed.                                                                                                                                                                                                                                                                                             |
+| `immutable`  | field  | The value the record was made with stays. Sending the value it already holds is no change, so a form that sends every field back is not refused. On a `relations` field, its links stay as made.                                                                                                                                            |
+| `readonly`   | field  | Only the server's own code writes it (below). Not shown in forms, not matched by CSV import, marked `readonly` for the assistant.                                                                                                                                                                                                           |
+| `audit.note` | field  | Each change a person (or the assistant) makes to the field adds a line to the named `text` or `longtext` field of the same record, in the same write: `2026-12-01 09:30 Pat Office changed Hours: 4 → 5.5`. The trail keeps its newest 20,000 characters. Make the note field `readonly` so nobody edits the trail by hand.                 |
+| `untrusted`  | field  | The tool API hands its values to the assistant wrapped, `{ "untrusted": true, "text": "..." }`, so the model reads them as data. Search and everything else are unchanged.                                                                                                                                                                  |
+
+**Who the server is.** A `readonly` field is refused when whoever a write is put down to is a
+person: a teammate, the assistant (`Assistant`), a CSV import. The server's own code may set
+it in three ways:
+
+- a `beforeCreate` or `beforeUpdate` hook returns it (a hook's values are the app's own, and
+  are not checked for it);
+- your code writes as nobody: `createRecord(objectKey, values, null)` or
+  `updateRecord(objectKey, id, values, null)` from `@swirls/spools/extensions` (the timeline
+  shows "Website"; inside `asSystem(...)` when the Spool has record scopes);
+- your code calls the data layer, `records.createRecord` or `records.updateRecord`, which runs
+  no hooks and writes no timeline.
+
+`immutable`, `lock`, `appendOnly` and `unique` hold for the server's own writes too. An
+`audit` trail is written only for a person's change.
+
+**Uniqueness and the database.** Each rule is a unique index (partial, when it has `where`) in
+every database: PGlite makes it from the config as it starts, and Prisma's schema has it as
+``@@index([...], unique: true, where: sql`...`)``, which `db:push` and `db:plan` apply to
+Postgres. The data layer looks for a clash first and says it as a `Conflict`; two writes that
+race past that are told apart by the index, and the one it refuses is said the same way, never
+as the database's own error. A clash is looked for as the server: a record out of the writer's
+[record scope](security.md#record-scopes) clashes too, and is never named. Before adding a rule
+to an object that has records, see [Database: uniqueness rules](database.md#uniqueness-rules).
+
+## Live updates
+
+```json
+"live": { "seconds": 20 }
+```
+
+List, board and record pages ask every `seconds` (5 to 3600) whether what they show has
+changed, and reload only when it has: one small request each time. They ask only while the
+page is visible, and at once when it is shown again; less often (down to a quarter as often)
+while nothing changes; and never reload while a field has the focus or a dialog is open: the
+change waits for the next ask. Leave `live` out and pages don't ask.
+
+A list or board refreshes when any record of its object changes; a record page when the
+record, its timeline, tasks or notes change. `signals.also` on an object names relation fields
+whose records hear of its changes too: with `"signals": { "also": ["job"] }` on visits, a job's
+page refreshes when one of its visits changes. The marks are kept in the `change_signals`
+table, and code of your own can read them with `changedSince(keys, token)` from
+`@swirls/spools/server/signals` (a key is an object key, or `<object>:<record id>`).
 
 ## Views
 
@@ -628,8 +733,9 @@ can do is not set here: that is its tools, in `swirls/assistant.swirls` (see
 }
 ```
 
-| Key           | Description                                                                                                                                                                                                               |
-| ------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `name`        | What the assistant is called on the page: the box says "Ask <name>". Default `"Assistant"`, up to 40 characters.                                                                                                          |
-| `greeting`    | The line a new chat opens with. Default `"What can I help with?"`.                                                                                                                                                        |
-| `suggestions` | Up to six prompts offered under the box of a new chat. `label` is the button (up to 40 characters); `prompt` is what gets asked when it is pressed. Without any, the page writes four from the first object in `objects`. |
+| Key           | Description                                                                                                                                                                                                                                                                       |
+| ------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `name`        | What the assistant is called on the page: the box says "Ask <name>". Default `"Assistant"`, up to 40 characters.                                                                                                                                                                  |
+| `greeting`    | The line a new chat opens with. Default `"What can I help with?"`.                                                                                                                                                                                                                |
+| `deny`        | Objects the tool API (the assistant, and workflows calling back) never reads or writes: their records are "not found" to it, and a relation to one carries no title. A tool call can't say which person it acts for, so [role access](roles.md#access) can't narrow it; this can. |
+| `suggestions` | Up to six prompts offered under the box of a new chat. `label` is the button (up to 40 characters); `prompt` is what gets asked when it is pressed. Without any, the page writes four from the first object in `objects`.                                                         |

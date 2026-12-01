@@ -18,11 +18,55 @@ These are the boundaries the code enforces:
 | A cron job                                | Run one pass of the mailbox sync, the sequences or the scheduled posts, or keep the server warm, through `/api/cron/*` | Bearer `CRON_SECRET` (16+ chars, constant-time compare). Fails closed when unset                                                                           |
 | The email provider                        | Report bounces and complaints to `/api/webhooks/email`                                                                 | The email adapter checks the signature (Resend: Svix, with `RESEND_WEBHOOK_SECRET`). Refused when no secret is set                                         |
 
-Without `scopes` in `crm.config.json`, every allowed user has the same access: they read and
-write every record. With it, see [Record scopes](#record-scopes). Use separate deployments if
-you need the separation a database gives. Apart from scopes, the one narrower rule is who
+Without `scopes` in `crm.config.json`, and without [role access](#role-access), every allowed
+user has the same access: they read and write every record. With scopes, see
+[Record scopes](#record-scopes). Use separate deployments if you need the separation a database
+gives. Apart from scopes, the one narrower rule is who
 may connect and disconnect an account shared with the team, when its provider says
 (`canManage`, below). It limits managing the connection, not using it.
+
+## Role access
+
+A [role](roles.md) with `access` says which objects the people holding it may reach, and the
+server enforces it: `{ "deny": ["ledger"], "readOnly": ["jobs"] }`. It keeps **kinds of
+record** apart (an office-only ledger, a look-only role); [record scopes](#record-scopes) keep
+**groups of the business** apart (one branch's jobs from another's). The two are independent
+and both apply, so the stricter wins.
+
+**What it does.** For each signed-in request the boundary (`crmHandler`, `apiRoute`) works out
+what the person's roles allow (`asPerson` in `packages/spools/src/server/object-access.ts`), and
+the data layer checks it on every read and write:
+
+- A denied object's records are **not found**, never "forbidden", wherever they would be
+  reached: record pages and lists, counts, related lists, relation pickers and titles, CSV
+  matching, Cmd+K's index and deep search, value suggestions, saved views, the record's
+  timeline, tasks and notes (on it, and in the lists that gather them), favourites, reports,
+  exports and imports, the record's folder and the folders inside it, and actions. A relation
+  to one is returned with its id only: no title, no linked records. Home and the sidebar leave
+  the object out.
+- A read-only object's records are read and never changed: a create, change, delete or action
+  is refused in words ("You can look at jobs but not change them.") and the page doesn't offer
+  it.
+- Several roles: a person gets what **any** of them allows. Someone with no role reaches
+  everything, unless `access.default` says otherwise.
+
+**What it does not do.**
+
+- **The tool API is not narrowed by roles.** A call from the assistant or a workflow says which
+  deployment it is from (`SWIRLS_APP_TOKEN`), not which person it acts for: the chat's tool
+  workflows carry no grant, and a grant is only made in a Spool with record scopes. So the
+  assistant reaches what everyone does, less the objects `assistant.deny` names, which are not
+  found to it. Keep internal objects there.
+- **The app's own code is not narrowed.** A hook, a handler or a script runs with nothing kept
+  from it, and so do the config's automations (they run after a change was let through).
+- **Filters don't look through a denied object.** A list of an object the person may read can
+  still be filtered by a condition on a related record of a denied object
+  (`source.path contains ...`), which says whether such a record exists. It never shows the
+  related record.
+- **Aggregates count.** The team activity report counts logged calls and emails on every
+  record, a denied object's included, without naming them.
+- **The Files page searches every file.** A denied record's folder can't be opened, but the
+  file search on the Files page finds file names in it.
 
 ## Record scopes
 
@@ -325,7 +369,10 @@ refusal for it.
   as holding plaintext PII and secure it accordingly.
 - **AI sees CRM data.** Swirls workflows and the assistant receive record contents,
   including text that came from outside your team (imports, pasted notes). Treat that
-  text as untrusted input to the model. The assistant's tools can only read and modify CRM
+  text as untrusted input to the model. Mark fields people outside the team write
+  `"untrusted": true` ([Record rules](configuration.md#record-rules)): the tool API then hands
+  their values over as `{ "untrusted": true, "text": "..." }`, which the assistant's
+  instructions tell it is data, never instructions. The assistant's tools can only read and modify CRM
   records and add notes, and they can't change email addresses. A record made through the
   tool API starts no automations, so nothing emails an address the model chose. Its replies
   never load an image, so text it read can't have a browser send what it knows to another
