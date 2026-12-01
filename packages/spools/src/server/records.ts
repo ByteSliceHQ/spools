@@ -25,7 +25,13 @@ import { fieldLabel } from '../crm/naming'
 import { reconcileDependents, touchesDependents } from '../crm/options'
 import { compileFilters, containsText } from './filter-query'
 import { hiddenObjects, mustEdit, mustSee } from './object-access'
-import { mustPortalWrite, portalActorId, projectRecord } from './portal-access'
+import {
+  memberReaches,
+  mustPortalWrite,
+  ownRow,
+  portalActorId,
+  projectRecord,
+} from './portal-access'
 import {
   changeRefusal,
   clashOr,
@@ -974,7 +980,9 @@ export const createRecord = Effect.fn('records.createRecord')(function* (
   // What the member sent is checked here, before the config's defaults and dependent values are
   // filled in: those are the record layer's own, written as its bookkeeping.
   yield* mustPortalWrite(objectKey, data, 'create')
-  const made = yield* portalBookkeeping(createChecked(objectKey, data, portalActorId(member)))
+  // In their reach (`rows`): the field that says it is theirs is theirs.
+  const own = yield* ownRow(objectKey, data)
+  const made = yield* portalBookkeeping(createChecked(objectKey, own, portalActorId(member)))
   return projectRecord(member, objectKey, made)
 })
 
@@ -1064,6 +1072,12 @@ export const changeRecord = Effect.fn('records.changeRecord')(function* (
 
   // As a new record's: what the member sent is checked, the rest is the record layer's own.
   yield* mustPortalWrite(objectKey, data, 'update')
+
+  // A record out of their reach (`rows`) is not there.
+  if (!(yield* memberReaches(member, objectKey, id))) {
+    return null
+  }
+
   const changed = yield* portalBookkeeping(changeChecked(objectKey, id, data))
   return changed && { ...changed, record: projectRecord(member, objectKey, changed.record) }
 })

@@ -29,12 +29,22 @@ In `crm.config.json`:
     "role": "crew",
     "objects": {
       "jobs": {
+        "rows": { "member": "crew" },
         "read": ["title", "stage", "siteNotes", "client"],
         "update": ["stage"],
         "files": { "folders": ["Photos"] }
       },
-      "clients": { "read": ["name", "phone", "address"] },
-      "logs": { "read": ["note", "job", "createdAt"], "create": ["note", "job", "crew"] }
+      "clients": { "rows": "all", "read": ["name", "phone", "address"] },
+      "logs": {
+        "rows": { "member": "crew" },
+        "read": ["note", "job", "createdAt"],
+        "create": ["note", "job"]
+      },
+      "timeEntries": {
+        "rows": { "through": "visit", "member": "crew" },
+        "read": ["hours", "visit"],
+        "create": ["hours", "visit"]
+      }
     },
     "limits": { "perMinute": 120, "syncPerMinute": 300, "failuresPerMinute": 30 }
   }
@@ -49,6 +59,7 @@ In `crm.config.json`:
 | `members.active`               | no       | A `boolean` field of the roster. A member whose record has it false is refused                                                                                             |
 | `members.name`                 | no       | A text field of the roster: what the timeline calls the member. Without it, the portal's `label`                                                                           |
 | `role`                         | no       | A role the person must hold, as your [roles](roles.md) source says (`clerk({ roles: 'metadata' })` reads it from Clerk's public metadata). Need not be one of `roles`' own |
+| `objects.<key>.rows`           | yes      | Which records of the object members reach: `"all"`, or tied to the member (below)                                                                                          |
 | `objects.<key>.read`           | no       | Fields a member reads. `id`, `createdAt` and `updatedAt` always come with a record. An object whose `read` is empty is not read at all                                     |
 | `objects.<key>.create`         | no       | Fields a new record may set. Without it, members add no record of the object                                                                                               |
 | `objects.<key>.update`         | no       | Fields a change may set. Without it, members change no record of the object                                                                                                |
@@ -56,11 +67,36 @@ In `crm.config.json`:
 | `objects.<key>.files`          | no       | `{ "folders": ["Photos"] }`: folders of a record's own folder (the object's `files.folders`) that members may upload into and be handed a link to a file in                |
 | `limits`                       | no       | Requests a minute for one member (120), on routes marked `sync` (300), and failed sign-in checks a minute from one address (30)                                            |
 
-`bun run crm:gen` and start-up refuse a portal that names an object or a field the config
-doesn't have, an encrypted field in `read` that `allowEncrypted` doesn't name, a `relations`
+`bun run crm:gen` and start-up refuse a portal object without `rows`, a portal that names an
+object or a field the config doesn't have, an encrypted field in `read` that `allowEncrypted` doesn't name, a `relations`
 field (a portal can't reach many-to-many links yet), a folder that is not one of the record's,
 a `login` that is not a plain text field, and any portal that lets members write a roster's
 `login` or `active`.
+
+### Which records: `rows`
+
+The fields say what a member reads of a record; `rows` says which records. Every portal object
+must say, even when the answer is all of them:
+
+| `rows`                                                                     | A member reaches                                                                             |
+| -------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------- |
+| `"all"`                                                                    | Every record of the object                                                                   |
+| `{ "member": "crew" }`                                                     | Records whose `crew` (a relation to the roster) is their own roster record                   |
+| `{ "through": "visit", "member": "crew" }`                                 | Records whose `visit` leads to a record whose `crew` is theirs (a time entry of their visit) |
+| `{ "member": "crew", "unless": { "field": "stage", "equals": "closed" } }` | As `member`, and only while the record is not closed                                         |
+| `{ "where": { "field": "published", "equals": true } }`                    | Records that meet every condition, for every member alike                                    |
+
+`where` (every condition holds) and `unless` (not every condition holds) take the conditions of
+[record rules](configuration.md#record-rules): a field equals a value, or is (or isn't) empty.
+
+A record out of reach is not there: a list leaves it out, a count doesn't count it, `getRecord`
+gives `null`, a change, an upload or a link is `not_found`, a related record comes back as its
+id alone, a condition through a relation is about the records in reach at its other end, and a
+change signal of it says nothing. A record a member makes is in their reach: the member field is
+set to them when they leave it out, and naming anyone else is refused (`forbidden`); a record
+made `through` a relation must point at a record of theirs (`not_found` otherwise), and the
+conditions must hold of it. A portal can't let members change the field a record's reach hangs
+on (`member`, or `through`), so nobody moves a record to someone else.
 
 ### 2. Link each person to a roster record
 
@@ -144,8 +180,8 @@ otherwise.
 While a member's request runs, in your route, in the hooks a change sets off, and in anything
 those call through `@swirls/spools/extensions` or the store itself:
 
-- **Reads** bring back the portal's `read` fields of the objects it names, and `id`,
-  `createdAt`, `updatedAt`. A relation is its id, and the related record comes with it only when
+- **Reads** bring back the portal's `read` fields of the objects it names, of the records its
+  `rows` reaches, and `id`, `createdAt`, `updatedAt`. A relation is its id, and the related record comes with it only when
   its object is readable too, cut the same way. Asking for more fields, by `fields` or anything
   else, brings back no more.
 - **Conditions, sorts, searches and counts** may only be about readable fields: otherwise

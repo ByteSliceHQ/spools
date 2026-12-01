@@ -2,11 +2,16 @@ import { Effect, Predicate } from 'effect'
 
 import type { Actor } from '../crm/extensions'
 import { portalColumns } from '../crm/portals'
+import { conditionsHold, type RuleRow } from '../crm/rules'
+import { rowReach, portalRowsOf } from './portal-rows'
 import type { RecordInput } from './records'
 import { CurrentPortal, type PortalMember } from './runtime/access'
-import { portalRefused } from './runtime/errors'
-import { crmConfig } from './spool'
+import { NotFound, portalRefused } from './runtime/errors'
+import { portalBookkeeping } from './scopes'
+import { crmConfig, objectTable } from './spool'
 import type { CrmRecord, CrmValue } from './store/objects'
+import { and, eq } from './store/query'
+import { Store } from './store/store'
 import type { CrmUser } from './users'
 
 /**
@@ -122,3 +127,130 @@ export function projectRecord(
 
   return { ...kept, id: record.id, createdAt: record.createdAt, updatedAt: record.updatedAt }
 }
+
+// ── Which records a member reaches (`rows`, portal-rows.ts) ─────────────────
+
+/** A value as the rules compare it: a scalar as it is, anything else (a list, a change of links) nothing. */
+const isRuleScalar = <Value>(value: Value): value is Value & (string | number | boolean | Date) =>
+  Predicate.isString(value) ||
+  Predicate.isNumber(value) ||
+  Predicate.isBoolean(value) ||
+  value instanceof Date
+
+/**
+ * Whether a record is in a portal member's reach (`rows`). Asked as the record
+ * layer's bookkeeping (the portal's fields lifted, the member's scope kept),
+ * so it says the same for an object the member changes but doesn't read. A
+ * record out of reach is "not found" to them.
+ */
+export const memberReaches = Effect.fn('portals.memberReaches')(function* (
+  member: PortalMember,
+  objectKey: string,
+  id: string,
+) {
+  const rule = rowReach(crmConfig(), member, objectKey)
+  const store = yield* Store
+
+  const found = yield* portalBookkeeping(
+    store.count(objectTable(objectKey), {
+      where: { id },
+      filter: rule === null ? undefined : and(eq('id', id), rule),
+    }),
+  )
+
+  return found > 0
+})
+
+/** Whether a record is in the current portal member's reach: true for anyone who is not one. */
+export const inMemberReach = Effect.fn('portals.inMemberReach')(function* (
+  objectKey: string,
+  id: string,
+) {
+  const member = yield* CurrentPortal
+  return member ? yield* memberReaches(member, objectKey, id) : true
+})
+
+/**
+ * A record a portal member makes, in their reach (`rows`): the member field
+ * is set to them when they leave it out, and a value naming anyone else is
+ * refused; a relation the reach goes through must lead to a record of theirs
+ * (one that isn't is not found); the conditions must hold of what they send,
+ * with the object's defaults for what they leave out. The values as they are
+ * for anyone else.
+ */
+export const ownRow = Effect.fn('portals.ownRow')(function* (
+  objectKey: string,
+  values: RecordInput,
+) {
+  const member = yield* CurrentPortal
+
+  if (!member) {
+    return values
+  }
+
+  const config = crmConfig()
+  const rows = portalRowsOf(config, member, objectKey)
+
+  if (rows === 'all') {
+    return values
+  }
+
+  const refused = portalRefused(
+    `${label(member)} can't make a ${objectKey} record out of their reach`,
+  )
+
+  const obj = config.objects[objectKey]
+
+  if (rows === undefined || !obj) {
+    return yield* refused
+  }
+
+  let made: RecordInput = values
+
+  if (rows.member !== undefined && rows.through === undefined) {
+    const key = `${rows.member}Id`
+    const sent = values[key]
+
+    if (sent === undefined || sent === null || sent === '') {
+      made = { ...values, [key]: member.id }
+    } else if (sent !== member.id) {
+      return yield* refused
+    }
+  }
+
+  if (rows.member !== undefined && rows.through !== undefined) {
+    const via = obj.fields[rows.through]
+    const id = values[`${rows.through}Id`]
+
+    if (via?.type !== 'relation' || !Predicate.isString(id) || id === '') {
+      return yield* refused
+    }
+
+    const store = yield* Store
+
+    const theirs = yield* portalBookkeeping(
+      store.count(objectTable(via.to), { where: { id, [`${rows.member}Id`]: member.id } }),
+    )
+
+    if (theirs === 0) {
+      return yield* new NotFound({ what: 'Record' })
+    }
+  }
+
+  const row: RuleRow = Object.fromEntries([
+    ...Object.entries(obj.fields).flatMap(([key, field]) =>
+      'default' in field && field.default !== undefined && isRuleScalar(field.default)
+        ? [[key, field.default]]
+        : [],
+    ),
+    ...Object.entries(made).flatMap(([key, value]) =>
+      value !== null && value !== undefined && isRuleScalar(value) ? [[key, value]] : [],
+    ),
+  ])
+
+  const met =
+    conditionsHold(obj, rows.where, row) &&
+    (rows.unless === undefined || !conditionsHold(obj, rows.unless, row))
+
+  return met ? made : yield* refused
+})

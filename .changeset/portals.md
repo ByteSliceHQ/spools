@@ -7,8 +7,10 @@ part of the CRM's records through a front end of your own, with their own sign-i
 
 - **`portals` in crm.config.json.** A roster object whose records are the members
   (`members: { object, login, active, name }`), an optional `role` the sign-in provider must
-  give them, and for each object the fields they `read`, `create` and `update`, and the record
-  folders they may upload into. Deny by default. `spools gen` and start-up refuse unknown
+  give them, and for each object which records they reach (`rows`: `"all"`, a relation to the
+  roster, one hop `through` a relation, and `where`/`unless` conditions), the fields they
+  `read`, `create` and `update`, and the record folders they may upload into. Deny by
+  default: an object without `rows` is refused. `spools gen` and start-up refuse unknown
   objects and fields, an encrypted field in `read` unless `allowEncrypted` names it, a
   `relations` field, and a roster `login` that is not plain text or that any portal lets
   members write.

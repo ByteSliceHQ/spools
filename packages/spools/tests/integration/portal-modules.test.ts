@@ -153,7 +153,15 @@ describe('composing', () => {
     const twin = defineModule({
       name: 'twinDesk',
       label: 'Twin',
-      config: { portals: { crewDesk: fixture.portals.crew } },
+      config: {
+        portals: {
+          crewDesk: {
+            label: 'Twin desk',
+            members: { object: 'crews', login: 'login' },
+            objects: { crews: { rows: 'all', read: ['name'] } },
+          },
+        },
+      },
     })
 
     try {

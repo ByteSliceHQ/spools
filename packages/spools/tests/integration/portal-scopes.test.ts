@@ -46,16 +46,22 @@ config.portals = {
     label: 'Crews',
     members: { object: 'crews', login: 'login', name: 'name' },
     objects: {
-      deals: { read: ['title', 'stage', 'product'], create: ['title', 'stage'], update: ['stage'] },
-      products: { read: ['name'] },
+      // Every deal the member's scope reaches: the scope is what ties a deal to them here.
+      deals: {
+        rows: 'all',
+        read: ['title', 'stage', 'product'],
+        create: ['title', 'stage'],
+        update: ['stage'],
+      },
+      products: { rows: 'all', read: ['name'] },
     },
   },
   guests: {
     label: 'Guests',
     members: { object: 'guests', login: 'login', name: 'name' },
     objects: {
-      deals: { read: ['title'], update: ['stage'] },
-      products: { read: ['name'], update: ['name'] },
+      deals: { rows: 'all', read: ['title'], update: ['stage'] },
+      products: { rows: 'all', read: ['name'], update: ['name'] },
     },
   },
 }

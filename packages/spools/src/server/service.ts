@@ -3,7 +3,14 @@ import { Clock, Effect } from 'effect'
 import type { Actor, Hooks } from '../crm/extensions'
 import { fieldLabel } from '../crm/naming'
 import { fireAutomations } from './actions'
-import { mustNotBePortal, mustPortalWrite, portalActor, projectRecord } from './portal-access'
+import {
+  memberReaches,
+  mustNotBePortal,
+  mustPortalWrite,
+  ownRow,
+  portalActor,
+  projectRecord,
+} from './portal-access'
 import { auditTrail, clashOr, readonlyRefusal } from './record-rules'
 import type { CrmRecord, CrmValue, RecordInput } from './records'
 import * as records from './records'
@@ -159,7 +166,7 @@ const titleList = (options: readonly records.TitleOption[]): string => {
 
 export const createRecord = Effect.fn('service.createRecord')(function* (
   objectKey: string,
-  values: RecordInput,
+  sent: RecordInput,
   named: Actor,
   options: { summary?: string; automations?: boolean } = {},
 ) {
@@ -167,8 +174,10 @@ export const createRecord = Effect.fn('service.createRecord')(function* (
   // A portal member's change is theirs, whoever the caller named.
   const actor = member ? portalActor(member) : named
 
-  // Before the app's hook: it runs only for a change that can go ahead.
-  yield* mustPortalWrite(objectKey, values, 'create')
+  // Before the app's hook: it runs only for a change that can go ahead. A member's record is made
+  // in their reach (`rows`): the field that says it is theirs is set here, for the hook to see.
+  yield* mustPortalWrite(objectKey, sent, 'create')
+  const values = yield* ownRow(objectKey, sent)
   yield* mustWrite(objectKey, undefined, values)
 
   // A `readonly` field is the server's own (src/crm/rules.ts): whoever a change is put down to
@@ -269,8 +278,14 @@ export const updateRecord = Effect.fn('service.updateRecord')(function* (
   const member = yield* CurrentPortal
   const actor = member ? portalActor(member) : named
 
-  // A portal member's fields are checked before the record is read for them.
+  // A portal member's fields are checked before the record is read for them, and a record out of
+  // their reach (`rows`) is not there.
   yield* mustPortalWrite(objectKey, values, 'update')
+
+  if (member && !(yield* memberReaches(member, objectKey, id))) {
+    return null
+  }
+
   const before = yield* portalBookkeeping(records.getRecord(objectKey, id))
 
   if (!before) {
@@ -302,6 +317,11 @@ export const updateRecord = Effect.fn('service.updateRecord')(function* (
           // pipeline) is then checked against what the record really holds, not what it held a moment ago.
           // The records its relations fields are about to link are held with it, all in one order.
           if (!(yield* records.holdRecord(objectKey, id, next))) {
+            return null
+          }
+
+          // Held, and still the member's: it may have left their reach since it was read.
+          if (member && !(yield* memberReaches(member, objectKey, id))) {
             return null
           }
 

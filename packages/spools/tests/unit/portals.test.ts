@@ -111,6 +111,46 @@ describe('the config', () => {
     ])
   })
 
+  test('makes every object say which records members reach, and ties them to the member soundly', () => {
+    expect(
+      changed((c) => {
+        delete c.portals.crew.objects.clients.rows
+      }),
+    ).toEqual([
+      'portals.crew.objects.clients.rows: say which clients records members reach: "rows": "all" for every one, or { "member": "<relation to crews>" } for their own',
+    ])
+
+    expect(
+      changed((c) => {
+        c.portals.crew.objects.jobs.rows = { member: 'client' }
+        c.portals.crew.objects.notices.rows = { through: 'missing', member: 'crew' }
+
+        c.portals.crew.objects.logs.rows = {
+          member: 'crew',
+          unless: { field: 'nothing', equals: 1 },
+        }
+
+        c.portals.crew.objects.checkins.update.push('crew')
+      }),
+    ).toEqual([
+      'portals.crew.objects.jobs.rows.member: "client" must be a relation field to crews (the portal\'s roster) on jobs',
+      'portals.crew.objects.logs.rows.unless.0: "nothing" is not a field of logs a condition can be about',
+      'portals.crew.objects.checkins.update.5: "crew" says whose a record is (the portal\'s "rows"): members can\'t change it',
+      'portals.crew.objects.notices.rows.through: "missing" must be a relation field of notices',
+    ])
+
+    expect(
+      changed((c) => {
+        c.portals.crew.objects.jobs.rows = { through: 'client' }
+        c.portals.crew.objects.clients.rows = {}
+      }),
+    ).toEqual([
+      'portals.crew.objects.jobs.rows: "through" leads to the object whose "member" field names the member: name both',
+      'portals.crew.objects.jobs.rows: say which records: "member", "where" or "unless", or "all" for every record',
+      'portals.crew.objects.clients.rows: say which records: "member", "where" or "unless", or "all" for every record',
+    ])
+  })
+
   test('never reaches the browser', () => {
     expect(Object.keys(toPublicConfig(crmConfigSchema.parse(fixture)))).not.toContain('portals')
   })
@@ -148,7 +188,7 @@ describe('columns', () => {
   test('an object the portal leaves out, or reads nothing of, reads nothing', () => {
     expect(portalColumns(config, 'crew', 'payments')).toBeNull()
     const copy: Json = structuredClone(fixture)
-    copy.portals.crew.objects.payments = { read: [], create: ['reference'] }
+    copy.portals.crew.objects.payments = { rows: 'all', read: [], create: ['reference'] }
     const parsed = crmConfigSchema.parse(copy)
     expect(portalColumns(parsed, 'crew', 'payments')?.read.size).toBe(0)
   })

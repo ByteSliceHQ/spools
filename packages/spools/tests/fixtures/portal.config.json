@@ -255,6 +255,7 @@
       "role": "crew",
       "objects": {
         "jobs": {
+          "rows": { "member": "crew" },
           "read": ["title", "stage", "siteNotes", "client", "crew"],
           "update": ["stage"],
           "files": {
@@ -262,21 +263,26 @@
           }
         },
         "clients": {
+          "rows": "all",
           "read": ["name", "phone"]
         },
         "crews": {
+          "rows": "all",
           "read": ["name"]
         },
         "logs": {
+          "rows": { "member": "crew" },
           "read": ["note", "job", "createdAt"],
           "create": ["note", "job", "crew"]
         },
         "checkins": {
+          "rows": { "member": "crew" },
           "read": ["code", "crew", "job", "out", "hours", "trail", "stampedBy", "closed"],
           "create": ["code", "crew", "job", "hours", "stampedBy"],
           "update": ["code", "out", "hours", "trail", "closed"]
         },
         "notices": {
+          "rows": { "through": "job", "member": "crew" },
           "read": ["text", "job"],
           "create": ["text", "job"],
           "update": ["text"]

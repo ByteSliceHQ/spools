@@ -51,8 +51,13 @@ export const crewDesk = defineModule({
         label: 'Crew desk',
         members: { object: 'deskCrews', login: 'login', active: 'active', name: 'name' },
         objects: {
-          jobs: { read: ['title', 'stage', 'deskCrew'], update: ['stage'] },
-          deskCrews: { read: ['name'] },
+          // A job is a member's when its desk crew is them.
+          jobs: {
+            rows: { member: 'deskCrew' },
+            read: ['title', 'stage', 'deskCrew'],
+            update: ['stage'],
+          },
+          deskCrews: { rows: 'all', read: ['name'] },
         },
       },
     },
