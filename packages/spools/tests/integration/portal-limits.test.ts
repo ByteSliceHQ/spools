@@ -94,6 +94,55 @@ describe('the database limiter, from many servers at once', () => {
     expect(allowed(await burst(key, limit, 3))).toBe(4)
     expect(await db.find(RateLimitSlot, { where: { bucket: 'test', key: hashed } })).toHaveLength(4)
   })
+
+  test('a flood of new keys stops at the bucket’s cap, and rows past the window are swept', async () => {
+    const bucket = `flood-${freshKey()}`
+    const cap = 5
+    const limit = { max: 3, windowMs: 60_000 }
+    const running = servers(SERVERS, storeRateLimits({ rowsPerBucket: cap }).layer)
+    let made = 0
+
+    try {
+      // Every server sends hits for keys nobody has sent before.
+      const exits = await onAll(
+        running,
+        RateLimiter.use((limiter) => limiter.hit(bucket, `addr-${++made}`, limit)),
+        3,
+      )
+
+      const went = exits.filter((exit) => Exit.isSuccess(exit) && exit.value.allowed).length
+      const rows = (await db.find(RateLimitSlot, { where: { bucket } })).length
+
+      // However many raced, the bucket holds no more than its cap, and every row is a hit let through.
+      expect(rows).toBe(went)
+      expect(rows).toBeLessThanOrEqual(cap)
+
+      // Filled one by one, it takes new keys up to its cap and refuses the next, from any server.
+      const [one] = running
+
+      const hit = (key: string) =>
+        one?.runPromise(RateLimiter.use((limiter) => limiter.hit(bucket, key, limit)))
+
+      for (let at = rows; at < cap; at++) {
+        expect((await hit(`addr-top-${at}`))?.allowed).toBe(true)
+      }
+
+      expect((await hit('addr-late'))?.allowed).toBe(false)
+      expect(await db.find(RateLimitSlot, { where: { bucket } })).toHaveLength(cap)
+
+      // The window moves on: the next new key's hit sweeps the bucket first, and is counted.
+      await db.update(RateLimitSlot, { where: { bucket } }, { at: new Date(Date.now() - 61_000) })
+
+      const fresh = await one?.runPromise(
+        RateLimiter.use((limiter) => limiter.hit(bucket, 'addr-fresh', limit)),
+      )
+
+      expect(fresh?.allowed).toBe(true)
+      expect(await db.find(RateLimitSlot, { where: { bucket } })).toHaveLength(1)
+    } finally {
+      await shutDown(running)
+    }
+  })
 })
 
 describe('a portal on the database limiter', () => {

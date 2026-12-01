@@ -116,6 +116,13 @@ const layerOf = (rowsPerBucket: number) =>
         return (yield* store.count(RateLimitSlot, { where: { bucket } })) < rowsPerBucket
       })
 
+      /** Whether a bucket holds more rows than its cap. */
+      const overfull = (bucket: string) =>
+        Effect.map(
+          store.count(RateLimitSlot, { where: { bucket } }),
+          (rows) => rows > rowsPerBucket,
+        )
+
       /** Takes a free slot for a hit at `now`, or says none was free and when one will be. */
       const take = Effect.fn('RateLimiter.take')(function* (
         bucket: string,
@@ -154,6 +161,18 @@ const layerOf = (rowsPerBucket: number) =>
                 // Another hit made this slot a moment ago: try the next.
                 Effect.catchTag('DatabaseError', () => Effect.succeed(0)),
               )
+
+          // A new row is counted after it is made, too: hits racing past the check above all made
+          // theirs, and those that find the bucket over its cap take theirs back. So the bucket
+          // holds no more than the cap once they are done, however many raced (a flood may then
+          // be refused more than it had to be, never let past).
+          if (taken > 0 && !held && (yield* overfull(bucket))) {
+            yield* store.remove(RateLimitSlot, { where: { bucket, key, slot, at } })
+            return {
+              allowed: false,
+              retryAfter: secondsUntil(now, limit.windowMs, now),
+            } satisfies Hit
+          }
 
           if (taken > 0) {
             return { allowed: true } satisfies Hit
