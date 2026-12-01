@@ -212,6 +212,17 @@ those call through `@swirls/spools/extensions` or the store itself:
 - **Your hooks** keep the member's reach: a hook that lists records lists what the member could.
   They are handed the whole record (they are your code), and the record your route gets back
   from a write is cut to what the member reads.
+
+> **A `before` hook's values are written as the server's.** What a member sends is checked
+> against the portal's `create` or `update` before your `beforeCreate` or `beforeUpdate` runs.
+> What the hook returns is written as it is: a field the member may not set, set by your hook,
+> is set, and so is a `readonly` one. The framework can't tell a value your hook chose from one
+> it copied out of what the member sent, so it doesn't try. A hook that runs for portal objects
+> must never move a member's value into a field they may not write (`values.note` into
+> `officeNotes`, a member's `stage` into a `status` they can't set), nor return a field because
+> the member asked for it. Check `actor.id` (it starts with `portal:`) where a hook should treat
+> a member's change differently.
+
 - **Automations** run as the server's own work after a member's change, as they do after a
   teammate's.
 
@@ -237,7 +248,11 @@ timeline line, reading the record back for your hooks, a record's folder for an 
   "message": "You are already checked in on this job." }`: the rule's name and the config's
   message (or one made from field labels), never a table's, a column's or the database's words,
   also when your promise code let the refusal through. It is the answer kept for an
-  `Idempotency-Key`, so a repeat is given the same 409.
+  `Idempotency-Key`, so a repeat is given the same 409. A uniqueness rule is about every record
+  of the object, whoever's: a 409 tells the member that a record with those values exists,
+  also one out of their reach (another member's, another scope's) or with fields they can't
+  read. Make a rule portals meet one whose fields the member owns (their own crew and job), or
+  leave it out of what they create.
 - **Role access is for teammates.** A member holds no [role](roles.md#access): their reach is
   the portal's allowlist, and `access.default` ("no role") is never taken to be theirs. A
   portal reading an object `assistant.deny` keeps from the assistant still reads it, and the
@@ -246,7 +261,10 @@ timeline line, reading the record back for your hooks, a record's folder for an 
   portal route: up to ten keys, `"jobs"` or `"jobs:<id>"`, and the token the last answer gave.
   A key of an object the portal reads nothing of, or of a record the member can't read, says
   nothing (its stamp is `-`, and it never changes), so a front end can poll its member's jobs
-  and refresh when one moves.
+  and refresh when one moves. A stamp says when, not what: a record's key moves for a change to
+  a field the member can't read too, and an object's key (`"jobs"`) for a change to any of its
+  records, the ones out of their reach included. Give a front end record keys where the timing
+  of others' changes matters.
 
 ```ts
 export const crewPulse = portalRoute('crew', 'crew.pulse', async ({ request }) => {

@@ -419,7 +419,18 @@ What to know:
 - **Two roster records with one login** are refused until one is changed; nothing in the
   database stops it being saved.
 - **Idempotent answers** are kept a week, sealed by the vault when there is one. Without a vault
-  they are stored as they were sent.
+  no answer's body is kept: a repeat gets the status, and the body's SHA-256. A key changes
+  nothing about what the route's code reaches.
+- **A `before` hook's values are the server's.** A member's fields are checked before your
+  `beforeCreate`/`beforeUpdate` runs; what the hook returns is written as it is, fields the
+  member may not set included. Never copy a member's value into a field they may not write.
+- **A uniqueness rule tells whether a record exists.** It holds across every record of the
+  object, so a 409 tells a member (or a teammate in another scope) that a record with those
+  values exists, out of their reach or not. Keep the rules portals meet to fields the member
+  owns.
+- **A change signal tells when.** `changedSince` says nothing of a record out of reach, but a
+  record's key moves for a change to fields the member can't read, and an object's key for a
+  change to any of its records.
 
 ## Things to know
 
