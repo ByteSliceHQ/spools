@@ -235,6 +235,19 @@ each does with it:
 Whatever the store does, the route's `accept` list is checked on the server before anything is
 reserved, and the CRM serves a file by its extension, never by what its uploader said it was.
 
+#### The stored size at finish
+
+A member's upload is counted against the portal's daily megabytes from its declared size, so
+the CRM must know that what the store kept is no larger. Each store, at `finishUpload`:
+
+| Store                                      | How the stored size is checked                                                                                                                                                                                                                                                                                                                                                   |
+| ------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `drive` (`s3Blobs`, or any `blobs`)        | The adapter checks it itself: it asks the bucket for the object (`stat`, a HEAD) and refuses, and deletes, an object whose size differs from the declared size. A failed `stat` fails the finish and leaves the upload open to finish again. It reports no size to the CRM (a store that checks sizes itself says nothing).                                                      |
+| `flashdrive`                               | After the upload is `accepted`, the adapter reads the document (`GET /v1/drives/<drive>/documents/<id>`) and reports its `source_bytes`. FlashDrive stores a file with its size as soon as its bytes are stored, so the size is there at finish. A failed read fails the finish (`upload_size_unavailable`) and leaves the upload open to finish again; the file is not deleted. |
+| A store of your own whose answer is `null` | The store can't say: a teammate's upload is kept, a portal member's is refused (`upload_size_unknown`) and its file deleted.                                                                                                                                                                                                                                                     |
+
+A larger stored file than declared is refused (`upload_size_mismatch`) and deleted, for anyone.
+
 ## How a file is opened
 
 Through `/api/files/<id>`, which checks the CRM session. A bucket and FlashDrive get a

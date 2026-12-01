@@ -46,6 +46,8 @@ export function createFakeStore(
     plainListingOnly: false,
     /** Whether a document says how large it is (`source_bytes`), as a store that can't would not. */
     sizes: true,
+    /** Whether reading a document fails (a 500), as a store having a bad moment would. */
+    documentReadsFail: false,
   }
 
   let seq = 0
@@ -427,6 +429,10 @@ export function createFakeStore(
 
       if (doc[2]) {
         return json({ url: `${origin}/storage/get/${d.id}`, expires_at: 'soon' })
+      }
+
+      if (method === 'GET' && state.documentReadsFail) {
+        return refuse(500, 'internal', 'internal_error')
       }
 
       if (method === 'GET') {

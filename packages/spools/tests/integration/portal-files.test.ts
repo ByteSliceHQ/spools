@@ -190,6 +190,28 @@ describe('an upload', () => {
     }
   })
 
+  test('a size the store fails to say for a moment keeps the upload open, and it finishes after', async () => {
+    const started = await as(tokens.cara, () =>
+      api.startPortalUpload(photo({ name: 'later.jpg' }), rules),
+    )
+
+    await drive.handle(started.body.answer.url, { method: 'PUT', body: BYTES.buffer })
+    drive.state.documentReadsFail = true
+
+    try {
+      const failed = await as(tokens.cara, () => api.finishPortalUpload(started.body.answer.id))
+      expect(failed.status).not.toBe(200)
+      // Not taken for a store that can't say: the file stays, and the upload can still be finished.
+      expect([...drive.docs.values()].some((doc) => doc.name === 'later.jpg')).toBe(true)
+    } finally {
+      drive.state.documentReadsFail = false
+    }
+
+    const finished = await as(tokens.cara, () => api.finishPortalUpload(started.body.answer.id))
+    expect(finished.status).toBe(200)
+    expect(finished.body.answer.name).toBe('later.jpg')
+  })
+
   test('past the member’s uploads or megabytes for the day is refused, before the store is asked', async () => {
     const limits = spool().config.portals?.['crew']?.limits
 
