@@ -1,12 +1,14 @@
-import { Effect, Predicate } from 'effect'
+import { Effect, Predicate, Stream } from 'effect'
+import { HttpClient } from 'effect/http'
 
 import { MAX_UPLOAD_BYTES } from '../crm/files'
 import { type PortalConfig, portalColumns, portalOriginsVariable } from '../crm/portals'
 import { NO_ACCESS, type ScopeAccess } from '../crm/scopes'
 import { clientIp } from './client-ip'
+import { servedAs } from './downloads'
 import * as recordFiles from './files'
 import { CurrentObjectAccess } from './object-access'
-import { portalActorId, portalUploader } from './portal-access'
+import { memberReaches, portalActorId, portalUploader } from './portal-access'
 import { getRecord } from './records'
 import { Roles } from './roles'
 import {
@@ -610,6 +612,12 @@ export const startPortalUpload = Effect.fn('portals.startUpload')(function* (
   }
 
   yield* readableRecord(member, upload.objectKey, upload.recordId)
+
+  // An upload is a write: the record must be in the member's reach to write too (`rows.write`).
+  if (!(yield* memberReaches(member, upload.objectKey, upload.recordId, 'write'))) {
+    return yield* new NotFound({ what: 'Record' })
+  }
+
   // The member's share of the file store for the day, before the store is asked anything.
   yield* withinUploadQuota(member, upload.sizeBytes)
 
@@ -682,9 +690,207 @@ export const portalFileLink = Effect.fn('portals.fileLink')(function* (file: {
     Effect.gen(function* () {
       const folderId = yield* recordSubfolder(file.objectKey, file.recordId, file.folder)
       // Asked of the file itself: one in another folder is not there.
+      yield* recordFiles.mustBeInFolder(file.fileId, folderId)
       return yield* recordFiles.openFile(file.fileId, folderId)
     }),
   )
+})
+
+/** A file in a portal's folder of a record, as a member may see it: never who added it, or where else it is. */
+export type PortalFile = {
+  readonly id: string
+  readonly name: string
+  readonly sizeBytes: number | null
+  /** What the CRM serves it as, by its extension (`application/octet-stream` when it shows none). */
+  readonly contentType: string
+  readonly addedAt: string | null
+}
+
+/** One folder's files. `truncated` when the store's listing stopped before the end. */
+export type PortalFolderFiles = {
+  readonly folder: string
+  readonly files: readonly PortalFile[]
+  readonly truncated: boolean
+}
+
+const portalFile = (file: {
+  id: string
+  name: string
+  sizeBytes: number | null
+  addedAt: string | null
+}): PortalFile => ({
+  id: file.id,
+  name: file.name,
+  sizeBytes: file.sizeBytes,
+  contentType: servedAs(file.name).contentType,
+  addedAt: file.addedAt,
+})
+
+/** The folders of a record a member's portal names: `folder` alone, or all of them. */
+const portalFolders = Effect.fn('portals.portalFolders')(function* (
+  member: PortalMember,
+  objectKey: string,
+  folder: string | undefined,
+) {
+  if (folder !== undefined) {
+    yield* folderAllowed(member, objectKey, folder)
+    return [folder]
+  }
+
+  const folders = crmConfig().portals?.[member.portal]?.objects[objectKey]?.files?.folders ?? []
+
+  return folders.length > 0
+    ? folders
+    : yield* portalRefused(`The portal "${member.portal}" reaches no folder of ${objectKey}`)
+})
+
+/**
+ * The files in a record's folders that a member's portal names (`folder`
+ * alone, or all of them), for a record they read: the same reach and folders
+ * as `portalFileLink`. Only files directly in each folder; never who added
+ * one, nor where it is in the store.
+ */
+export const listPortalFiles = Effect.fn('portals.listFiles')(function* (where: {
+  readonly objectKey: string
+  readonly recordId: string
+  readonly folder?: string | undefined
+}) {
+  const member = yield* mustBeMember
+  const folders = yield* portalFolders(member, where.objectKey, where.folder)
+  yield* readableRecord(member, where.objectKey, where.recordId)
+
+  return yield* portalBookkeeping(
+    Effect.forEach(folders, (folder) =>
+      Effect.gen(function* () {
+        const folderId = yield* recordSubfolder(where.objectKey, where.recordId, folder)
+        const listed = yield* (yield* FileStore).list(folderId)
+
+        return {
+          folder,
+          files: listed.files.map(portalFile),
+          truncated: listed.truncated,
+        } satisfies PortalFolderFiles
+      }),
+    ),
+  )
+})
+
+/** The most a member's file read may hand back, whatever the route asks. */
+export const PORTAL_READ_MAX_BYTES = 25_000_000
+
+/** A file's bytes as a member's route reads them. */
+export type PortalFileBytes = PortalFile & { readonly bytes: Uint8Array }
+
+/** A stream read whole, or null once it gives more than `cap` bytes (what is left is let go). */
+async function readUpTo(body: ReadableStream<Uint8Array>, cap: number): Promise<Uint8Array | null> {
+  const reader = body.getReader()
+  const parts: Uint8Array[] = []
+  let size = 0
+
+  try {
+    for (;;) {
+      const { done, value } = await reader.read()
+
+      if (done) {
+        return new Uint8Array(Buffer.concat(parts))
+      }
+
+      size += value.byteLength
+
+      if (size > cap) {
+        return null
+      }
+
+      parts.push(value)
+    }
+  } finally {
+    void reader.cancel().catch(() => undefined)
+  }
+}
+
+/** The bytes a store's link to one file gives, up to `cap` (null past it), through the shared HTTP client. */
+const linkBytes = (url: string, cap: number) =>
+  Effect.gen(function* () {
+    const client = yield* HttpClient.HttpClient
+    const response = yield* client.get(url)
+
+    if (response.status < 200 || response.status >= 300) {
+      return yield* new FilesError({ message: 'The file store did not send the file.' })
+    }
+
+    return yield* Effect.promise(() =>
+      readUpTo(response.stream.pipe(Stream.toReadableStream()), cap),
+    )
+  }).pipe(
+    Effect.catchTag('HttpClientError', () =>
+      Effect.fail(new FilesError({ message: 'The file store could not be reached.' })),
+    ),
+  )
+
+/**
+ * One file's bytes, for a member's route to look at (a photo's size and type,
+ * a document to show): under the same reach and folders as `portalFileLink`,
+ * and refused past `maxBytes` (at most `PORTAL_READ_MAX_BYTES`), by the size
+ * the store says first and by what it sends.
+ */
+export const readPortalFile = Effect.fn('portals.readFile')(function* (
+  file: {
+    readonly objectKey: string
+    readonly recordId: string
+    readonly folder: string
+    readonly fileId: string
+  },
+  options: { readonly maxBytes: number },
+) {
+  const member = yield* mustBeMember
+
+  if (!isCount(options.maxBytes)) {
+    return yield* Effect.die(new Error('readPortalFile: `maxBytes` must be a whole number above 0'))
+  }
+
+  const cap = Math.min(options.maxBytes, PORTAL_READ_MAX_BYTES)
+  yield* folderAllowed(member, file.objectKey, file.folder)
+  yield* readableRecord(member, file.objectKey, file.recordId)
+  const tooLarge = new Invalid({ message: 'That file is too large to read here.' })
+
+  const { opened, described } = yield* portalBookkeeping(
+    Effect.gen(function* () {
+      const folderId = yield* recordSubfolder(file.objectKey, file.recordId, file.folder)
+      // Asked of the file itself first: one in another folder is not there.
+      yield* recordFiles.mustBeInFolder(file.fileId, folderId)
+      const got = yield* recordFiles.openFile(file.fileId, folderId)
+      const listed = yield* (yield* FileStore).list(folderId)
+      return { opened: got, described: listed.files.find((one) => one.id === file.fileId) }
+    }),
+  )
+
+  const name = described?.name ?? (opened.kind === 'bytes' ? opened.name : 'File')
+  const said = described?.sizeBytes ?? (opened.kind === 'bytes' ? opened.sizeBytes : null)
+
+  if (said !== null && said > cap) {
+    if (opened.kind === 'bytes') {
+      void opened.body.cancel().catch(() => undefined)
+    }
+
+    return yield* tooLarge
+  }
+
+  const bytes =
+    opened.kind === 'bytes'
+      ? yield* Effect.promise(() => readUpTo(opened.body, cap))
+      : yield* linkBytes(opened.url, cap)
+
+  return bytes === null
+    ? yield* tooLarge
+    : ({
+        ...portalFile({
+          id: file.fileId,
+          name,
+          sizeBytes: bytes.byteLength,
+          addedAt: described?.addedAt ?? null,
+        }),
+        bytes,
+      } satisfies PortalFileBytes)
 })
 
 /** The id a portal member's writes and uploads are made under. */

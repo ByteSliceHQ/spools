@@ -24,3 +24,10 @@ What an app ported onto modules and portals had to work around, closed in the fr
   their reach to write, never one a `lock` holds, rechecked once held; the records it pointed at
   say who deleted it. `deleteRecord` is open to a member's request; the store guard lets the
   app's own code remove rows the same way.
+- **Portal files can be listed and read**: `listPortalFiles` (id, name, size, type, date: never
+  who added it or where it is) and `readPortalFile` (bytes up to a cap, at most 25 MB), under the
+  same reach and folders as `portalFileLink`. An upload now needs the record in the member's reach
+  to write.
+- **Fix: `portalFileLink` checked the file was in the named folder only with record scopes on.**
+  Without them, a member's route could be handed a link to any file of the drive by its id. The
+  file is now asked where it is whatever the scopes.

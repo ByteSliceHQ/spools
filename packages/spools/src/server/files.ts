@@ -417,6 +417,18 @@ const fileInReach = Effect.fn('files.fileInReach')(function* (
   }
 
   yield* folderInReach(folderId, mode)
+  return yield* mustBeInFolder(id, folderId)
+})
+
+/**
+ * Fails as a missing file would unless the file is directly in `folderId`,
+ * whatever the Spool's scopes: asked of the folder's listing, and of the file
+ * itself when the listing stops before the end.
+ */
+export const mustBeInFolder = Effect.fn('files.mustBeInFolder')(function* (
+  id: string,
+  folderId: string | null,
+) {
   const files = yield* FileStore
   const inside = yield* files.list(folderId)
 

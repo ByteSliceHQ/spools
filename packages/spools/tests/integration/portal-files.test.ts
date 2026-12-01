@@ -7,7 +7,15 @@ import { asSystem } from '../../src/server/scopes'
 import { spool } from '../../src/server/spool'
 import { run } from '../../src/testing/run'
 import { describe } from './portal-keys'
-import { crewRequest, drive, ids, installWorld, portalWorld, tokens } from './portal-world'
+import {
+  crewRequest,
+  drive,
+  ids,
+  installWorld,
+  portalWorld,
+  secretsIn,
+  tokens,
+} from './portal-world'
 
 // A crew member adds a photo to a job's Photos folder: through the file store
 // and the CRM's upload bookkeeping, as themself, never as a teammate, and only
@@ -275,5 +283,165 @@ describe('a link', () => {
     )
 
     expect([404, 503]).toContain(answer.status)
+  })
+})
+
+describe('a listing and a read', () => {
+  /** A photo of Cara's in the job's Photos folder, uploaded and finished as she would. */
+  const uploaded = async (name: string) => {
+    const started = await as(tokens.cara, () => api.startPortalUpload(photo({ name }), rules))
+    await drive.handle(started.body.answer.url, { method: 'PUT', body: BYTES.buffer })
+    const finished = await as(tokens.cara, () => api.finishPortalUpload(started.body.answer.id))
+    expect(finished.status).toBe(200)
+    return finished.body.answer.id as string
+  }
+
+  /** An office file in the job's Contract folder, which the crew portal doesn't name. */
+  const officeFile = () => {
+    const photos = [...drive.folders.values()].find(
+      (folder) => folder.name === 'Photos' && drive.pathOf(folder.id).includes('Kitchen'),
+    )
+
+    const contract = [...drive.folders.values()].find(
+      (folder) => folder.name === 'Contract' && folder.parent === photos?.parent,
+    )
+
+    if (!contract) {
+      throw new Error("the job's Contract folder is made with its record folder")
+    }
+
+    const id = '00000000-0000-4000-8000-00000000c0de'
+
+    drive.docs.set(id, {
+      id,
+      name: 'SECRET-contract.pdf',
+      folder: contract.id,
+      revision: 1,
+      bytes: new TextEncoder().encode('SECRET-terms'),
+      metadata: { added_by: 'SECRET-office' },
+      created: new Date().toISOString(),
+    })
+
+    return id
+  }
+
+  test('lists the files of the folders the portal names, as name, size, type and date only', async () => {
+    const id = await uploaded('listed.jpg')
+    officeFile()
+
+    const listed = await as(tokens.cara, () =>
+      api.listPortalFiles({ objectKey: 'jobs', recordId: ids.job }),
+    )
+
+    expect(listed.status).toBe(200)
+    expect(secretsIn(listed.body)).toEqual([])
+    expect(listed.body.answer.map((one: { folder: string }) => one.folder)).toEqual(['Photos'])
+
+    const file = listed.body.answer[0].files.find((one: { id: string }) => one.id === id)
+
+    expect(Object.keys(file).sort()).toEqual(['addedAt', 'contentType', 'id', 'name', 'sizeBytes'])
+
+    expect(file).toMatchObject({
+      name: 'listed.jpg',
+      sizeBytes: BYTES.byteLength,
+      contentType: 'image/jpeg',
+    })
+  })
+
+  test('a folder the portal does not name, or another crew’s job, gives nothing', async () => {
+    const contract = await as(tokens.cara, () =>
+      api.listPortalFiles({ objectKey: 'jobs', recordId: ids.job, folder: 'Contract' }),
+    )
+
+    expect(contract).toEqual({ status: 403, body: { error: 'forbidden' } })
+
+    const theirs = await as(tokens.cara, () =>
+      api.listPortalFiles({ objectKey: 'jobs', recordId: ids.otherJob }),
+    )
+
+    expect(theirs.status).toBe(404)
+  })
+
+  test('reads a file’s bytes up to a cap, and nothing of a file outside the folder', async () => {
+    const id = await uploaded('read.jpg')
+
+    const read = await as(tokens.cara, async () => {
+      const file = await api.readPortalFile(
+        { objectKey: 'jobs', recordId: ids.job, folder: 'Photos', fileId: id },
+        { maxBytes: 1000 },
+      )
+
+      return { name: file.name, size: file.bytes.byteLength, type: file.contentType }
+    })
+
+    expect(read.body.answer).toEqual({
+      name: 'read.jpg',
+      size: BYTES.byteLength,
+      type: 'image/jpeg',
+    })
+
+    const capped = await as(tokens.cara, () =>
+      api.readPortalFile(
+        { objectKey: 'jobs', recordId: ids.job, folder: 'Photos', fileId: id },
+        { maxBytes: 2 },
+      ),
+    )
+
+    expect(capped.status).toBe(400)
+
+    const office = officeFile()
+
+    const outside = await as(tokens.cara, () =>
+      api.readPortalFile(
+        { objectKey: 'jobs', recordId: ids.job, folder: 'Photos', fileId: office },
+        { maxBytes: 1000 },
+      ),
+    )
+
+    expect(outside.status).not.toBe(200)
+    expect(secretsIn(outside.body)).toEqual([])
+
+    // Nor a link to it: a file is asked where it is, whether or not the Spool has record scopes.
+    const link = await as(tokens.cara, () =>
+      api.portalFileLink({
+        objectKey: 'jobs',
+        recordId: ids.job,
+        folder: 'Photos',
+        fileId: office,
+      }),
+    )
+
+    expect(link.status).not.toBe(200)
+    expect(secretsIn(link.body)).toEqual([])
+  })
+})
+
+describe('an upload is a write', () => {
+  test('a record the member reads but may not write to takes no upload', async () => {
+    const jobs = spool().config.portals?.['crew']?.objects['jobs']
+
+    if (!jobs) {
+      throw new Error('the fixture has a crew portal that reads jobs')
+    }
+
+    const was = jobs.rows
+
+    jobs.rows = {
+      read: { member: 'crew' },
+      write: { member: 'crew', where: { field: 'stage', equals: 'booked' } },
+    }
+
+    try {
+      await run(asSystem(records.updateRecord('jobs', ids.job, { stage: 'onSite' })))
+
+      const started = await as(tokens.cara, () =>
+        api.startPortalUpload(photo({ name: 'not-now.jpg' }), rules),
+      )
+
+      expect(started.status).toBe(404)
+    } finally {
+      jobs.rows = was
+      await run(asSystem(records.updateRecord('jobs', ids.job, { stage: 'booked' })))
+    }
   })
 })

@@ -433,9 +433,35 @@ as theirs. A file store that wants uploads passed through this server (the drive
 disk) can't take a member's (`unavailable`). What each store does with the declared type is in
 [Files](files.md#uploads-by-portal-members).
 
+An upload is a write: the record must be in the member's `rows` to write as well as to read.
+
 A member is never handed a link to the store unless your route asks for one, for a file in a
 folder the portal names, on a record they read: `portalFileLink({ objectKey, recordId, folder,
-fileId })`.
+fileId })`. The file is asked where it is (the folder's listing, then the file itself), with or
+without record scopes: a file in another folder is `not_found`.
+
+Your route can also list and read those files for the member, under the same reach and folders:
+
+```ts
+import { listPortalFiles, readPortalFile } from '@swirls/spools/extensions'
+
+// Every folder the portal names of the record (or `folder: 'Photos'` for one):
+const folders = await listPortalFiles({ objectKey: 'jobs', recordId })
+// [{ folder: 'Photos', truncated: false, files: [{ id, name, sizeBytes, contentType, addedAt }] }]
+
+// One file's bytes, to check a photo or show a document:
+const file = await readPortalFile(
+  { objectKey: 'jobs', recordId, folder: 'Photos', fileId },
+  { maxBytes: 5_000_000 },
+)
+// { id, name, sizeBytes, contentType, addedAt, bytes: Uint8Array }
+```
+
+A listing says only a file's id, name, size, type (by its extension, as the CRM serves it) and
+when it was added: never who added it or where it is in the store, and only files directly in
+the folder. A read is refused (`invalid`) past `maxBytes` (at most `PORTAL_READ_MAX_BYTES`, 25
+MB), by the size the store says first and by what it sends; a store that hands out links is read
+through the server's HTTP client, so the link never reaches the member.
 
 ## Rate limits
 

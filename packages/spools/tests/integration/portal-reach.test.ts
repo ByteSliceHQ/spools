@@ -239,6 +239,8 @@ const ELSEWHERE = [
   'startPortalUpload',
   'finishPortalUpload',
   'portalFileLink',
+  'listPortalFiles',
+  'readPortalFile',
   'asSystem',
   'runServer',
   'filesConfigured',

@@ -104,6 +104,8 @@ const OPEN_TO_PORTALS = new Set([
   'startPortalUpload',
   'finishPortalUpload',
   'portalFileLink',
+  'listPortalFiles',
+  'readPortalFile',
   // Says nothing of a key the member can't read (signals.ts `changedSinceFor`).
   'changedSince',
   'moduleTables.find',
@@ -481,6 +483,31 @@ export const portalFileLink = (file: {
   folder: string
   fileId: string
 }) => runServer(bound('portalFileLink', 'free', portals.portalFileLink(file)))
+
+export type { PortalFile, PortalFileBytes, PortalFolderFiles } from './portals'
+export { PORTAL_READ_MAX_BYTES } from './portals'
+
+/**
+ * The files in a record's folders that the member's portal names (`folder`
+ * alone, or every one), for a record they read: name, size, type and when it
+ * was added, never who added it or where it is in the store.
+ */
+export const listPortalFiles = (where: {
+  objectKey: string
+  recordId: string
+  folder?: string | undefined
+}): Promise<readonly portals.PortalFolderFiles[]> =>
+  runServer(bound('listPortalFiles', 'free', portals.listPortalFiles(where)))
+
+/**
+ * One file's bytes for the member's route to look at, under the same reach as
+ * `portalFileLink`, refused past `maxBytes` (at most `PORTAL_READ_MAX_BYTES`).
+ */
+export const readPortalFile = (
+  file: { objectKey: string; recordId: string; folder: string; fileId: string },
+  options: { maxBytes: number },
+): Promise<portals.PortalFileBytes> =>
+  runServer(bound('readPortalFile', 'free', portals.readPortalFile(file, options)))
 
 // ── Change signals (src/server/signals.ts) ──────────────────────────────────
 
