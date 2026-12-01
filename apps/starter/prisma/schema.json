@@ -75,6 +75,10 @@
     "tasks": {
       "model": "Task",
       "namespace": "public"
+    },
+    "team_roles": {
+      "model": "TeamRole",
+      "namespace": "public"
     }
   },
   "domain": {
@@ -2548,6 +2552,70 @@
               "namespaceId": "public",
               "table": "tasks"
             }
+          },
+          "TeamRole": {
+            "fields": {
+              "createdAt": {
+                "nullable": false,
+                "type": {
+                  "codecId": "pg/timestamptz-date@1",
+                  "kind": "scalar",
+                  "typeParams": {
+                    "precision": 3
+                  }
+                }
+              },
+              "email": {
+                "nullable": false,
+                "type": {
+                  "codecId": "pg/text@1",
+                  "kind": "scalar"
+                }
+              },
+              "id": {
+                "nullable": false,
+                "type": {
+                  "codecId": "pg/text@1",
+                  "kind": "scalar"
+                }
+              },
+              "role": {
+                "nullable": false,
+                "type": {
+                  "codecId": "pg/text@1",
+                  "kind": "scalar"
+                }
+              },
+              "setBy": {
+                "nullable": true,
+                "type": {
+                  "codecId": "pg/text@1",
+                  "kind": "scalar"
+                }
+              }
+            },
+            "relations": {},
+            "storage": {
+              "fields": {
+                "createdAt": {
+                  "column": "created_at"
+                },
+                "email": {
+                  "column": "email"
+                },
+                "id": {
+                  "column": "id"
+                },
+                "role": {
+                  "column": "role"
+                },
+                "setBy": {
+                  "column": "set_by"
+                }
+              },
+              "namespaceId": "public",
+              "table": "team_roles"
+            }
           }
         }
       }
@@ -2647,6 +2715,11 @@
               "kind": "rls",
               "namespaceId": "public",
               "tableName": "tasks"
+            },
+            "team_roles": {
+              "kind": "rls",
+              "namespaceId": "public",
+              "tableName": "team_roles"
             }
           },
           "table": {
@@ -4486,6 +4559,57 @@
                 ]
               },
               "uniques": []
+            },
+            "team_roles": {
+              "columns": {
+                "created_at": {
+                  "codecId": "pg/timestamptz-date@1",
+                  "dataType": "pg/timestamptz",
+                  "default": {
+                    "expression": "now()",
+                    "kind": "function"
+                  },
+                  "nullable": false,
+                  "typeParams": {
+                    "precision": 3
+                  }
+                },
+                "email": {
+                  "codecId": "pg/text@1",
+                  "dataType": "pg/text",
+                  "nullable": false
+                },
+                "id": {
+                  "codecId": "pg/text@1",
+                  "dataType": "pg/text",
+                  "nullable": false
+                },
+                "role": {
+                  "codecId": "pg/text@1",
+                  "dataType": "pg/text",
+                  "nullable": false
+                },
+                "set_by": {
+                  "codecId": "pg/text@1",
+                  "dataType": "pg/text",
+                  "nullable": true
+                }
+              },
+              "foreignKeys": [],
+              "indexes": [],
+              "primaryKey": {
+                "columns": [
+                  "id"
+                ]
+              },
+              "uniques": [
+                {
+                  "columns": [
+                    "email",
+                    "role"
+                  ]
+                }
+              ]
             }
           }
         },
@@ -4493,10 +4617,10 @@
         "kind": "postgres-schema"
       }
     },
-    "storageHash": "caaf1259797791e9e83563e4f2a46cb9d0c906bc07fc25bc80e0c3d4f5857e9d"
+    "storageHash": "e789f1945e40ddd2cebd61c33c7a79039b47d0bf1ffa0831c6efcb8951412d5a"
   },
   "execution": {
-    "executionHash": "3b87d8e540c19faef4ea6cbb1777f24061daf40cbffccf7b67703dcac01ddd4b",
+    "executionHash": "e13893632b4fc4d915dbf9cc47eeedda1bb4b34ac05edd6b15b648367dd16b9a",
     "mutations": {
       "defaults": [
         {
@@ -5229,6 +5353,31 @@
           "ref": {
             "entry": "tasks",
             "field": "updated_at",
+            "namespace": "public"
+          }
+        },
+        {
+          "onCreate": {
+            "id": "timestampNow",
+            "kind": "generator",
+            "params": {
+              "precision": 3
+            }
+          },
+          "ref": {
+            "entry": "team_roles",
+            "field": "created_at",
+            "namespace": "public"
+          }
+        },
+        {
+          "onCreate": {
+            "id": "uuidv4",
+            "kind": "generator"
+          },
+          "ref": {
+            "entry": "team_roles",
+            "field": "id",
             "namespace": "public"
           }
         }

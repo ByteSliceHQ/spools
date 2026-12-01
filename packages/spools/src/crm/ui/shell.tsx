@@ -13,6 +13,7 @@ import {
   Moon,
   PanelLeft,
   Plug,
+  Users,
   Search,
   Star,
   Sun,
@@ -30,6 +31,7 @@ import {
 
 import type { PublicCrmConfig } from '../config'
 import { requestedScopes } from '../mailbox'
+import { hiddenObjects } from '../roles'
 import type { ScopeSession } from '../scopes'
 import { useAuth } from './auth'
 import { GuideHelp, type GuideProgress, GuideProvider } from './guides'
@@ -76,6 +78,7 @@ export function CrmShell({
   dueTasks,
   guides,
   scopes,
+  roles,
   children,
 }: {
   config: PublicCrmConfig
@@ -86,6 +89,8 @@ export function CrmShell({
   scopes?: ScopeSession | null
   /** What this person has seen of the guides (src/crm/guides.ts). */
   guides: GuideProgress
+  /** The roles this person holds, and whether they set other people's (src/crm/roles.ts). */
+  roles?: { held: string[]; admin: boolean } | undefined
   children: ReactNode
 }) {
   const { AccountButton } = useAuth()
@@ -172,6 +177,8 @@ export function CrmShell({
     }
   }, [])
 
+  // What this person's roles leave out of the sidebar.
+  const hidden = hiddenObjects(config, roles?.held ?? [])
   return (
     <ShellContext value={shell}>
       <div className={cx('crm flex h-screen overflow-hidden', theme === 'dark' && 'dark')}>
@@ -274,6 +281,9 @@ export function CrmShell({
                       <NavLink to="/marketing" icon={Megaphone} label="Marketing" />
                     )}
                     <NavLink to="/integrations" icon={Plug} label="Integrations" />
+                    {config.roles && roles?.admin && (
+                      <NavLink to="/team" icon={Users} label="Team" />
+                    )}
 
                     {favorites.length > 0 && (
                       <Section title="Favorites" anchor="nav-favorites">
@@ -297,19 +307,22 @@ export function CrmShell({
                     )}
 
                     <Section title="Records" anchor="nav-records">
-                      {Object.entries(config.objects).map(([key, obj], i) => (
-                        <Link
-                          key={key}
-                          to="/$object"
-                          params={{ object: key }}
-                          data-guide={`nav:${key}`}
-                          className={navItem}
-                          activeProps={navActive}
-                        >
-                          <ObjectIcon icon={obj.icon} index={i} />
-                          <span className="truncate">{obj.labelPlural}</span>
-                        </Link>
-                      ))}
+                      {Object.entries(config.objects).map(([key, obj], i) =>
+                        // A role's sidebar leaves some out. Their lists are still there, by search and by link.
+                        hidden.includes(key) ? null : (
+                          <Link
+                            key={key}
+                            to="/$object"
+                            params={{ object: key }}
+                            data-guide={`nav:${key}`}
+                            className={navItem}
+                            activeProps={navActive}
+                          >
+                            <ObjectIcon icon={obj.icon} index={i} />
+                            <span className="truncate">{obj.labelPlural}</span>
+                          </Link>
+                        ),
+                      )}
                     </Section>
                   </nav>
                 </>

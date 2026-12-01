@@ -270,6 +270,7 @@ const SITES: readonly Site[] = [
 
   // ── The app's own settings ────────────────────────────────────────────────
   { file: 'server/scopes.ts', within: 'Scopes', effect: /fromHook\(/, after: null, why: APP },
+  { file: 'server/roles.ts', within: 'Roles', effect: /fromHook\(/, after: null, why: APP },
   {
     file: 'server/integrations.ts',
     within: 'groupsOf',

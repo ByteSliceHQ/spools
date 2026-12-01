@@ -25,6 +25,7 @@ bun run db:push   # with DATABASE_URL set: apply the schema to that database
 | `scopes`           | no       | Keep groups of the business (branches, regions, teams) to their own records. See [Scopes](#scopes).                                                                                                                 |
 | `files`            | no       | The shared library on the Files page: `{ "label": "Company files", "folders": ["Templates"] }`. The library exists without it. See [Files](files.md#the-library).                                                   |
 | `home`             | no       | What Home shows each person beside its built-in sections: a button that adds a record, and their own pipeline. See [Home](#home).                                                                                   |
+| `roles`            | no       | What people do in the business, and so what Home and the sidebar show each of them. Set on the Team page by `access.admins`. See [Roles](roles.md).                                                                 |
 | `automations`      | no       | Run something when records change. See [Automations](#automations).                                                                                                                                                 |
 | `app.sendingHours` | no       | The hours a sequence's later emails may go out in, on the clock of `app.timezone`: `{ "from": "08:00", "to": "18:00" }`, weekdays only unless `"weekdaysOnly": false`. See [Campaigns](campaigns.md#sending-hours). |
 | `campaigns`        | no       | Durable email sequences. See [Campaigns](#campaigns).                                                                                                                                                               |
@@ -45,6 +46,9 @@ verified primary email that matches the allowlist.
 
 At least one entry is required. With Clerk, restrict sign-ups there too (Clerk dashboard →
 Restrictions) so strangers can't create accounts at all.
+
+`"admins": ["pat@acme.com"]` names the people who give everyone their [role](roles.md)
+on the Team page. Each must be let in by the lists above.
 
 ## Scopes
 
@@ -492,7 +496,7 @@ come for: a way to add the record they add most, and their own pipeline.
 | `counts`          | no       | `false` leaves the tile per object, with how many records there are, off Home.                                                                                                                                            |
 | `pipeline.object` | yes      | The object people sell from.                                                                                                                                                                                              |
 | `pipeline.stage`  | yes      | The `select` field that is a record's stage. See [Pipelines and stages](#pipelines-and-stages).                                                                                                                           |
-| `pipeline.owner`  | yes      | A `user` field saying whose each record is. Its label is what you call that person: "Owner", "Rep", "Designer".                                                                                                           |
+| `pipeline.owner`  | yes      | A `user` field saying whose each record is. Its label is what you call that person: "Owner", "Rep", "Designer". A list of up to three when a record has more than one person on it: `["owner", "designer"]`.              |
 | `pipeline.won`    | yes      | The stage values that mean a record was won.                                                                                                                                                                              |
 | `pipeline.lost`   | no       | The stage values that mean it was lost. Every stage that is neither won nor lost is open.                                                                                                                                 |
 | `pipeline.value`  | no       | A `currency` field. Home totals it for the open records and for each stage. Without it, Home counts records only.                                                                                                         |
@@ -506,6 +510,11 @@ With `pipeline`, Home shows the person who is signed in:
 - **Win rate**: of their records that were won or lost, the share that were won.
 - **Each open stage** that holds a record, in the config's order, with its count and
   total. A stage opens the list filtered to it, and "View all" opens every open record.
+
+With several owner fields a record is someone's when any of them names them, and is
+counted once however many do. The New button fills in the first of them, and Reports
+shows one table for each field: the same records by who sold them, and by who designs
+them.
 
 Someone no record names (an owner of the business, a bookkeeper) is shown the whole
 team's figures instead, under "Team pipeline". [Scopes](#scopes) apply as they do

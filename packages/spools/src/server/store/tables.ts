@@ -356,6 +356,22 @@ is offered to them once, on whatever device they sign in.`,
   unique: [['userId', 'guideId']],
 })
 
+export const TeamRole = defineTable({
+  model: 'TeamRole',
+  name: 'team_roles',
+  doc: `Who holds which role (\`roles\` in crm.config.json), one row for each role a person
+holds. By email, not user id, so someone can be given their role before they first sign
+in. Set on the Team page by the people \`access.admins\` names (src/server/roles.ts).`,
+  columns: {
+    id: id(),
+    createdAt: createdAt(),
+    email: text({ doc: 'The address they sign in with, in lower case.' }),
+    role: text({ doc: 'A key of `roles` in crm.config.json.' }),
+    setBy: optional(text({ doc: "The admin who gave it (the auth provider's user id)." })),
+  },
+  unique: [['email', 'role']],
+})
+
 export const MarketingSite = defineTable({
   model: 'MarketingSite',
   name: 'marketing_sites',
@@ -454,6 +470,7 @@ export const systemTables: readonly AnyTable[] = [
   FileUpload,
   SequenceRun,
   GuideProgress,
+  TeamRole,
   MarketingSite,
   MarketingPost,
   MarketingAd,

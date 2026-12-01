@@ -87,7 +87,10 @@ exampleTest('Reports show the pipeline per person, named from the team', async (
   dealIds.push(unowned.id)
 
   const { pipeline } = await go(workspace.buildReports([{ id: designer, name: 'Dee Designer' }]))
-  const mine = pipeline!.rows.find((r) => r.id === designer)
+  // One owner field in the starter, so one table.
+  expect(pipeline!.by.map((b) => b.field)).toEqual(['owner'])
+  const rows = pipeline!.by[0]!.rows
+  const mine = rows.find((r) => r.id === designer)
 
   expect(pipeline!.days).toBe(90)
 
@@ -101,6 +104,6 @@ exampleTest('Reports show the pipeline per person, named from the team', async (
     lost: 1,
   })
 
-  expect(pipeline!.rows.find((r) => r.id === '')?.name).toBe('Nobody')
-  expect(pipeline!.rows.map((r) => r.id)).not.toContain('null')
+  expect(rows.find((r) => r.id === '')?.name).toBe('Nobody')
+  expect(rows.map((r) => r.id)).not.toContain('null')
 })

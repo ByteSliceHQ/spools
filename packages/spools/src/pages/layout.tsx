@@ -28,6 +28,7 @@ export const crmLayout = {
       dueTasks: session.dueTasks,
       guides: session.guides,
       scopes: session.scopes,
+      roles: session.roles,
     }
   },
   head: ({ match }: { match: { context: { config: PublicCrmConfig | null } } }) => ({
@@ -37,7 +38,9 @@ export const crmLayout = {
 }
 
 function CrmLayout(): ReactNode {
-  const { user, config, users, favorites, dueTasks, guides, scopes } = route.useRouteContext()
+  const { user, config, users, favorites, dueTasks, guides, scopes, roles } =
+    route.useRouteContext()
+
   const { SignOut } = useAuth()
 
   // The server sent the session with the page: keep it, so the first click doesn't ask again.
@@ -52,9 +55,10 @@ function CrmLayout(): ReactNode {
         dueTasks,
         guides,
         scopes,
+        roles,
       })
     }
-  }, [user, config, users, favorites, dueTasks, guides, scopes])
+  }, [user, config, users, favorites, dueTasks, guides, scopes, roles])
 
   // Which edit controls this person is shown. The server decides what they can do.
   const reach = useMemo(() => pageReach(scopes, config ?? { objects: {} }), [scopes, config])
@@ -89,6 +93,7 @@ function CrmLayout(): ReactNode {
         dueTasks={dueTasks}
         guides={guides}
         scopes={scopes}
+        roles={roles}
       >
         <CrmUsersContext value={users}>
           <Outlet />

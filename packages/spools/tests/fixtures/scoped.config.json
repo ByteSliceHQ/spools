@@ -5,7 +5,8 @@
   },
   "access": {
     "allowedDomains": ["example.com"],
-    "allowedEmails": []
+    "allowedEmails": [],
+    "admins": ["hana@example.com"]
   },
   "scopes": {
     "label": "Branch",
@@ -212,6 +213,9 @@
         },
         "owner": {
           "type": "user"
+        },
+        "designer": {
+          "type": "user"
         }
       },
       "views": [
@@ -381,10 +385,31 @@
     "pipeline": {
       "object": "deals",
       "stage": "stage",
-      "owner": "owner",
+      "owner": ["owner", "designer"],
       "won": ["won"],
       "lost": ["lost"],
       "value": "value"
+    }
+  },
+  "roles": {
+    "sales": {
+      "label": "Sales",
+      "hide": ["depots", "kits", "parts"],
+      "home": { "pipeline": { "owner": "owner" } }
+    },
+    "designer": {
+      "label": "Designer",
+      "hide": ["depots", "regions"],
+      "home": { "pipeline": { "owner": "designer" } }
+    },
+    "office": {
+      "label": "Office",
+      "hide": ["deals", "depots"],
+      "home": { "create": false, "pipeline": false }
+    },
+    "manager": {
+      "label": "Manager",
+      "home": { "pipeline": { "team": true } }
     }
   },
   "automations": [

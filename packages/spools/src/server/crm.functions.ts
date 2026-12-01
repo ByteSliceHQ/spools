@@ -6,6 +6,7 @@ import { toPublicConfig } from '../crm/config'
 import { runTarget } from './actions'
 import * as guides from './guides'
 import * as records from './records'
+import * as roles from './roles'
 import { CurrentRequest } from './runtime/app'
 import { crmHandler, publicHandler, signedInUser, wanted as wantedIn } from './runtime/boundary'
 import { Invalid, NotFound } from './runtime/errors'
@@ -49,6 +50,7 @@ export const getCrmSession = createServerFn({ method: 'GET' }).handler(
           dueTasks: 0,
           guides: { seen: nothingSeen, offers },
           scopes: null,
+          roles: { held: nothingSeen, admin: false },
         }
       }
 
@@ -82,6 +84,8 @@ export const getCrmSession = createServerFn({ method: 'GET' }).handler(
         guides: { seen, offers },
         // The scopes this person may switch between, in a Spool that has them.
         scopes: yield* scopeSession(user, wanted),
+        // What they do, and whether they set what others do, in a Spool with roles.
+        roles: yield* roles.roleSession(user),
       }
     }),
   ),
@@ -289,7 +293,7 @@ export const dashboardFn = createServerFn({ method: 'GET' }).handler(
           records.countRecords(),
           records.recentActivities(12),
           workspace.listTasks({ assigneeId: user.id }),
-          workspace.pipelineSummary(user.id),
+          Effect.flatMap(roles.rolesOf(user), (held) => workspace.pipelineSummary(user.id, held)),
         ],
         { concurrency: 'unbounded' },
       )

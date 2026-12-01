@@ -31,6 +31,12 @@ type OpenPipeline = {
   weighted: number | null
 }
 
+/**
+ * The fields that say whose a record is: `home.pipeline.owner` names one, or a
+ * few when a record has more than one person on it (who sold it, who designs it).
+ */
+export const ownerFields = (owner: string | readonly string[]): string[] => [owner].flat()
+
 /** How far back the win rate looks, when the config names the date a record closed. */
 export const WIN_RATE_DAYS = 90
 /** Home reads at most this many open records. A person's own pipeline is far smaller. */

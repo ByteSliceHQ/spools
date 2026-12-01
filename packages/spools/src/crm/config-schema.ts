@@ -5,6 +5,7 @@ import { fieldSchema, ident, isTextLike } from './field-types'
 import { isFolderName } from './files'
 import { cleanFilters, cleanSort, resolveTarget, SYSTEM_COLUMNS } from './filters'
 import { checkGuides } from './guides'
+import { ownerFields } from './home'
 import { inverseOf, linkEnds, linksTableName, reservedBy } from './links'
 import { DELIVERIES, type TagKind, TAGS } from './marketing'
 import { modelName, tableName } from './naming'
@@ -315,8 +316,20 @@ const homeSchema = z.object({
       object: ident,
       /** The `select` field that is a record's stage. */
       stage: ident,
-      /** A `user` field: whose each record is. People see the records that name them. */
-      owner: ident,
+      /**
+       * A `user` field: whose each record is. People see the records that name
+       * them. A list of up to three when a record has more than one person on it
+       * (`["owner", "designer"]`): a record is then someone's when any of them
+       * names them.
+       */
+      owner: z.union([
+        ident,
+        z
+          .array(ident)
+          .min(1)
+          .max(3)
+          .refine((fields) => new Set(fields).size === fields.length, 'name each field once'),
+      ]),
       /** Stage values that mean the record was won. */
       won: z.array(z.string().min(1)).min(1),
       /** Stage values that mean it was lost. Every stage that is neither is open. */
@@ -328,6 +341,42 @@ const homeSchema = z.object({
        * win rate is over the last 90 days; without it, over every record.
        */
       closed: ident.optional(),
+    })
+    .optional(),
+})
+
+/**
+ * A role: what someone does in the business, and so what Home and the sidebar
+ * put in front of them. It changes what is shown, never what can be reached.
+ */
+const roleSchema = z.object({
+  /** What the role is called: "Salesperson". */
+  label: z.string().trim().min(1).max(40),
+  /**
+   * Objects the sidebar leaves out for this role. Someone with several roles
+   * loses only the ones all of them hide. The lists, and their records, stay
+   * reachable by search and by link.
+   */
+  hide: z.array(ident).default([]),
+  home: z
+    .object({
+      /** `false` leaves the New button (`home.create`) off this role's Home. */
+      create: z.boolean().default(true),
+      /**
+       * This role's part of `home.pipeline`. `owner` names which of its owner
+       * fields make a record theirs: a salesperson's by `owner`, a designer's
+       * by `designer`. `team` shows everyone's records instead of their own.
+       * `false` leaves the pipeline off Home.
+       */
+      pipeline: z
+        .union([
+          z.literal(false),
+          z.object({
+            owner: z.union([ident, z.array(ident).min(1).max(3)]).optional(),
+            team: z.boolean().default(false),
+          }),
+        ])
+        .optional(),
     })
     .optional(),
 })
@@ -406,6 +455,11 @@ export const crmConfigSchema = z
       .object({
         allowedDomains: z.array(z.string()).default([]),
         allowedEmails: z.array(z.string().email()).default([]),
+        /**
+         * The people who give everyone their roles, on the Team page. They must
+         * also be let in by the lists above. Without any, nobody can set roles.
+         */
+        admins: z.array(z.string().email()).default([]),
       })
       .refine((a) => a.allowedDomains.length + a.allowedEmails.length > 0, {
         message: 'access needs at least one allowed domain or email; the CRM is deny-by-default',
@@ -442,6 +496,12 @@ export const crmConfigSchema = z
      * adds a record, and their own pipeline. See docs/configuration.md#home.
      */
     home: homeSchema.optional(),
+    /**
+     * What people do in the business: each is a role someone can be given on
+     * the Team page, and says what Home and the sidebar show them. Without
+     * this key there are no roles and no Team page. See docs/roles.md.
+     */
+    roles: z.record(ident, roleSchema).optional(),
     automations: z.array(automationSchema).default([]),
     /** Email sequences: a few emails with waits between them, sent with Resend. */
     campaigns: z.record(ident, campaignSchema).default({}),
@@ -496,6 +556,7 @@ export const crmConfigSchema = z
       'workflows',
       'integrations',
       'marketing',
+      'team',
       'files',
       'api',
       'crm',
@@ -919,11 +980,10 @@ export const crmConfigSchema = z
 
         const expectType = (
           key: 'stage' | 'owner' | 'value' | 'closed',
+          name: string | undefined,
           type: string,
           a: string,
         ) => {
-          const name = p[key]
-
           if (name !== undefined && fieldOn(name)?.type !== type) {
             ctx.addIssue({
               code: 'custom',
@@ -933,10 +993,14 @@ export const crmConfigSchema = z
           }
         }
 
-        expectType('stage', 'select', 'a select')
-        expectType('owner', 'user', 'a user')
-        expectType('value', 'currency', 'a currency')
-        expectType('closed', 'date', 'a date')
+        expectType('stage', p.stage, 'select', 'a select')
+
+        for (const owner of ownerFields(p.owner)) {
+          expectType('owner', owner, 'user', 'a user')
+        }
+
+        expectType('value', p.value, 'currency', 'a currency')
+        expectType('closed', p.closed, 'date', 'a date')
 
         const stage = fieldOn(p.stage)
 
@@ -972,6 +1036,64 @@ export const crmConfigSchema = z
               message: `every stage of ${p.object}.${p.stage} is won or lost: leave at least one open`,
             })
           }
+        }
+      }
+    }
+
+    for (const admin of cfg.access.admins) {
+      const domain = admin.split('@')[1]?.toLowerCase() ?? ''
+
+      const letIn =
+        cfg.access.allowedEmails.some((e) => e.toLowerCase() === admin.toLowerCase()) ||
+        cfg.access.allowedDomains.some((d) => d.toLowerCase() === domain)
+
+      if (!letIn) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['access', 'admins'],
+          message: `"${admin}" is an admin but the access list doesn't let them in`,
+        })
+      }
+    }
+
+    for (const [key, role] of Object.entries(cfg.roles ?? {})) {
+      const path = ['roles', key]
+
+      for (const [i, objKey] of role.hide.entries()) {
+        if (!objectKeys.has(objKey)) {
+          ctx.addIssue({
+            code: 'custom',
+            path: [...path, 'hide', i],
+            message: `unknown object "${objKey}"`,
+          })
+        }
+      }
+
+      const part = role.home?.pipeline
+
+      if (part === undefined || part === false) {
+        continue
+      }
+
+      if (!cfg.home?.pipeline) {
+        ctx.addIssue({
+          code: 'custom',
+          path: [...path, 'home', 'pipeline'],
+          message: 'there is no home.pipeline for this role to have a part of',
+        })
+
+        continue
+      }
+
+      const owners = ownerFields(cfg.home.pipeline.owner)
+
+      for (const owner of part.owner === undefined ? [] : ownerFields(part.owner)) {
+        if (!owners.includes(owner)) {
+          ctx.addIssue({
+            code: 'custom',
+            path: [...path, 'home', 'pipeline', 'owner'],
+            message: `"${owner}" is not one of home.pipeline.owner (${owners.join(', ')})`,
+          })
         }
       }
     }

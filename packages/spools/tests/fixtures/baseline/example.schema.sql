@@ -185,6 +185,13 @@ ALTER TABLE "public"."guide_progress" ADD COLUMN IF NOT EXISTS "user_id" text;
 ALTER TABLE "public"."guide_progress" ADD COLUMN IF NOT EXISTS "guide_id" text;
 ALTER TABLE "public"."guide_progress" ADD COLUMN IF NOT EXISTS "outcome" text;
 ALTER TABLE "public"."guide_progress" ENABLE ROW LEVEL SECURITY;
+CREATE TABLE IF NOT EXISTS "public"."team_roles" ("id" text NOT NULL PRIMARY KEY, "created_at" timestamptz(3) NOT NULL DEFAULT now(), "email" text NOT NULL, "role" text NOT NULL, "set_by" text);
+ALTER TABLE "public"."team_roles" ADD COLUMN IF NOT EXISTS "id" text;
+ALTER TABLE "public"."team_roles" ADD COLUMN IF NOT EXISTS "created_at" timestamptz(3) DEFAULT now();
+ALTER TABLE "public"."team_roles" ADD COLUMN IF NOT EXISTS "email" text;
+ALTER TABLE "public"."team_roles" ADD COLUMN IF NOT EXISTS "role" text;
+ALTER TABLE "public"."team_roles" ADD COLUMN IF NOT EXISTS "set_by" text;
+ALTER TABLE "public"."team_roles" ENABLE ROW LEVEL SECURITY;
 CREATE TABLE IF NOT EXISTS "public"."marketing_sites" ("id" text NOT NULL PRIMARY KEY, "created_at" timestamptz(3) NOT NULL DEFAULT now(), "updated_at" timestamptz(3) NOT NULL, "website" text NOT NULL, "tags" text, "scanned_at" timestamptz(3), "scan_error" text, "summary" text, "audience" text, "voice" text, "offers" text, "profiled_at" timestamptz(3), "profile_requested_at" timestamptz(3));
 ALTER TABLE "public"."marketing_sites" ADD COLUMN IF NOT EXISTS "id" text;
 ALTER TABLE "public"."marketing_sites" ADD COLUMN IF NOT EXISTS "created_at" timestamptz(3) DEFAULT now();
@@ -404,6 +411,17 @@ END $$;
 DO $$ DECLARE stale record; BEGIN
   FOR stale IN
     SELECT c.relname AS name FROM pg_index i JOIN pg_class c ON c.oid = i.indexrelid
+    WHERE i.indrelid = '"public"."team_roles"'::regclass
+      AND NOT i.indisprimary
+      AND NOT EXISTS (SELECT 1 FROM pg_constraint k WHERE k.conindid = i.indexrelid)
+      AND c.relname <> ALL (ARRAY['team_roles_email_role_key']::text[])
+  LOOP
+    EXECUTE format('DROP INDEX "public".%I', stale.name);
+  END LOOP;
+END $$;
+DO $$ DECLARE stale record; BEGIN
+  FOR stale IN
+    SELECT c.relname AS name FROM pg_index i JOIN pg_class c ON c.oid = i.indexrelid
     WHERE i.indrelid = '"public"."marketing_sites"'::regclass
       AND NOT i.indisprimary
       AND NOT EXISTS (SELECT 1 FROM pg_constraint k WHERE k.conindid = i.indexrelid)
@@ -461,6 +479,7 @@ CREATE UNIQUE INDEX IF NOT EXISTS "sequence_runs_campaign_key_object_key_record_
 CREATE INDEX IF NOT EXISTS "sequence_runs_status_due_at_idx" ON "public"."sequence_runs" ("status", "due_at");
 CREATE INDEX IF NOT EXISTS "sequence_runs_scope_idx" ON "public"."sequence_runs" ("scope");
 CREATE UNIQUE INDEX IF NOT EXISTS "guide_progress_user_id_guide_id_key" ON "public"."guide_progress" ("user_id", "guide_id");
+CREATE UNIQUE INDEX IF NOT EXISTS "team_roles_email_role_key" ON "public"."team_roles" ("email", "role");
 CREATE UNIQUE INDEX IF NOT EXISTS "marketing_sites_website_key" ON "public"."marketing_sites" ("website");
 CREATE INDEX IF NOT EXISTS "marketing_posts_status_scheduled_at_idx" ON "public"."marketing_posts" ("status", "scheduled_at");
 CREATE INDEX IF NOT EXISTS "marketing_posts_created_at_idx" ON "public"."marketing_posts" ("created_at");

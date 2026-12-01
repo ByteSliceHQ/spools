@@ -20,6 +20,7 @@ import { Route as CrmMarketingRouteImport } from './routes/_crm/marketing'
 import { Route as CrmNotesRouteImport } from './routes/_crm/notes'
 import { Route as CrmReportsRouteImport } from './routes/_crm/reports'
 import { Route as CrmTasksRouteImport } from './routes/_crm/tasks'
+import { Route as CrmTeamRouteImport } from './routes/_crm/team'
 import { Route as CrmWorkflowsRouteImport } from './routes/_crm/workflows'
 import { Route as ApiAssistantRouteImport } from './routes/api/assistant'
 import { Route as CrmSplatRouteImport } from './routes/crm.$'
@@ -92,6 +93,11 @@ const CrmReportsRoute = CrmReportsRouteImport.update({
 const CrmTasksRoute = CrmTasksRouteImport.update({
   id: '/tasks',
   path: '/tasks',
+  getParentRoute: () => CrmRouteRoute,
+} as any)
+const CrmTeamRoute = CrmTeamRouteImport.update({
+  id: '/team',
+  path: '/team',
   getParentRoute: () => CrmRouteRoute,
 } as any)
 const CrmWorkflowsRoute = CrmWorkflowsRouteImport.update({
@@ -204,6 +210,7 @@ export interface FileRoutesByFullPath {
   '/notes': typeof CrmNotesRoute
   '/reports': typeof CrmReportsRoute
   '/tasks': typeof CrmTasksRoute
+  '/team': typeof CrmTeamRoute
   '/workflows': typeof CrmWorkflowsRoute
   '/api/assistant': typeof ApiAssistantRouteWithChildren
   '/crm/$': typeof CrmSplatRoute
@@ -233,6 +240,7 @@ export interface FileRoutesByTo {
   '/notes': typeof CrmNotesRoute
   '/reports': typeof CrmReportsRoute
   '/tasks': typeof CrmTasksRoute
+  '/team': typeof CrmTeamRoute
   '/workflows': typeof CrmWorkflowsRoute
   '/api/assistant': typeof ApiAssistantRouteWithChildren
   '/crm/$': typeof CrmSplatRoute
@@ -266,6 +274,7 @@ export interface FileRoutesById {
   '/_crm/notes': typeof CrmNotesRoute
   '/_crm/reports': typeof CrmReportsRoute
   '/_crm/tasks': typeof CrmTasksRoute
+  '/_crm/team': typeof CrmTeamRoute
   '/_crm/workflows': typeof CrmWorkflowsRoute
   '/api/assistant': typeof ApiAssistantRouteWithChildren
   '/crm/$': typeof CrmSplatRoute
@@ -300,6 +309,7 @@ export interface FileRouteTypes {
     | '/notes'
     | '/reports'
     | '/tasks'
+    | '/team'
     | '/workflows'
     | '/api/assistant'
     | '/crm/$'
@@ -329,6 +339,7 @@ export interface FileRouteTypes {
     | '/notes'
     | '/reports'
     | '/tasks'
+    | '/team'
     | '/workflows'
     | '/api/assistant'
     | '/crm/$'
@@ -361,6 +372,7 @@ export interface FileRouteTypes {
     | '/_crm/notes'
     | '/_crm/reports'
     | '/_crm/tasks'
+    | '/_crm/team'
     | '/_crm/workflows'
     | '/api/assistant'
     | '/crm/$'
@@ -480,6 +492,13 @@ declare module '@tanstack/react-router' {
       path: '/tasks'
       fullPath: '/tasks'
       preLoaderRoute: typeof CrmTasksRouteImport
+      parentRoute: typeof CrmRouteRoute
+    }
+    '/_crm/team': {
+      id: '/_crm/team'
+      path: '/team'
+      fullPath: '/team'
+      preLoaderRoute: typeof CrmTeamRouteImport
       parentRoute: typeof CrmRouteRoute
     }
     '/_crm/workflows': {
@@ -641,6 +660,7 @@ interface CrmRouteRouteChildren {
   CrmNotesRoute: typeof CrmNotesRoute
   CrmReportsRoute: typeof CrmReportsRoute
   CrmTasksRoute: typeof CrmTasksRoute
+  CrmTeamRoute: typeof CrmTeamRoute
   CrmWorkflowsRoute: typeof CrmWorkflowsRoute
   CrmIndexRoute: typeof CrmIndexRoute
 }
@@ -654,6 +674,7 @@ const CrmRouteRouteChildren: CrmRouteRouteChildren = {
   CrmNotesRoute: CrmNotesRoute,
   CrmReportsRoute: CrmReportsRoute,
   CrmTasksRoute: CrmTasksRoute,
+  CrmTeamRoute: CrmTeamRoute,
   CrmWorkflowsRoute: CrmWorkflowsRoute,
   CrmIndexRoute: CrmIndexRoute,
 }

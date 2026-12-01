@@ -1,8 +1,10 @@
 import { auth, clerkClient, clerkMiddleware } from '@clerk/tanstack-react-start/server'
 import { Effect, Layer, Option, Schema } from 'effect'
+import { z } from 'zod'
 
 import { isProvider, PROVIDERS, splitScopes } from '../../../crm/mailbox'
 import type { ScopeGrant, ScopeInfo } from '../../../crm/scopes'
+import { Roles } from '../../../server/roles'
 import type { Env } from '../../../server/runtime/adapter'
 import { Auth, type AuthAdapter, type AuthUser } from '../../../server/runtime/auth'
 import { AuthError, messageOf } from '../../../server/runtime/errors'
@@ -314,6 +316,22 @@ export type ClerkOptions = {
    * organization creation by users off in Clerk as well.
    */
   everyScopeFrom?: string[]
+  /**
+   * Where a person's roles (`roles` in crm.config.json) come from at Clerk, in
+   * place of the CRM's own Team page:
+   *
+   * - `"metadata"`: the `roles` in the user's public metadata, a list
+   *   (`{ "roles": ["designer", "management"] }`) or one (`{ "role": "designer" }`).
+   *   Public metadata is written only with your secret key or in Clerk's
+   *   dashboard, never by the person themselves.
+   * - `{ organization: "org_..." }`: their role in that organization, by its id,
+   *   without Clerk's `org:` prefix. Clerk gives one role in an organization,
+   *   so nobody holds two this way. A role in any other organization counts for
+   *   nothing: unless you have turned it off, anyone can create one and be its admin.
+   *
+   * Either way a role counts only when `roles` in the config has it.
+   */
+  roles?: 'metadata' | { organization: string }
 }
 
 /**
@@ -333,6 +351,57 @@ export const scopesUnnamed = (from: readonly string[]): string | null =>
   from.length === 0
     ? "no organization is a scope, so nobody holds one. Name the ones that are with clerk({ scopesFrom: ['org_...'] })"
     : null
+
+/** A Clerk user's public metadata, as Clerk's own client types it: whatever the business put there. */
+type PublicMetadata = Awaited<
+  ReturnType<ReturnType<typeof clerkClient>['users']['getUser']>
+>['publicMetadata']
+
+/** What `roles: "metadata"` reads from a user's public metadata. Anything else there is ignored. */
+const roleMetadata = z.object({
+  roles: z.array(z.string()).optional().catch(undefined),
+  role: z.string().optional().catch(undefined),
+})
+
+/** The roles a user's public metadata names: `roles` (a list), and `role` (one). Pure. */
+export function rolesFromMetadata(metadata: PublicMetadata): string[] {
+  const { roles = [], role } = roleMetadata.safeParse(metadata).data ?? {}
+  return [...new Set([...roles, ...(role ? [role] : [])])]
+}
+
+/**
+ * A person's role in the one organization that roles come from: Clerk's role
+ * key without its `org:` prefix. Memberships anywhere else say nothing. Pure.
+ */
+export function rolesFromMemberships(
+  memberships: readonly ClerkMembership[],
+  organization: string,
+): string[] {
+  return memberships
+    .filter((m) => m.organization.id === organization)
+    .map((m) => m.role.replace(/^org:/, ''))
+}
+
+/** Who holds which role, from Clerk: public metadata, or a role in one organization. */
+const rolesAtClerk = (from: NonNullable<ClerkOptions['roles']>) =>
+  Layer.succeed(
+    Roles,
+    Roles.of({
+      held: (user) =>
+        from === 'metadata'
+          ? Effect.map(
+              call('Clerk.getUser', () => clerkClient().users.getUser(user.id)),
+              (found) => rolesFromMetadata(found.publicMetadata),
+            )
+          : Effect.map(
+              everyPage('Clerk.organizationMemberships', (paging) =>
+                clerkClient().users.getOrganizationMembershipList({ userId: user.id, ...paging }),
+              ),
+              (memberships) => rolesFromMemberships(memberships, from.organization),
+            ),
+      managedIn: 'Clerk',
+    }),
+  )
 
 /** Sign-in with Clerk. */
 export const clerk = (options: ClerkOptions = {}): AuthAdapter => {
@@ -356,6 +425,7 @@ export const clerk = (options: ClerkOptions = {}): AuthAdapter => {
       return asScopes && orgId ? { ...session, scope: orgId } : session
     },
     scopes: asScopes ? organizations(everyScopeFrom, scopesFrom) : undefined,
+    roles: options.roles ? rolesAtClerk(options.roles) : undefined,
     layer,
     requires: [
       { name: 'CLERK_SECRET_KEY', check: key('sk_') },

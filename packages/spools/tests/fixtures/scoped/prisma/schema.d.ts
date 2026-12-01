@@ -23,9 +23,9 @@ import type {
 } from '@internal/contract/types';
 
 export type StorageHash =
-  StorageHashBase<'ea67e8ca18644ebda79a719f00e45047cafe143dac82572399a60e7dbe80386f'>;
+  StorageHashBase<'c1941e230f2316b53da36919540fd288a005837fa7b758692d3108d2519f4df4'>;
 export type ExecutionHash =
-  ExecutionHashBase<'d93681919f1dea61847893845404a567246ffa2bec9d2560e95f458affa4837d'>;
+  ExecutionHashBase<'85b351baf3819471ac9d9ea14a5ea7cfaacc2e358d402da75a8ca1f704eeec27'>;
 export type ProfileHash =
   ProfileHashBase<'3916f444a8a17ad749191acf9e08dad97d1a327b88c2f1d45d12f240296aa8b2'>;
 
@@ -390,6 +390,7 @@ export namespace Models {
     contactId: FieldOutputTypes['public']['Deal']['contactId'];
     createdAt: FieldOutputTypes['public']['Deal']['createdAt'];
     createdBy: FieldOutputTypes['public']['Deal']['createdBy'];
+    designer: FieldOutputTypes['public']['Deal']['designer'];
     id: FieldOutputTypes['public']['Deal']['id'];
     lastActivityAt: FieldOutputTypes['public']['Deal']['lastActivityAt'];
     lastContactedAt: FieldOutputTypes['public']['Deal']['lastContactedAt'];
@@ -693,6 +694,14 @@ export namespace Models {
     updatedAt: FieldOutputTypes['public']['Task']['updatedAt'];
     readonly [RelationKeys]?: never;
   };
+  export type public_TeamRole = {
+    createdAt: FieldOutputTypes['public']['TeamRole']['createdAt'];
+    email: FieldOutputTypes['public']['TeamRole']['email'];
+    id: FieldOutputTypes['public']['TeamRole']['id'];
+    role: FieldOutputTypes['public']['TeamRole']['role'];
+    setBy: FieldOutputTypes['public']['TeamRole']['setBy'];
+    readonly [RelationKeys]?: never;
+  };
 }
 
 export declare const models: {
@@ -725,6 +734,7 @@ export declare const models: {
     Suppression: Models.public_Suppression;
     Tag: Models.public_Tag;
     Task: Models.public_Task;
+    TeamRole: Models.public_TeamRole;
   };
 };
 
@@ -1260,6 +1270,12 @@ type ContractBase = Omit<
                   readonly many: false;
                 };
                 readonly created_by: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly designer: {
                   readonly dataType: 'pg/text';
                   readonly codecId: 'pg/text@1';
                   readonly nullable: true;
@@ -3182,6 +3198,46 @@ type ContractBase = Omit<
               ];
               foreignKeys: readonly [];
             };
+            readonly team_roles: {
+              columns: {
+                readonly created_at: {
+                  readonly dataType: 'pg/timestamptz';
+                  readonly codecId: 'pg/timestamptz-date@1';
+                  readonly nullable: false;
+                  readonly default: { readonly kind: 'function'; readonly expression: 'now()' };
+                  readonly typeParams: { readonly precision: 3 };
+                  readonly many: false;
+                };
+                readonly email: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: false;
+                  readonly many: false;
+                };
+                readonly id: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: false;
+                  readonly many: false;
+                };
+                readonly role: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: false;
+                  readonly many: false;
+                };
+                readonly set_by: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+              };
+              primaryKey: { readonly columns: readonly ['id'] };
+              uniques: readonly [{ readonly columns: readonly ['email', 'role'] }];
+              indexes: readonly [];
+              foreignKeys: readonly [];
+            };
           };
         };
       };
@@ -3266,6 +3322,7 @@ type ContractBase = Omit<
     };
     readonly tags: { readonly namespace: 'public' & NamespaceId; readonly model: 'Tag' };
     readonly tasks: { readonly namespace: 'public' & NamespaceId; readonly model: 'Task' };
+    readonly team_roles: { readonly namespace: 'public' & NamespaceId; readonly model: 'TeamRole' };
   };
   readonly domain: {
     readonly namespaces: {
@@ -3772,6 +3829,10 @@ type ContractBase = Omit<
                 readonly nullable: true;
                 readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
               };
+              readonly designer: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
               readonly id: {
                 readonly nullable: false;
                 readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
@@ -3863,6 +3924,7 @@ type ContractBase = Omit<
                 readonly contactId: { readonly column: 'contact_id' };
                 readonly createdAt: { readonly column: 'created_at' };
                 readonly createdBy: { readonly column: 'created_by' };
+                readonly designer: { readonly column: 'designer' };
                 readonly id: { readonly column: 'id' };
                 readonly lastActivityAt: { readonly column: 'last_activity_at' };
                 readonly lastContactedAt: { readonly column: 'last_contacted_at' };
@@ -5568,6 +5630,46 @@ type ContractBase = Omit<
               };
             };
           };
+          readonly TeamRole: {
+            readonly fields: {
+              readonly createdAt: {
+                readonly nullable: false;
+                readonly type: {
+                  readonly kind: 'scalar';
+                  readonly codecId: 'pg/timestamptz-date@1';
+                  readonly typeParams: { readonly precision: 3 };
+                };
+              };
+              readonly email: {
+                readonly nullable: false;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+              readonly id: {
+                readonly nullable: false;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+              readonly role: {
+                readonly nullable: false;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+              readonly setBy: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+            };
+            readonly relations: Record<string, never>;
+            readonly storage: {
+              readonly table: 'team_roles';
+              readonly namespaceId: 'public';
+              readonly fields: {
+                readonly createdAt: { readonly column: 'created_at' };
+                readonly email: { readonly column: 'email' };
+                readonly id: { readonly column: 'id' };
+                readonly role: { readonly column: 'role' };
+                readonly setBy: { readonly column: 'set_by' };
+              };
+            };
+          };
         };
       };
     };
@@ -6494,6 +6596,26 @@ type ContractBase = Omit<
           readonly ref: {
             readonly entry: 'tasks';
             readonly field: 'updated_at';
+            readonly namespace: 'public';
+          };
+        },
+        {
+          readonly onCreate: {
+            readonly id: 'timestampNow';
+            readonly kind: 'generator';
+            readonly params: { readonly precision: 3 };
+          };
+          readonly ref: {
+            readonly entry: 'team_roles';
+            readonly field: 'created_at';
+            readonly namespace: 'public';
+          };
+        },
+        {
+          readonly onCreate: { readonly id: 'uuidv4'; readonly kind: 'generator' };
+          readonly ref: {
+            readonly entry: 'team_roles';
+            readonly field: 'id';
             readonly namespace: 'public';
           };
         },

@@ -130,6 +130,16 @@ export type ScopeSource = {
   list?: () => Promise<ScopeInfo[]> | ScopeInfo[]
 }
 
+/**
+ * Who holds which role, for a Spool with `roles` in crm.config.json that keeps
+ * them somewhere of its own (a directory, a payroll system) rather than on the
+ * Team page or at its auth provider. Its answer for a person is kept for a minute.
+ */
+export type RoleSource = {
+  /** The roles this person holds: keys of `roles` in the config. Others count for nothing. */
+  held: (user: Pick<CrmUser, 'id' | 'email'>) => Promise<readonly string[]> | readonly string[]
+}
+
 export type Extensions = {
   /** Functions referenced from the config as `"run": "local:<name>"`. */
   handlers?: Record<string, (ctx: RunContext) => Promise<RunResult>>
@@ -166,6 +176,12 @@ export type Extensions = {
      */
     canManage?: IntegrationProvider['canManage']
   }
+  /**
+   * Who holds which role (`roles` in crm.config.json), when it is kept somewhere
+   * of your own. Without it the auth adapter says, if it can, and otherwise the
+   * Team page does.
+   */
+  roles?: RoleSource
   /** Who holds which record scope. See `scopes` in docs/configuration.md. */
   scopes?: ScopeSource
   /** How files attached to records are laid out in the file store. */

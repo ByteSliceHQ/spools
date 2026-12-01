@@ -42,6 +42,10 @@ Clerk holds the Google and Microsoft tokens of the accounts people sign in with,
 how their [mail and calendar](mailbox.md) are read. It can also make the token that signs
 each person in to [Swirls](swirls.md) without an API key.
 
+Clerk can also say who holds which [role](roles.md#clerk): `clerk({ roles: 'metadata' })`
+reads a user's public metadata, and `clerk({ roles: { organization: 'org_...' } })` their
+role in one organization.
+
 ## Better Auth
 
 ```ts

@@ -32,6 +32,7 @@ export const docsNav = [
       { to: '/docs/search-and-filters', label: 'Search & filters' },
       { to: '/docs/campaigns', label: 'Email sequences' },
       { to: '/docs/mailbox', label: 'Mailbox & calendar' },
+      { to: '/docs/roles', label: 'Roles' },
       { to: '/docs/integrations', label: 'Integrations' },
       { to: '/docs/marketing', label: 'Marketing' },
       { to: '/docs/guides', label: 'In-app guides' },

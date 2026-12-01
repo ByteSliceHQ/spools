@@ -3,6 +3,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, test } from 'bun:tes
 import { Effect, Layer } from 'effect'
 
 import { clerk } from '../../src/adapters/auth/clerk/server'
+import { Roles } from '../../src/server/roles'
 import { Auth } from '../../src/server/runtime/auth'
 import { httpLayer } from '../../src/server/runtime/http'
 import { Scopes } from '../../src/server/scopes'
@@ -512,5 +513,58 @@ describe('Clerk organizations as record scopes', () => {
     const check = first.features?.find((feature) => feature.name.includes('Record scopes'))?.check
     // The first still knows its own (this Spool's config has no role that reaches every scope).
     expect(check?.({})).toBeNull()
+  })
+})
+
+describe('Clerk as the source of roles', () => {
+  const ana = { id: 'user_1', email: 'ana@acme.test' }
+
+  /** The roles the adapter says a person holds, as it is set up. */
+  const held = (options: Parameters<typeof clerk>[0]) => {
+    const { roles } = clerk(options)
+
+    if (!roles) {
+      throw new Error('The adapter was not asked for roles')
+    }
+
+    const rt = testRuntime(Layer.merge(roles, Layer.succeed(Store, Store.of(noStore))))
+
+    return rt
+      .runPromise(
+        Roles.use((source) => Effect.map(source.held(ana), (list) => [list, source.managedIn])),
+      )
+      .finally(() => rt.dispose())
+  }
+
+  test('without the option, the adapter says nothing of roles: the Team page keeps them', () => {
+    expect(clerk().roles).toBeUndefined()
+    expect(clerk({ scopes: 'organizations' }).roles).toBeUndefined()
+  })
+
+  test("public metadata: the user's `roles`, and `role`, and nothing else that is there", async () => {
+    const withMetadata = (public_metadata: unknown) =>
+      instead.push({
+        path: '/v1/users/user_1',
+        response: () => json(clerkUser('user_1', 'ana@acme.test', { public_metadata })),
+      })
+
+    withMetadata({ roles: ['designer', 'management'], plan: 'gold' })
+    expect(await held({ roles: 'metadata' })).toEqual([['designer', 'management'], 'Clerk'])
+
+    withMetadata({ role: 'office' })
+    expect(await held({ roles: 'metadata' })).toEqual([['office'], 'Clerk'])
+
+    // Not a list of names: nothing is held, rather than something guessed.
+    withMetadata({ roles: 'designer', role: 7 })
+    expect(await held({ roles: 'metadata' })).toEqual([[], 'Clerk'])
+
+    withMetadata({})
+    expect(await held({ roles: 'metadata' })).toEqual([[], 'Clerk'])
+  })
+
+  test('an organization: the role held in the one named, without the org: prefix', async () => {
+    expect(await held({ roles: { organization: 'org_7' } })).toEqual([['member'], 'Clerk'])
+    // A membership anywhere else says nothing: anyone can make an organization and be its admin.
+    expect(await held({ roles: { organization: 'org_elsewhere' } })).toEqual([[], 'Clerk'])
   })
 })
