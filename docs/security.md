@@ -67,7 +67,13 @@ the data layer checks it on every read and write:
   ([Portals](portals.md)), and role access, `access.default` included, is never applied to
   them. `assistant.deny` and a portal's allowlist are independent of each other.
 
-Three ways that would otherwise have reached a denied object are closed:
+Four ways that would otherwise have reached a denied object are closed:
+
+- **Timeline lines.** A line on a record's timeline is kept as it was written and read by
+  everyone who reads the record, so a change to a relation that leads to an object any role,
+  `access.default` or `assistant.deny` keeps from someone never names the record it now points
+  at: it says "updated Client", or "added Tags: 2". Lines written before an object was denied
+  are rewritten by `spools timeline redact`.
 
 - **Filters and sorts.** A condition that looks into a denied object (a field of a related
   record of it, `source.path contains ...`; the records of it that point here, `~ledger.job`;

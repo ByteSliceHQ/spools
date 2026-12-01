@@ -2,6 +2,7 @@ import { Clock, Effect } from 'effect'
 
 import type { Actor, Hooks } from '../crm/extensions'
 import { fieldLabel } from '../crm/naming'
+import { deniedBeside } from '../crm/roles'
 import { fireAutomations } from './actions'
 import {
   memberReaches,
@@ -18,7 +19,9 @@ import { CurrentPortal } from './runtime/access'
 import { fromHook } from './runtime/errors'
 import { mustBeScope, mustWrite, portalBookkeeping } from './scopes'
 import { crmConfig, getObject, objectTable, spool } from './spool'
+import { startsWith } from './store/query'
 import { Store } from './store/store'
+import { Activity } from './store/tables'
 
 /**
  * Record changes with everything that goes with them: extension hooks, the
@@ -62,6 +65,17 @@ const namesOutOfScope = (objectKey: string, to: string): boolean =>
   crmConfig().scopes !== undefined &&
   objectTable(objectKey).scope === undefined &&
   objectTable(to).scope !== undefined
+
+/**
+ * Whether a line on this object's timeline must not name a record of `to`:
+ * someone who reads the record may hold no scope of `to`'s record
+ * (`namesOutOfScope`), or a role, the no-role default or the assistant may
+ * be kept from `to` while reading this object (`deniedBeside`, docs/roles.md#access).
+ * The line then says the field changed, or how many records it gained and
+ * lost, and never which.
+ */
+const namesHidden = (objectKey: string, to: string): boolean =>
+  namesOutOfScope(objectKey, to) || deniedBeside(crmConfig(), objectKey, to)
 
 /**
  * What an update changed, one sentence fragment per field ("changed Stage to Won").
@@ -119,7 +133,7 @@ function describeChanges(
       field.encrypted ||
       field.type === 'longtext' ||
       field.type === 'user' ||
-      (field.type === 'relation' && namesOutOfScope(objectKey, field.to))
+      (field.type === 'relation' && namesHidden(objectKey, field.to))
 
     const cleared = after === null || after === ''
 
@@ -138,7 +152,7 @@ function describeChanges(
     const def = obj.fields[field]
     const label = fieldLabel(field, def)
     // On a timeline everyone reads, records only some may see are counted, not named.
-    const counted = def?.type === 'relations' && namesOutOfScope(objectKey, def.to)
+    const counted = def?.type === 'relations' && namesHidden(objectKey, def.to)
 
     const said = (options: readonly records.TitleOption[]) =>
       counted ? String(options.length) : titleList(options)
@@ -154,6 +168,54 @@ function describeChanges(
 
   return changes
 }
+
+/**
+ * Lines written before a relation's target was kept from someone who reads
+ * the timeline (a role's `deny`, `access.default`, `assistant.deny`, or record
+ * scopes) may name its records: "changed Client to Ada Ltd", "added Tags: VIP".
+ * This rewrites each such line as it would be written now ("updated Client",
+ * "added Tags"), across every record, and says how many lines it changed. Run
+ * as the system (`spools timeline redact`), after changing who is denied what.
+ */
+export const redactHiddenTitles = Effect.fn('service.redactHiddenTitles')(function* () {
+  const store = yield* Store
+  let changed = 0
+
+  for (const [objectKey, obj] of Object.entries(crmConfig().objects)) {
+    for (const [key, field] of Object.entries(obj.fields)) {
+      if (
+        (field.type !== 'relation' && field.type !== 'relations') ||
+        !namesHidden(objectKey, field.to)
+      ) {
+        continue
+      }
+
+      const label = fieldLabel(key, field)
+
+      const rewrites =
+        field.type === 'relation'
+          ? [[`changed ${label} to `, `updated ${label}`]]
+          : [
+              [`added ${label}: `, `added ${label}`],
+              [`removed ${label}: `, `removed ${label}`],
+            ]
+
+      for (const [said, now] of rewrites) {
+        if (said === undefined || now === undefined) {
+          continue
+        }
+
+        changed += yield* store.update(
+          Activity,
+          { where: { objectKey, kind: 'change' }, filter: startsWith('summary', said) },
+          { summary: now },
+        )
+      }
+    }
+  }
+
+  return changed
+})
 
 /** How many titles a line on the timeline names before it counts the rest. */
 const TITLES_NAMED = 5

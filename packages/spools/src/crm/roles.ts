@@ -118,6 +118,27 @@ const keptBy = (access: Access | undefined, objects: readonly string[]) => ({
 })
 
 /**
+ * Whether someone who reads `objectKey` may be kept from `to`: a role, the
+ * no-role default (`access.default`) or the assistant (`assistant.deny`) that
+ * denies `to` and not `objectKey`. A line on `objectKey`'s timeline must then
+ * not name a record of `to` (src/server/service.ts): what is written there is
+ * read by everyone who reads the record, and kept for good.
+ */
+export function deniedBeside(
+  config: RoleConfig & { assistant?: { deny?: readonly string[] | undefined } | undefined },
+  objectKey: string,
+  to: string,
+): boolean {
+  const denies = [
+    ...Object.values(config.roles ?? {}).map((role) => role.access?.deny ?? []),
+    config.access?.default?.deny ?? [],
+    config.assistant?.deny ?? [],
+  ]
+
+  return denies.some((deny) => deny.includes(to) && !deny.includes(objectKey))
+}
+
+/**
  * What someone holding these roles may not do. A person gets what any of their
  * roles allows: an object is hidden only when every role they hold denies it,
  * and read-only only when no role they hold may change it. A role without

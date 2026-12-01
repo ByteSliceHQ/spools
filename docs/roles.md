@@ -86,7 +86,10 @@ before roles.
 - `deny`: objects whose records the role's holders never read or change. To them the records
   are not found, everywhere: lists, record pages, search, relation pickers and titles, saved
   views, the timeline, tasks and notes, reports, exports, imports, files and actions. A
-  relation to one shows no title.
+  relation to one shows no title, and the timeline of a record the role reads never names one:
+  a change to a relation that leads to an object any role, `access.default` or
+  `assistant.deny` keeps from someone is written "updated Client" (or "added Tags: 2"), for
+  everyone, because a timeline line is kept as it was written.
 - `readOnly`: `true` for every object, or a list. Its holders read the records and change none
   of them; the page doesn't offer the controls, and the server refuses in words.
 - A role without `access` allows everything.
@@ -98,6 +101,10 @@ change it. A designer who is also in the office edits everything.
 **Someone who holds no role** reaches everything, as before roles, unless `access.default`
 says otherwise. With `"default": { "readOnly": true }` a new teammate looks until an admin gives
 them a role. A config with no `roles` at all and an `access.default` applies it to everyone.
+
+Timeline lines written before an object was denied may still name its records. After adding a
+`deny`, an `access.default` or an `assistant.deny` to a Spool with history, run
+`bunx spools timeline redact`: it rewrites those lines as a line written today would say them.
 
 The Team page shows what each role may do with each object. The
 [security page](security.md#role-access) says exactly what role access keeps apart and what it

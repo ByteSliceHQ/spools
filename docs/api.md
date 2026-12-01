@@ -91,13 +91,14 @@ export const Route = createFileRoute('/_crm/tasks')(tasksPage)
 
 Run in a Spool's folder. The scripts in `package.json` call it for you.
 
-| Command               | What it does                                                                    |
-| --------------------- | ------------------------------------------------------------------------------- |
-| `spools gen`          | Checks `crm.config.json` and regenerates the schemas made from it               |
-| `spools init`         | First run: names the CRM, sets who may use it, writes `.env` with fresh secrets |
-| `spools harden`       | Takes Supabase's Data API roles off the tables                                  |
-| `spools stats`        | Recomputes the last activity, last contact, and next task dates on every record |
-| `spools check-client` | Fails if Effect, which server code runs on, reached the browser bundle          |
+| Command                  | What it does                                                                        |
+| ------------------------ | ----------------------------------------------------------------------------------- |
+| `spools gen`             | Checks `crm.config.json` and regenerates the schemas made from it                   |
+| `spools init`            | First run: names the CRM, sets who may use it, writes `.env` with fresh secrets     |
+| `spools harden`          | Takes Supabase's Data API roles off the tables                                      |
+| `spools stats`           | Recomputes the last activity, last contact, and next task dates on every record     |
+| `spools timeline redact` | Rewrites old timeline lines that name records of an object someone is now kept from |
+| `spools check-client`    | Fails if Effect, which server code runs on, reached the browser bundle              |
 
 `check-client` reads `dist/client`, and `.vercel/output/static` after a Vercel build. To
 check another folder, name it: `spools check-client build/public`.
