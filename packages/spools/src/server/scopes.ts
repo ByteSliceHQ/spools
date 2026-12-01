@@ -21,6 +21,7 @@ import type { RecordInput } from './records'
 import {
   type BoundRecord,
   CurrentAccess,
+  CurrentObjectAccess,
   CurrentPerson,
   CurrentPortal,
   CurrentRecord,
@@ -390,12 +391,17 @@ export const withAccess =
  * (store/portal.ts): the server's own work is not the member's. It is the one
  * escape an app's portal route uses, so a search for `asSystem` finds every
  * place a portal route reaches past what its members may.
+ *
+ * And it lifts role access (object-access.ts): nothing is kept from the
+ * server's own work, whichever teammate's request it runs in. The promise
+ * `asSystem` of `@swirls/spools/extensions` does the same.
  */
 export const asSystem = <A, E, R>(program: Effect.Effect<A, E, R>): Effect.Effect<A, E, R> =>
   withAccess(SYSTEM_ACCESS)(
     program.pipe(
       Effect.provideService(CurrentPortal, null),
       Effect.provideService(PortalWriter, null),
+      Effect.provideService(CurrentObjectAccess, null),
     ),
   )
 
@@ -419,6 +425,23 @@ export const portalBookkeeping = <A, E, R>(
       Effect.provideService(PortalWriter, member ?? writer),
     ),
   )
+
+/**
+ * The config's automations after a portal member's change, as the server's
+ * own work: they are the Spool's, written in crm.config.json, and may run the
+ * app's `local:` handlers, which then reach past the member's portal (its
+ * fields and rows lifted, as after a teammate's change; the member's record
+ * scope kept). Nothing they produce is handed to the member: the record the
+ * change answers with is projected before (service.ts). The one place the
+ * framework runs the app's code with a member's portal lifted, named so a
+ * search finds it. They run inside the member's request, as a teammate's do:
+ * not after the answer, where a serverless host may freeze the work and a
+ * failure would be told to nobody.
+ */
+export const automationsAsServer = <A, E, R>(
+  program: Effect.Effect<A, E, R>,
+): Effect.Effect<A, E, R> =>
+  Effect.provideService(Effect.provideService(program, CurrentPortal, null), PortalWriter, null)
 
 /** What a person may reach, working in `wanted`: from what `Scopes` says they hold and the config's roles. */
 export const accessOf = Effect.fn('scopes.accessOf')(function* (

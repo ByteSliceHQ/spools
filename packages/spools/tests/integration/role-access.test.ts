@@ -8,6 +8,7 @@ import { accessOfPerson, asPerson, withObjectAccess } from '../../src/server/obj
 import * as records from '../../src/server/records'
 import type { AppServices } from '../../src/server/runtime/app'
 import { fromHook, Invalid, NotFound } from '../../src/server/runtime/errors'
+import { asSystem } from '../../src/server/scopes'
 import { deepSearch, quickIndex, suggestValues } from '../../src/server/search'
 import * as service from '../../src/server/service'
 import { crmConfig } from '../../src/server/spool'
@@ -431,5 +432,10 @@ describe("the app's own code, called for a teammate", () => {
     )
 
     expect(system.length).toBe(1)
+  })
+
+  test('the Effect `asSystem` lifts role access as the promise one does', async () => {
+    const effectSystem = await as(designer)(asSystem(records.listRecords({ objectKey: 'ledger' })))
+    expect(effectSystem.length).toBe(1)
   })
 })

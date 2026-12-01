@@ -20,7 +20,7 @@ import type { CrmRecord, CrmValue, RecordInput } from './records'
 import * as records from './records'
 import { CurrentPortal } from './runtime/access'
 import { fromHook } from './runtime/errors'
-import { mustBeScope, mustWrite, portalBookkeeping } from './scopes'
+import { automationsAsServer, mustBeScope, mustWrite, portalBookkeeping } from './scopes'
 import { crmConfig, getObject, objectTable, spool } from './spool'
 import { startsWith } from './store/query'
 import { Store } from './store/store'
@@ -189,6 +189,12 @@ function describeChanges(
  * This rewrites each such line as it would be written now ("updated Client",
  * "added Tags"), across every record, and says how many lines it changed. Run
  * as the system (`spools timeline redact`), after changing who is denied what.
+ *
+ * A line is found by the field it is about: by its key, which change lines
+ * carry from this version on, and for older lines by the field's label as it
+ * is now. What it can't fix: an older line written under a label the field no
+ * longer has, and words that aren't a change line's (a note, an email, a line
+ * your own code or an automation wrote that names the record).
  */
 export const redactHiddenTitles = Effect.fn('service.redactHiddenTitles')(function* () {
   const store = yield* Store
@@ -205,22 +211,28 @@ export const redactHiddenTitles = Effect.fn('service.redactHiddenTitles')(functi
 
       const label = fieldLabel(key, field)
 
-      const rewrites =
+      // What a line said, by its field key and by the label, and what it says now.
+      const rewrites: readonly (readonly [string, string, string])[] =
         field.type === 'relation'
-          ? [[`changed ${label} to `, `updated ${label}`]]
+          ? [['changed ', `changed ${label} to `, `updated ${label}`]]
           : [
-              [`added ${label}: `, `added ${label}`],
-              [`removed ${label}: `, `removed ${label}`],
+              ['added ', `added ${label}: `, `added ${label}`],
+              ['removed ', `removed ${label}: `, `removed ${label}`],
             ]
 
-      for (const [said, now] of rewrites) {
-        if (said === undefined || now === undefined) {
-          continue
-        }
+      for (const [verb, said, now] of rewrites) {
+        changed += yield* store.update(
+          Activity,
+          { where: { objectKey, kind: 'change', field: key }, filter: startsWith('summary', verb) },
+          { summary: now },
+        )
 
         changed += yield* store.update(
           Activity,
-          { where: { objectKey, kind: 'change' }, filter: startsWith('summary', said) },
+          {
+            where: { objectKey, kind: 'change', field: null },
+            filter: startsWith('summary', said),
+          },
           { summary: now },
         )
       }
@@ -301,7 +313,7 @@ export const createRecord = Effect.fn('service.createRecord')(function* (
 
   // Bulk imports pass `automations: false` so one upload can't start hundreds of workflows.
   if (options.automations !== false) {
-    yield* portalBookkeeping(fireAutomations('created', { objectKey, record, actor }))
+    yield* automationsAsServer(fireAutomations('created', { objectKey, record, actor }))
   }
 
   return member ? projectRecord(member, objectKey, record) : record
@@ -449,6 +461,7 @@ export const updateRecord = Effect.fn('service.updateRecord')(function* (
               recordId: id,
               kind: 'change',
               summary: change.summary,
+              field: change.field,
               actor: actorLabel(actor),
               actorId: actor?.id ?? null,
             })
@@ -475,7 +488,7 @@ export const updateRecord = Effect.fn('service.updateRecord')(function* (
     hooks().afterUpdate?.({ objectKey, record, previous, actor }),
   )
 
-  yield* portalBookkeeping(fireAutomations('updated', { objectKey, record, actor }, previous))
+  yield* automationsAsServer(fireAutomations('updated', { objectKey, record, actor }, previous))
   return member ? projectRecord(member, objectKey, record) : record
 })
 

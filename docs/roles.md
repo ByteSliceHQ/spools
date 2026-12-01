@@ -105,6 +105,10 @@ them a role. A config with no `roles` at all and an `access.default` applies it 
 Timeline lines written before an object was denied may still name its records. After adding a
 `deny`, an `access.default` or an `assistant.deny` to a Spool with history, run
 `bunx spools timeline redact`: it rewrites those lines as a line written today would say them.
+It finds a change line by the field it is about, which every change line records from this
+version on, and an older line by the field's label as it is now. It can't fix an older line
+written under a label the field no longer has, nor a title in words that aren't a change line
+(a note, an email, a line your own code or an automation wrote): look for those yourself.
 
 The Team page shows what each role may do with each object. The
 [security page](security.md#role-access) says exactly what role access keeps apart and what it

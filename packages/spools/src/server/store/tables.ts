@@ -70,6 +70,11 @@ export const Activity = defineTable({
         doc: 'How it went: a call or meeting outcome, or sent / received / not_sent for an email.',
       }),
     ),
+    field: optional(
+      text({
+        doc: "For a change: the key of the field it changed, so a line can be found again whatever the field's label becomes.",
+      }),
+    ),
     externalId: optional(
       text({
         doc: 'Identifies the email or calendar event this came from, so syncing it twice logs it once.',

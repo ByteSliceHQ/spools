@@ -241,7 +241,11 @@ those call through `@swirls/spools/extensions` or the store itself:
 > a member's change differently.
 
 - **Automations** run as the server's own work after a member's change, as they do after a
-  teammate's.
+  teammate's, inside the member's request (`automationsAsServer` in `server/scopes.ts`, the one
+  place the framework runs your code with a member's portal lifted). An automation's `local:`
+  handler reaches past the member's fields and rows (their record scope still holds), so it
+  must not decide anything from what the member wrote that it wouldn't from a teammate's
+  change. Nothing it returns reaches the member's answer.
 
 To reach further, say so: `asSystem(() => ...)` from `@swirls/spools/extensions` lifts the
 portal's fields (and, in a Spool with record scopes, reaches every scope). It is the one escape,

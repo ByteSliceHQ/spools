@@ -133,6 +133,13 @@
                   "kind": "scalar"
                 }
               },
+              "field": {
+                "nullable": true,
+                "type": {
+                  "codecId": "pg/text@1",
+                  "kind": "scalar"
+                }
+              },
               "id": {
                 "nullable": false,
                 "type": {
@@ -210,6 +217,9 @@
                 },
                 "externalId": {
                   "column": "external_id"
+                },
+                "field": {
+                  "column": "field"
                 },
                 "id": {
                   "column": "id"
@@ -2989,6 +2999,11 @@
                   "dataType": "pg/text",
                   "nullable": true
                 },
+                "field": {
+                  "codecId": "pg/text@1",
+                  "dataType": "pg/text",
+                  "nullable": true
+                },
                 "id": {
                   "codecId": "pg/text@1",
                   "dataType": "pg/text",
@@ -5011,7 +5026,7 @@
         "kind": "postgres-schema"
       }
     },
-    "storageHash": "34f55cbc18fd2afc669d4cc0f9155b760fc297ebf6e236135b94478d07880502"
+    "storageHash": "89464c59400513371569606b2d68b0f28d72d88990b84ae5d65a622ead4fcbbe"
   },
   "execution": {
     "executionHash": "46edcf7d60e56ad0bb55ca1d41151bcd3343d1dd48efeeff52204cedee6c9c58",

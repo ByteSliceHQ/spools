@@ -23,7 +23,7 @@ import type {
 } from '@internal/contract/types';
 
 export type StorageHash =
-  StorageHashBase<'66a15c0b559bcb4cd283375842455d8bf119e482d2c1584c37a58053b9584960'>;
+  StorageHashBase<'fada8402e686c2065f31b35da711cfed40fa0a8e4a5ac0fb14174c76e322aa75'>;
 export type ExecutionHash =
   ExecutionHashBase<'571130d7991375dbce3e8b6266c99aa28248fe510f2a545830414a81425ad407'>;
 export type ProfileHash =
@@ -315,6 +315,7 @@ export namespace Models {
     body: FieldOutputTypes['public']['Activity']['body'];
     createdAt: FieldOutputTypes['public']['Activity']['createdAt'];
     externalId: FieldOutputTypes['public']['Activity']['externalId'];
+    field: FieldOutputTypes['public']['Activity']['field'];
     id: FieldOutputTypes['public']['Activity']['id'];
     kind: FieldOutputTypes['public']['Activity']['kind'];
     objectKey: FieldOutputTypes['public']['Activity']['objectKey'];
@@ -811,6 +812,12 @@ type ContractBase = Omit<
                   readonly many: false;
                 };
                 readonly external_id: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly field: {
                   readonly dataType: 'pg/text';
                   readonly codecId: 'pg/text@1';
                   readonly nullable: true;
@@ -3532,6 +3539,10 @@ type ContractBase = Omit<
                 readonly nullable: true;
                 readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
               };
+              readonly field: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
               readonly id: {
                 readonly nullable: false;
                 readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
@@ -3579,6 +3590,7 @@ type ContractBase = Omit<
                 readonly body: { readonly column: 'body' };
                 readonly createdAt: { readonly column: 'created_at' };
                 readonly externalId: { readonly column: 'external_id' };
+                readonly field: { readonly column: 'field' };
                 readonly id: { readonly column: 'id' };
                 readonly kind: { readonly column: 'kind' };
                 readonly objectKey: { readonly column: 'object_key' };

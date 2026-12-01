@@ -1545,6 +1545,8 @@ export type ActivityInput = {
   outcome?: string | null
   /** Where a synced activity came from (an email's Message-ID, a calendar event). */
   externalId?: string | null
+  /** For a change: the key of the field it changed. */
+  field?: string | null
 }
 
 export const addActivity = Effect.fn('records.addActivity')(function* (a: ActivityInput) {
