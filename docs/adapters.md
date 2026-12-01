@@ -81,11 +81,19 @@ limit in a sliding window, `wait` says how long until it would be, and `record` 
 regardless (a failed sign-in check). `rateLimits` in `defineSpool` chooses where:
 
 - `memoryRateLimits()` (the default) keeps counts in this server's memory. Each instance has its
-  own, so N instances allow up to N times each limit, and a restart forgets.
+  own, so N instances allow up to N times each limit, and a restart forgets. A bucket keeps at
+  most 10,000 keys: past that the key idle longest is dropped, and its count with it. So memory
+  stays bounded under a flood of new keys (addresses, made-up tokens), and a key dropped that
+  way starts again from nothing: someone who can send from more than 10,000 addresses a minute
+  can outrun the failed-check limit on one instance. Use `storeRateLimits()` where that matters.
 - `storeRateLimits()` keeps them in the Spool's database: each key has as many slots as its
   limit, each taken by an update that checks and changes in one step, so no instance can let
   more through than the limit. It is a write or two a request (the `rateLimits` policy: three
-  seconds, never retried), and relies on the instances' clocks agreeing.
+  seconds, never retried), and relies on the instances' clocks agreeing. Before a new slot is
+  made, the bucket's slots that have left the window are removed, and a bucket holds at most
+  `rowsPerBucket` slots in a window (200,000 unless `storeRateLimits({ rowsPerBucket })` says):
+  past that a hit that needs a new slot is refused and a failure is not counted, so a flood of
+  new keys can't grow the table without bound.
 
 Tests use `RateLimiter.layerTest` (`@swirls/spools/testing`). A limiter of your own (Redis, a
 KV store) is an adapter like any other.

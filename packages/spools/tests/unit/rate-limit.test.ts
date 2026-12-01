@@ -92,7 +92,7 @@ describe('in memory', () => {
 })
 
 describe('in the database', () => {
-  const made = async () => {
+  const made = async (options: Parameters<typeof storeRateLimits>[0] = {}) => {
     const client = await PGlite.create()
 
     for (const statement of schemaSql([RateLimitSlot])) {
@@ -102,9 +102,10 @@ describe('in the database', () => {
     const store = pglite({ client }).layer
 
     return testRuntime(
-      Layer.mergeAll(Layer.provideMerge(storeRateLimits().layer, store), TestClock.layer()).pipe(
-        Layer.provide(httpLayer()),
-      ),
+      Layer.mergeAll(
+        Layer.provideMerge(storeRateLimits(options).layer, store),
+        TestClock.layer(),
+      ).pipe(Layer.provide(httpLayer())),
     )
   }
 
@@ -177,6 +178,38 @@ describe('in the database', () => {
 
     expect(waits[0]).toBe(0)
     expect(waits[1]).toBe(60)
+  })
+
+  test('a flood of new keys can’t grow the table past its cap; rows past the window are swept', async () => {
+    const rt = await made({ rowsPerBucket: 3 })
+
+    const seen = await rt.runPromise(
+      Effect.gen(function* () {
+        const limiter = yield* RateLimiter
+        const store = yield* Store
+        const answers = []
+
+        for (const address of ['a', 'b', 'c', 'd']) {
+          answers.push((yield* limiter.hit('flood', address, limit)).allowed)
+        }
+
+        // A full bucket makes no new row for anyone, a key already counted included; a failure is not kept.
+        answers.push((yield* limiter.hit('flood', 'a', limit)).allowed)
+        yield* limiter.record('flood', 'e', limit)
+        const full = yield* store.count(RateLimitSlot, { where: { bucket: 'flood' } })
+
+        // Once the window has passed, a new key's first hit sweeps the bucket and is counted.
+        yield* TestClock.adjust('61 seconds')
+        answers.push((yield* limiter.hit('flood', 'f', limit)).allowed)
+        const swept = yield* store.count(RateLimitSlot, { where: { bucket: 'flood' } })
+
+        return { answers, full, swept }
+      }),
+    )
+
+    expect(seen.answers).toEqual([true, true, true, false, false, true])
+    expect(seen.full).toBe(3)
+    expect(seen.swept).toBe(1)
   })
 
   test('keeps no address or user id, only a hash of it', async () => {
