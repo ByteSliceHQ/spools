@@ -48,10 +48,21 @@ export class Roles extends Context.Service<
     /** The roles this person holds, as the source names them. */
     readonly held: (user: Pick<CrmUser, 'id' | 'email'>) => Effect.Effect<string[], Failure, Store>
     /**
-     * Where roles are set when it is not in the CRM: "Clerk", "your own code".
-     * Null for the CRM's own table: the Team page sets them.
+     * Where roles are kept when it is not in the CRM: "Clerk", "your own code".
+     * Null for the CRM's own table.
      */
     readonly managedIn: string | null
+    /**
+     * Gives a person exactly these roles, for a source the Team page can write
+     * to: the CRM's own table, or a provider with an API for it (Clerk's public
+     * metadata). Without it roles are changed where they are kept, and the
+     * Team page only shows them. Called for an admin, with roles the config has.
+     */
+    readonly set?: (
+      user: Pick<CrmUser, 'id' | 'email'>,
+      roles: readonly string[],
+      by: Pick<CrmUser, 'id'>,
+    ) => Effect.Effect<void, Failure, Store>
   }
 >()('spools/Roles') {
   /** The CRM's own: the `team_roles` table, by email, written from the Team page. */
@@ -69,6 +80,26 @@ export class Roles extends Context.Service<
         return rows.map((r) => r.role)
       }),
       managedIn: null,
+      // By email, so it works for someone who has not signed in yet.
+      set: Effect.fn('Roles.stored.set')(function* (user, wanted, by) {
+        const email = address(user.email)
+        const store = yield* Store
+
+        // What they hold becomes what was named, together: never a moment with half of each.
+        yield* store.transaction(
+          Effect.gen(function* () {
+            const held = yield* store.find(TeamRole, { where: { email }, limit: 100 })
+
+            for (const row of held.filter((r) => !wanted.includes(r.role))) {
+              yield* store.remove(TeamRole, { where: { id: row.id } })
+            }
+
+            for (const role of wanted.filter((w) => !held.some((r) => r.role === w))) {
+              yield* store.insert(TeamRole, { email, role, setBy: by.id })
+            }
+          }),
+        )
+      }),
     }),
   )
 
@@ -98,20 +129,31 @@ export class Roles extends Context.Service<
         const roles = yield* Roles
         const kept = new Map<string, { held: string[]; expires: number }>()
 
+        const held = Effect.fn('Roles.held')(function* (user: Pick<CrmUser, 'id' | 'email'>) {
+          const now = yield* Clock.currentTimeMillis
+          const hit = kept.get(user.id)
+
+          if (hit && hit.expires > now) {
+            return hit.held
+          }
+
+          const answer = yield* roles.held(user)
+          kept.set(user.id, { held: answer, expires: now + ttlMs })
+          return answer
+        })
+
+        const { set, managedIn } = roles
+
+        if (!set) {
+          return Roles.of({ held, managedIn })
+        }
+
         return Roles.of({
-          held: Effect.fn('Roles.held')(function* (user) {
-            const now = yield* Clock.currentTimeMillis
-            const hit = kept.get(user.id)
-
-            if (hit && hit.expires > now) {
-              return hit.held
-            }
-
-            const held = yield* roles.held(user)
-            kept.set(user.id, { held, expires: now + ttlMs })
-            return held
-          }),
-          managedIn: roles.managedIn,
+          held,
+          managedIn,
+          // A change made here shows at once, not when the minute is up.
+          set: (user, wanted, by) =>
+            Effect.tap(set(user, wanted, by), () => Effect.sync(() => kept.delete(user.id))),
         })
       }),
     ).pipe(Layer.provide(inner))
@@ -174,6 +216,7 @@ export const listTeam = Effect.fn('roles.listTeam')(function* (
   if (source.managedIn !== null) {
     return {
       managedIn: source.managedIn,
+      writable: source.set !== undefined,
       people: people.toSorted((a, b) => a.name.localeCompare(b.name)),
     }
   }
@@ -202,28 +245,32 @@ export const listTeam = Effect.fn('roles.listTeam')(function* (
 
   return {
     managedIn: source.managedIn,
+    writable: source.set !== undefined,
     people: [...people, ...waiting].toSorted((a, b) => a.name.localeCompare(b.name)),
   }
 })
 
 /**
- * Give someone exactly these roles, by an admin, where the CRM keeps roles
- * itself. The address must be one the access list lets in, and every role one
- * the config has. Naming no roles takes them all away.
+ * Give someone exactly these roles, by an admin, where the source of roles can
+ * be written from the CRM: its own table, or a provider that takes them (Clerk's
+ * public metadata). The address must be one the access list lets in, and every
+ * role one the config has. Naming no roles takes them all away.
  */
 export const setRoles = Effect.fn('roles.setRoles')(function* (
   asker: CrmUser,
   input: z.output<typeof setInput>,
+  /** The people the CRM knows, to find whose account a provider's roles are written to. */
+  known: readonly CrmUser[] = [],
 ) {
   yield* mustBeAdmin(asker)
 
-  const { managedIn } = yield* Roles
+  const source = yield* Roles
+  const { set, managedIn } = source
 
-  // Roles kept somewhere else are changed there: a copy here would say one thing and mean another.
-  yield* failWhen(
-    managedIn !== null,
-    () => new Invalid({ message: `Roles are set in ${managedIn}, not on this page` }),
-  )
+  // Roles this page can't write are changed where they are kept: a copy here would say one thing and mean another.
+  if (!set) {
+    return yield* new Invalid({ message: `Roles are set in ${managedIn}, not on this page` })
+  }
 
   const configured = Object.keys(crmConfig().roles ?? {})
   const unknown = input.roles.find((role) => !configured.includes(role))
@@ -239,22 +286,16 @@ export const setRoles = Effect.fn('roles.setRoles')(function* (
   )
 
   const wanted = [...new Set(input.roles)]
-  const store = yield* Store
+  const person = known.find((p) => address(p.email) === input.email)
 
-  // What they hold becomes what was named, together: never a moment with half of each.
-  yield* store.transaction(
-    Effect.gen(function* () {
-      const held = yield* store.find(TeamRole, { where: { email: input.email }, limit: 100 })
+  // The CRM's own table is by email. A provider's roles are on an account, which has to exist.
+  if (managedIn !== null && !person) {
+    return yield* new Invalid({
+      message: `${input.email} has no account yet: roles kept in ${managedIn} are set once they have signed in`,
+    })
+  }
 
-      for (const row of held.filter((r) => !wanted.includes(r.role))) {
-        yield* store.remove(TeamRole, { where: { id: row.id } })
-      }
-
-      for (const role of wanted.filter((w) => !held.some((r) => r.role === w))) {
-        yield* store.insert(TeamRole, { email: input.email, role, setBy: asker.id })
-      }
-    }),
-  )
+  yield* set(person ?? { id: '', email: input.email }, wanted, asker)
 
   return { email: input.email, roles: heldRoles(crmConfig(), wanted) }
 })

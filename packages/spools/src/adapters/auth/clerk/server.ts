@@ -324,6 +324,8 @@ export type ClerkOptions = {
    *   (`{ "roles": ["designer", "management"] }`) or one (`{ "role": "designer" }`).
    *   Public metadata is written only with your secret key or in Clerk's
    *   dashboard, never by the person themselves.
+   *   The Team page writes it too: an admin ticks a role there, and it is saved
+   *   to the person's Clerk account.
    * - `{ organization: "org_..." }`: their role in that organization, by its id,
    *   without Clerk's `org:` prefix. Clerk gives one role in an organization,
    *   so nobody holds two this way. A role in any other organization counts for
@@ -382,25 +384,62 @@ export function rolesFromMemberships(
     .map((m) => m.role.replace(/^org:/, ''))
 }
 
+/**
+ * What to write to a user's public metadata so that they hold exactly `wanted`
+ * of the roles this CRM has. Roles there that are not this CRM's (another
+ * system's) are kept, and a lone `role` is folded into the list. Pure.
+ */
+export function rolesMetadata(
+  metadata: PublicMetadata,
+  wanted: readonly string[],
+  configured: readonly string[],
+) {
+  const others = rolesFromMetadata(metadata).filter((role) => !configured.includes(role))
+  // `role: null` takes the lone key away: Clerk removes a key it is sent as null.
+  return { roles: [...wanted, ...others], role: null }
+}
+
 /** Who holds which role, from Clerk: public metadata, or a role in one organization. */
 const rolesAtClerk = (from: NonNullable<ClerkOptions['roles']>) =>
   Layer.succeed(
     Roles,
-    Roles.of({
-      held: (user) =>
-        from === 'metadata'
-          ? Effect.map(
-              call('Clerk.getUser', () => clerkClient().users.getUser(user.id)),
-              (found) => rolesFromMetadata(found.publicMetadata),
-            )
-          : Effect.map(
-              everyPage('Clerk.organizationMemberships', (paging) =>
-                clerkClient().users.getOrganizationMembershipList({ userId: user.id, ...paging }),
+    Roles.of(
+      from === 'metadata'
+        ? {
+            held: (user) =>
+              Effect.map(
+                call('Clerk.getUser', () => clerkClient().users.getUser(user.id)),
+                (found) => rolesFromMetadata(found.publicMetadata),
               ),
-              (memberships) => rolesFromMemberships(memberships, from.organization),
-            ),
-      managedIn: 'Clerk',
-    }),
+            managedIn: 'Clerk',
+            // The Team page writes here: the roles go onto the person's Clerk account, beside
+            // whatever else their public metadata holds. Clerk merges what it is sent.
+            set: Effect.fn('Clerk.setRoles')(function* (user, wanted) {
+              const found = yield* call('Clerk.getUser', () => clerkClient().users.getUser(user.id))
+
+              const publicMetadata = rolesMetadata(
+                found.publicMetadata,
+                wanted,
+                Object.keys(spool().config.roles ?? {}),
+              )
+
+              yield* call('Clerk.updateUserMetadata', () =>
+                clerkClient().users.updateUserMetadata(user.id, { publicMetadata }),
+              )
+            }),
+          }
+        : {
+            // A role in an organization is a membership: it is changed in Clerk, with its members.
+            held: (user) =>
+              Effect.map(
+                everyPage('Clerk.organizationMemberships', (paging) =>
+                  clerkClient().users.getOrganizationMembershipList({ userId: user.id, ...paging }),
+                ),
+                (memberships) => rolesFromMemberships(memberships, from.organization),
+              ),
+            managedIn: 'Clerk',
+          },
+    ),
   )
 
 /** Sign-in with Clerk. */

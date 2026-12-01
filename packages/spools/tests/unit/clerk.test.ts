@@ -2,7 +2,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, test } from 'bun:tes
 
 import { Effect, Layer } from 'effect'
 
-import { clerk } from '../../src/adapters/auth/clerk/server'
+import { clerk, rolesMetadata } from '../../src/adapters/auth/clerk/server'
 import { Roles } from '../../src/server/roles'
 import { Auth } from '../../src/server/runtime/auth'
 import { httpLayer } from '../../src/server/runtime/http'
@@ -560,6 +560,70 @@ describe('Clerk as the source of roles', () => {
 
     withMetadata({})
     expect(await held({ roles: 'metadata' })).toEqual([[], 'Clerk'])
+  })
+
+  test('the Team page can write metadata roles: onto the account, beside what else is there', async () => {
+    const { roles } = clerk({ roles: 'metadata' })
+    const rt = testRuntime(Layer.merge(roles!, Layer.succeed(Store, Store.of(noStore))))
+
+    // What their account holds now: one of this CRM's roles, and another system's.
+    instead.push({
+      path: '/v1/users/user_1',
+      response: () =>
+        json(
+          clerkUser('user_1', 'ana@acme.test', {
+            public_metadata: { role: 'office', plan: 'gold' },
+          }),
+        ),
+    })
+
+    instead.push({
+      path: '/v1/users/user_1/metadata',
+      response: () => json(clerkUser('user_1', 'ana@acme.test')),
+    })
+
+    try {
+      await rt.runPromise(
+        Roles.use((source) => source.set?.(ana, ['designer'], { id: 'user_admin' }) ?? Effect.void),
+      )
+    } finally {
+      await rt.dispose()
+    }
+
+    // Read first, so that nothing of theirs is lost, then one merge into their metadata.
+    expect(calls.map((c) => [c.method, c.path])).toEqual([
+      ['GET', '/v1/users/user_1'],
+      ['PATCH', '/v1/users/user_1/metadata'],
+    ])
+  })
+
+  test("what is written: the roles wanted, another system's kept, and a lone `role` folded in", () => {
+    const configured = ['designer', 'office', 'management']
+
+    expect(rolesMetadata({ role: 'office', plan: 'gold' }, ['designer'], configured)).toEqual({
+      roles: ['designer'],
+      role: null,
+    })
+
+    expect(
+      rolesMetadata({ roles: ['office', 'payroll-admin'] }, ['designer', 'management'], configured),
+    ).toEqual({ roles: ['designer', 'management', 'payroll-admin'], role: null })
+
+    // Taking every role away leaves only what was never this CRM's.
+    expect(rolesMetadata({ roles: ['office', 'payroll-admin'] }, [], configured)).toEqual({
+      roles: ['payroll-admin'],
+      role: null,
+    })
+  })
+
+  test('a role in an organization is a membership: the Team page does not write it', () => {
+    const { roles } = clerk({ roles: { organization: 'org_7' } })
+    const rt = testRuntime(Layer.merge(roles!, Layer.succeed(Store, Store.of(noStore))))
+
+    return rt
+      .runPromise(Roles.use((source) => Effect.succeed(source.set)))
+      .then((set) => expect(set).toBeUndefined())
+      .finally(() => rt.dispose())
   })
 
   test('an organization: the role held in the one named, without the org: prefix', async () => {
