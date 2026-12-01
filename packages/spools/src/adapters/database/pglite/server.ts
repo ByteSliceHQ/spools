@@ -5,7 +5,7 @@ import type { PGliteInterface } from '@electric-sql/pglite'
 import { Effect, Layer } from 'effect'
 import { SqlClient } from 'effect/sql'
 
-import { adaptersOf, spool } from '../../../server/spool'
+import { spool, tableKeepersOf } from '../../../server/spool'
 import { allTables, schemaSql } from '../../../server/store/schema-sql'
 import { sqlStore } from '../../../server/store/sql-store'
 import type { StoreAdapter } from '../../../server/store/store'
@@ -50,7 +50,7 @@ export function pglite({ dataDir = '.data/pglite', client }: PgliteOptions = {})
     Effect.gen(function* () {
       const run = yield* SqlClient.SqlClient
 
-      for (const statement of schemaSql(allTables(spool().config, adaptersOf(spool())))) {
+      for (const statement of schemaSql(allTables(spool().config, tableKeepersOf(spool())))) {
         yield* run.unsafe(statement)
       }
     }),

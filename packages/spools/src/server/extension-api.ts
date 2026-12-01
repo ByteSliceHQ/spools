@@ -1,5 +1,6 @@
 import { Effect, Predicate } from 'effect'
 
+import type { ModuleTable } from '../crm/modules'
 import { SYSTEM_ACCESS } from '../crm/scopes'
 import type { RunContext, RunResult } from './actions'
 import * as actions from './actions'
@@ -10,6 +11,9 @@ import { carriedPerson, carrying, CurrentRecord } from './runtime/access'
 import { type AppServices, filesProblems, runServer } from './runtime/app'
 import { Invalid } from './runtime/errors'
 import * as service from './service'
+import { spool } from './spool'
+import type { Query, Which } from './store/query'
+import { Store } from './store/store'
 import { Users } from './users'
 import * as workspace from './workspace'
 
@@ -285,3 +289,116 @@ export const deleteTask = promised(
 
 export const listNotes = promised('listNotes', () => workspace.listNotes, named)
 export const createNote = promised('createNote', () => workspace.createNote, named)
+
+// ── A module's private tables ───────────────────────────────────────────────
+
+/**
+ * A module's own table, when this Spool uses the module: the table itself, or
+ * a refusal that names the module. A table of another kind (a system table, an
+ * object's) isn't a module's and doesn't type-check here.
+ */
+const installedTable = <Row, Insert>(table: ModuleTable<string, Row, Insert>) => {
+  const using = spool().installed.some(
+    (module) =>
+      module.name === table.module && module.tables.some((own) => own.name === table.name),
+  )
+
+  return using
+    ? Effect.succeed(table)
+    : Effect.fail(
+        new Invalid({
+          message: `The table "${table.name}" is module "${table.module}"'s, which this Spool doesn't use (or which doesn't list it in "tables").`,
+        }),
+      )
+}
+
+/**
+ * A module's private tables (`moduleTable` in `@swirls/spools/module`), as
+ * promises: what a module's hooks, handlers and pages read and write them with.
+ * They go through the store, so they work on every database, with no SQL. The
+ * tables are no record's and have no scope: in a Spool with record scopes they
+ * are shared, as an adapter's tables are, and under a grant made for one
+ * record they are as reachable as a connection's token (`About` above: they
+ * hold no record).
+ *
+ *   await moduleTables.insert(Decisions, { requestId, decision: 'approved', decidedBy: actor?.id ?? null })
+ *   const made = await moduleTables.find(Decisions, { where: { requestId }, order: [{ by: 'createdAt', dir: 'desc' }] })
+ */
+export const moduleTables = {
+  /** The rows that match, in order. */
+  find: <Row, Insert, S extends keyof Row = keyof Row>(
+    table: ModuleTable<string, Row, Insert>,
+    query?: Query<Row, S>,
+  ) =>
+    runServer(
+      bound(
+        'moduleTables.find',
+        'free',
+        Effect.flatMap(installedTable(table), (own) =>
+          Store.use((store) => store.find(own, query)),
+        ),
+      ),
+    ),
+  /** The first row that matches, or null. */
+  first: <Row, Insert, S extends keyof Row = keyof Row>(
+    table: ModuleTable<string, Row, Insert>,
+    query: Query<Row, S>,
+  ) =>
+    runServer(
+      bound(
+        'moduleTables.first',
+        'free',
+        Effect.flatMap(installedTable(table), (own) =>
+          Store.use((store) => store.first(own, query)),
+        ),
+      ),
+    ),
+  /** How many rows match. */
+  count: <Row, Insert>(table: ModuleTable<string, Row, Insert>, which?: Which<Row>) =>
+    runServer(
+      bound(
+        'moduleTables.count',
+        'free',
+        Effect.flatMap(installedTable(table), (own) =>
+          Store.use((store) => store.count(own, which)),
+        ),
+      ),
+    ),
+  /** Add a row, and get it back as stored. */
+  insert: <Row, Insert>(table: ModuleTable<string, Row, Insert>, values: Insert) =>
+    runServer(
+      bound(
+        'moduleTables.insert',
+        'free',
+        Effect.flatMap(installedTable(table), (own) =>
+          Store.use((store) => store.insert(own, values)),
+        ),
+      ),
+    ),
+  /** Change every row that matches, in one step, and say how many there were. */
+  update: <Row, Insert>(
+    table: ModuleTable<string, Row, Insert>,
+    which: Which<Row>,
+    changes: Partial<Insert>,
+  ) =>
+    runServer(
+      bound(
+        'moduleTables.update',
+        'free',
+        Effect.flatMap(installedTable(table), (own) =>
+          Store.use((store) => store.update(own, which, changes)),
+        ),
+      ),
+    ),
+  /** Delete every row that matches, and say how many there were. */
+  remove: <Row, Insert>(table: ModuleTable<string, Row, Insert>, which: Which<Row>) =>
+    runServer(
+      bound(
+        'moduleTables.remove',
+        'free',
+        Effect.flatMap(installedTable(table), (own) =>
+          Store.use((store) => store.remove(own, which)),
+        ),
+      ),
+    ),
+}

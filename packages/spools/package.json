@@ -34,6 +34,7 @@
   "exports": {
     ".": "./src/index.ts",
     "./extensions": "./src/extensions.ts",
+    "./module": "./src/module.ts",
     "./handlers": "./src/server/handlers.ts",
     "./adapter": "./src/adapter.ts",
     "./server": "./src/server/entry.ts",

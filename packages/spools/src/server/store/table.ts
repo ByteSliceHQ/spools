@@ -160,8 +160,8 @@ type InsertOf<C> = { [K in Exclude<keyof C, OptionalKeys<C>>]: ValueOf<C[K]> } &
   [K in OptionalKeys<C>]?: ValueOf<C[K]>
 }
 
-/** Describe a table. Its rows' types follow from its columns. */
-export function defineTable<const C extends Record<string, Column>>(spec: {
+/** What a table is described with: its columns, and what is said about them. */
+export type TableSpec<C extends Record<string, Column>> = {
   model: string
   name: string
   doc?: string
@@ -172,6 +172,14 @@ export function defineTable<const C extends Record<string, Column>>(spec: {
   indexes?: readonly (readonly (keyof C & string)[])[]
   search?: { name: string; columns: readonly (keyof C & string)[] }
   scope?: TableScope
-}): Table<RowOf<C>, InsertOf<C>> {
+}
+
+/** The table these columns describe, with its rows' types. */
+export type TableOf<C extends Record<string, Column>> = Table<RowOf<C>, InsertOf<C>>
+
+/** Describe a table. Its rows' types follow from its columns. */
+export function defineTable<const C extends Record<string, Column>>(
+  spec: TableSpec<C>,
+): TableOf<C> {
   return { primary: 'id', unique: [], indexes: [], ...spec, relations: {} }
 }
