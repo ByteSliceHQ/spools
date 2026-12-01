@@ -2842,6 +2842,18 @@
                 "type": "integer",
                 "minimum": 1,
                 "maximum": 100000
+              },
+              "uploadsPerDay": {
+                "default": 200,
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 100000
+              },
+              "uploadMegabytesPerDay": {
+                "default": 2000,
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 100000
               }
             }
           }

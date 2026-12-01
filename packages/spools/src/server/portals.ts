@@ -411,6 +411,53 @@ const readableRecord = Effect.fn('portals.readableRecord')(function* (
   return record ?? (yield* new NotFound({ what: 'Record' }))
 })
 
+const DAY = 86_400_000
+const MEGABYTE = 1_000_000
+
+/**
+ * Counts an upload against its member's day (`limits.uploadsPerDay`, and
+ * `limits.uploadMegabytesPerDay` in whole megabytes, a part of one counted as
+ * one), or refuses it. Counted as an upload is started: one that is never
+ * finished still counts, so starting uploads is no way around it. Counted by
+ * the `RateLimiter`, so per instance unless the Spool counts in its database.
+ */
+const withinUploadQuota = Effect.fn('portals.withinUploadQuota')(function* (
+  member: PortalMember,
+  sizeBytes: number,
+) {
+  const portal = yield* portalOf(member.portal)
+  const limits = yield* RateLimiter
+
+  const full = new Invalid({
+    message: "That is more than today's uploads allow. Try again tomorrow.",
+  })
+
+  const count = yield* limits.hit(`portal:${member.portal}:uploads`, member.id, {
+    max: portal.limits.uploadsPerDay,
+    windowMs: DAY,
+  })
+
+  if (!count.allowed) {
+    return yield* full
+  }
+
+  const megabytes = { max: portal.limits.uploadMegabytesPerDay, windowMs: DAY }
+  const bucket = `portal:${member.portal}:upload-megabytes`
+
+  // Refused whole, before any of it is counted, when it can't fit.
+  if (Math.ceil(Math.max(sizeBytes, 1) / MEGABYTE) > megabytes.max) {
+    return yield* full
+  }
+
+  for (let used = 0; used < Math.ceil(Math.max(sizeBytes, 1) / MEGABYTE); used++) {
+    if (!(yield* limits.hit(bucket, member.id, megabytes)).allowed) {
+      return yield* full
+    }
+  }
+
+  return undefined
+})
+
 /** One folder inside a record's own folder: the record's folder made the first time, as for a teammate. */
 const recordSubfolder = Effect.fn('portals.recordSubfolder')(function* (
   objectKey: string,
@@ -475,6 +522,8 @@ export const startPortalUpload = Effect.fn('portals.startUpload')(function* (
   }
 
   yield* readableRecord(member, upload.objectKey, upload.recordId)
+  // The member's share of the file store for the day, before the store is asked anything.
+  yield* withinUploadQuota(member, upload.sizeBytes)
 
   const ticket = yield* portalBookkeeping(
     Effect.gen(function* () {

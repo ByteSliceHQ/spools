@@ -114,6 +114,10 @@ export const portalSchema = z.object({
       syncPerMinute: z.number().int().min(1).max(100_000).default(300),
       /** Failed sign-in checks a minute from one address, before it is refused without checking. */
       failuresPerMinute: z.number().int().min(1).max(100_000).default(30),
+      /** Uploads one member may start in any day. */
+      uploadsPerDay: z.number().int().min(1).max(100_000).default(200),
+      /** Megabytes one member may upload in any day, counted as each upload is started. */
+      uploadMegabytesPerDay: z.number().int().min(1).max(100_000).default(2000),
     })
     .prefault({}),
 })

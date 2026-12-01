@@ -46,26 +46,26 @@ In `crm.config.json`:
         "create": ["hours", "visit"]
       }
     },
-    "limits": { "perMinute": 120, "syncPerMinute": 300, "failuresPerMinute": 30 }
+    "limits": { "perMinute": 120, "syncPerMinute": 300, "failuresPerMinute": 30, "uploadsPerDay": 200 }
   }
 }
 ```
 
-| Key                            | Required | What it is                                                                                                                                                                 |
-| ------------------------------ | -------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `label`                        | yes      | What the portal is called in the server's log                                                                                                                              |
-| `members.object`               | yes      | The roster: the object whose records are the portal's members                                                                                                              |
-| `members.login`                | yes      | A `text` field of the roster, not encrypted, holding the sign-in provider's user id of the person a record is                                                              |
-| `members.active`               | no       | A `boolean` field of the roster. A member whose record has it false is refused                                                                                             |
-| `members.name`                 | no       | A text field of the roster: what the timeline calls the member. Without it, the portal's `label`                                                                           |
-| `role`                         | no       | A role the person must hold, as your [roles](roles.md) source says (`clerk({ roles: 'metadata' })` reads it from Clerk's public metadata). Need not be one of `roles`' own |
-| `objects.<key>.rows`           | yes      | Which records of the object members reach: `"all"`, or tied to the member (below)                                                                                          |
-| `objects.<key>.read`           | no       | Fields a member reads. `id`, `createdAt` and `updatedAt` always come with a record. An object whose `read` is empty is not read at all                                     |
-| `objects.<key>.create`         | no       | Fields a new record may set. Without it, members add no record of the object                                                                                               |
-| `objects.<key>.update`         | no       | Fields a change may set. Without it, members change no record of the object                                                                                                |
-| `objects.<key>.allowEncrypted` | no       | Encrypted fields named in `read` on purpose. An encrypted field in `read` is refused without it                                                                            |
-| `objects.<key>.files`          | no       | `{ "folders": ["Photos"] }`: folders of a record's own folder (the object's `files.folders`) that members may upload into and be handed a link to a file in                |
-| `limits`                       | no       | Requests a minute for one member (120), on routes marked `sync` (300), and failed sign-in checks a minute from one address (30)                                            |
+| Key                            | Required | What it is                                                                                                                                                                                                                                                |
+| ------------------------------ | -------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `label`                        | yes      | What the portal is called in the server's log                                                                                                                                                                                                             |
+| `members.object`               | yes      | The roster: the object whose records are the portal's members                                                                                                                                                                                             |
+| `members.login`                | yes      | A `text` field of the roster, not encrypted, holding the sign-in provider's user id of the person a record is                                                                                                                                             |
+| `members.active`               | no       | A `boolean` field of the roster. A member whose record has it false is refused                                                                                                                                                                            |
+| `members.name`                 | no       | A text field of the roster: what the timeline calls the member. Without it, the portal's `label`                                                                                                                                                          |
+| `role`                         | no       | A role the person must hold, as your [roles](roles.md) source says (`clerk({ roles: 'metadata' })` reads it from Clerk's public metadata). Need not be one of `roles`' own                                                                                |
+| `objects.<key>.rows`           | yes      | Which records of the object members reach: `"all"`, or tied to the member (below)                                                                                                                                                                         |
+| `objects.<key>.read`           | no       | Fields a member reads. `id`, `createdAt` and `updatedAt` always come with a record. An object whose `read` is empty is not read at all                                                                                                                    |
+| `objects.<key>.create`         | no       | Fields a new record may set. Without it, members add no record of the object                                                                                                                                                                              |
+| `objects.<key>.update`         | no       | Fields a change may set. Without it, members change no record of the object                                                                                                                                                                               |
+| `objects.<key>.allowEncrypted` | no       | Encrypted fields named in `read` on purpose. An encrypted field in `read` is refused without it                                                                                                                                                           |
+| `objects.<key>.files`          | no       | `{ "folders": ["Photos"] }`: folders of a record's own folder (the object's `files.folders`) that members may upload into and be handed a link to a file in                                                                                               |
+| `limits`                       | no       | Requests a minute for one member (120), on routes marked `sync` (300), failed sign-in checks a minute from one address (30), uploads one member starts in a day (`uploadsPerDay`, 200) and megabytes they upload in a day (`uploadMegabytesPerDay`, 2000) |
 
 `bun run crm:gen` and start-up refuse a portal object without `rows`, a portal that names an
 object or a field the config doesn't have, an encrypted field in `read` that `allowEncrypted` doesn't name, a `relations`
@@ -325,7 +325,9 @@ const file = await finishPortalUpload(ticket.id) // null while the store is stil
 ```
 
 It is refused before the file store is asked anything for a folder the portal doesn't name, a
-record the member doesn't read, a type the route doesn't `accept`, or a file over `maxBytes`.
+record the member doesn't read, a type the route doesn't `accept`, a file over `maxBytes`, or an
+upload past the member's day (`limits.uploadsPerDay`, and `limits.uploadMegabytesPerDay` in whole
+megabytes, a part of one counted as one). An upload counts when it is started, finished or not.
 Only the member who started an upload can finish it, and the file goes on the record's timeline
 as theirs. A file store that wants uploads passed through this server (the drive on a local
 disk) can't take a member's (`unavailable`). What each store does with the declared type is in
