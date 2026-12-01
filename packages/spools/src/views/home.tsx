@@ -7,7 +7,7 @@ import { OPEN_PIPELINE_LIMIT, ownerFields, winRate } from '../crm/home'
 import { fieldLabel } from '../crm/naming'
 import { hiddenObjects, roleHome } from '../crm/roles'
 import { ObjectIcon } from '../crm/ui/icons'
-import { Button, Count, cx, dotColor, IconButton, relativeTime } from '../crm/ui/kit'
+import { Button, Count, cx, dotColor, IconButton, RelativeTime } from '../crm/ui/kit'
 import { NewRecordDialog } from '../crm/ui/new-record-dialog'
 import { objectIndex, TopBar } from '../crm/ui/shell'
 import { HomePanels } from '../crm/ui/slots'
@@ -314,7 +314,7 @@ export function Home(): ReactNode {
                     <span className="font-medium">{a.actor ?? 'System'}</span>{' '}
                     <span className="text-c-fg2">{a.summary}</span>
                   </span>
-                  <time className="text-c-fg3 shrink-0 text-xs">{relativeTime(a.createdAt)}</time>
+                  <RelativeTime className="text-c-fg3 shrink-0 text-xs" value={a.createdAt} />
                 </Link>
               ))}
             </div>

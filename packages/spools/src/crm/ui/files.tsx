@@ -41,7 +41,7 @@ import {
   startUploadFn,
 } from '../../server/files.functions'
 import { formatBytes, MAX_FILES_PER_UPLOAD, MAX_UPLOAD_BYTES, uploadProblem } from '../files'
-import { Button, cx, IconButton, MenuDivider, MenuItem, relativeTime, useDismiss } from './kit'
+import { Button, cx, IconButton, MenuDivider, MenuItem, RelativeTime, useDismiss } from './kit'
 
 /**
  * The file browser: folders and files in the drive, with the things a file
@@ -662,8 +662,13 @@ export function FileBrowser({
   }
 
   /** "Ada, 5 minutes ago": who added a file through the CRM, and when. */
-  const addedLine = (file: FileItem) =>
-    [file.addedBy, file.addedAt ? relativeTime(file.addedAt) : null].filter(Boolean).join(', ')
+  const addedLine = (file: FileItem) => (
+    <>
+      {file.addedBy}
+      {file.addedBy && file.addedAt ? ', ' : null}
+      {file.addedAt ? <RelativeTime value={file.addedAt} /> : null}
+    </>
+  )
 
   const nameOf = (it: Item) =>
     renaming !== 'new' && renaming && sameRef(renaming, { kind: it.kind, id: it.item.id }) ? (

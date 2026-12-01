@@ -48,7 +48,7 @@ import {
   withRecent,
 } from '../search'
 import { ObjectIcon } from './icons'
-import { cx, Kbd, relativeTime } from './kit'
+import { cx, Kbd, RelativeTime } from './kit'
 import { currentScope, searchIndex } from './session'
 import { useWriteReach } from './write-reach'
 
@@ -123,7 +123,7 @@ type Item = {
   title: ReactNode
   /** A second line: what tells this result from its neighbours, or where the match was. */
   detail?: ReactNode
-  hint?: string
+  hint?: ReactNode
   run: (newTab: boolean) => void
   /** The object this row belongs to, for Tab to narrow the search to. */
   objectKey?: string
@@ -512,7 +512,13 @@ export function SearchPalette({
           title: <Marked text={h.title} q={q} />,
           detail: h.snippet ? <Marked text={h.snippet} q={q} /> : undefined,
           hint:
-            [on, h.at ? relativeTime(h.at) : undefined].filter(Boolean).join(' · ') || undefined,
+            on || h.at ? (
+              <>
+                {on}
+                {on && h.at ? ' · ' : null}
+                {h.at ? <RelativeTime value={h.at} /> : null}
+              </>
+            ) : undefined,
           run: attached(h, h.kind === 'task' ? '/tasks' : '/notes'),
         })
       }
