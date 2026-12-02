@@ -59,6 +59,12 @@ export type ObjectExtension = {
    * object has: a clash is refused, naming both.
    */
   readonly unique?: NonNullable<ObjectInput['unique']>
+  /**
+   * Record page sections (src/crm/sections.ts) added after the object's own,
+   * over the module's fields or anyone's. Each needs a key no other section on
+   * the object has: a clash is refused, naming both.
+   */
+  readonly sections?: NonNullable<ObjectInput['sections']>
 }
 
 /** A module's part of the config. Every key is checked with the rest of the config. */
@@ -245,6 +251,7 @@ type FieldPaths<E> = {
 export type ConfigPathsOf<C extends ModuleConfig> =
   | `objects.${Keys<C['objects']>}`
   | FieldPaths<C['extend']>
+  | `objects.${Keys<C['extend']>}.sections.${string}`
   | `roles.${Keys<C['roles']>}`
   | `guides.${Keys<C['guides']>}`
 
@@ -252,6 +259,7 @@ export type ConfigPathsOf<C extends ModuleConfig> =
 type AnyConfigPath =
   | `objects.${string}`
   | `objects.${string}.fields.${string}`
+  | `objects.${string}.sections.${string}`
   | `roles.${string}`
   | `guides.${string}`
 

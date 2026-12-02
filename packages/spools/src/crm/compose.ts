@@ -44,10 +44,14 @@ const looseRule = z.looseObject({
   fields: z.array(z.string()).default([]),
 })
 
+/** A record page section (src/crm/sections.ts), read for its key: the rest is checked with the config. */
+const looseSection = z.looseObject({ key: z.string() })
+
 const looseObject = z.looseObject({
   fields: z.record(z.string(), z.unknown()).optional(),
   actions: z.array(z.looseObject({ id: z.string() })).optional(),
   unique: z.array(looseRule).optional(),
+  sections: z.array(looseSection).optional(),
 })
 
 export const looseConfig = z.looseObject({
@@ -59,6 +63,7 @@ export const looseConfig = z.looseObject({
         fields: z.record(z.string(), z.unknown()).optional(),
         actions: z.array(z.looseObject({ id: z.string() })).optional(),
         unique: z.array(looseRule).optional(),
+        sections: z.array(looseSection).optional(),
       }),
     )
     .optional(),
@@ -212,6 +217,8 @@ export function composeConfig(
   const fieldOwners = new Map<string, Contributor>()
   // Who each uniqueness rule a module added to another's object is from, by its path.
   const ruleOwners = new Map<string, Contributor>()
+  // Who each record page section a module added to another's object is from, by its path.
+  const sectionOwners = new Map<string, Contributor>()
 
   for (const [key, { who, value }] of objects) {
     const given = who.kind === 'module' ? moduleObject(contributors, who.name, key) : undefined
@@ -285,10 +292,34 @@ export function composeConfig(
         }
       }
 
+      // Record page sections (src/crm/sections.ts) a module adds to an object it doesn't own, after
+      // the object's own: each must have a key nobody else's section on the object has. A section
+      // may name any field of the object, whoever gave it; the composed config checks that.
+      const sections = [...(object.value.sections ?? [])]
+
+      for (const section of extension.sections ?? []) {
+        const path = `objects.${target}.sections.${section.key}`
+
+        const held =
+          sectionOwners.get(path) ??
+          (sections.some((other) => other.key === section.key) ? object.who : undefined)
+
+        if (held === undefined) {
+          sections.push(section)
+          sectionOwners.set(path, who)
+        } else if (!(held.kind === 'app' && overrides.take(path))) {
+          problems.push(clash(path, held, who))
+        }
+      }
+
       const value: LooseObject = { ...object.value, fields, actions }
 
       if (unique.length > 0) {
         value.unique = unique
+      }
+
+      if (sections.length > 0) {
+        value.sections = sections
       }
 
       objects.set(target, { who: object.who, value })

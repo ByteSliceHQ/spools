@@ -1565,6 +1565,43 @@
               ]
             }
           },
+          "sections": {
+            "maxItems": 30,
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "key": {
+                  "type": "string",
+                  "pattern": "^[a-z][a-zA-Z0-9]*$"
+                },
+                "label": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 60
+                },
+                "fields": {
+                  "minItems": 1,
+                  "maxItems": 100,
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "pattern": "^[a-z][a-zA-Z0-9]*$"
+                  }
+                },
+                "collapsed": {
+                  "default": false,
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "key",
+                "label",
+                "fields"
+              ],
+              "additionalProperties": false
+            }
+          },
           "files": {
             "type": "object",
             "properties": {
@@ -4267,6 +4304,35 @@
               }
             },
             "additionalProperties": false
+          },
+          "record": {
+            "type": "object",
+            "propertyNames": {
+              "type": "string",
+              "pattern": "^[a-z][a-zA-Z0-9]*$"
+            },
+            "additionalProperties": {
+              "type": "object",
+              "properties": {
+                "open": {
+                  "maxItems": 50,
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "pattern": "^[a-z][a-zA-Z0-9]*$"
+                  }
+                },
+                "hide": {
+                  "maxItems": 50,
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "pattern": "^[a-z][a-zA-Z0-9]*$"
+                  }
+                }
+              },
+              "additionalProperties": false
+            }
           }
         },
         "required": [
