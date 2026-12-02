@@ -2,7 +2,7 @@ import { Effect } from 'effect'
 import { z } from 'zod'
 
 import { cleanFilters, cleanSort, type Filters, type Sort, SYSTEM_COLUMNS } from '../crm/filters'
-import { mustSee } from './object-access'
+import { canEdit, mustSee } from './object-access'
 import { countMatching, listRecords } from './records'
 import { CurrentAccess } from './runtime/access'
 import { Invalid, NotFound } from './runtime/errors'
@@ -177,12 +177,15 @@ export const resolveViews = Effect.fn('views.resolveViews')(function* (
  * view is what every scope's people open a list with: its name, its filters and
  * its being there are not a reader's to change. A view only its maker sees is
  * theirs, as a favourite is, and stays theirs to make, change and delete.
- * Nothing to check in a Spool without scopes, or for the server's own work.
+ * Role access (object-access.ts) keeps the same for an object someone may only
+ * read: its shared views are not theirs to change either. Nothing to check in a
+ * Spool without scopes or role access, or for the server's own work.
  */
-const mustShare = Effect.fn('views.mustShare')(function* (own: boolean) {
+const mustShare = Effect.fn('views.mustShare')(function* (objectKey: string, own: boolean) {
   const access = scopesOn() ? yield* CurrentAccess : null
+  const readsOnly = !(yield* canEdit(objectKey))
 
-  return own || !access || access.write === 'all' || access.write.length > 0
+  return own || (!readsOnly && (!access || access.write === 'all' || access.write.length > 0))
     ? undefined
     : yield* new Invalid({
         message:
@@ -209,7 +212,7 @@ export const saveView = Effect.fn('views.saveView')(function* (
   )
 
   // Other people's private views were left out above: one that is private here is this person's own.
-  yield* mustShare(view.source === 'saved' && view.settings.private === true)
+  yield* mustShare(objectKey, view.source === 'saved' && view.settings.private === true)
 
   // Whether a view is private is settled when it is made: a change never makes one everyone's.
   const { label, private: _private, ...settingsPatch } = patch
@@ -257,7 +260,7 @@ export const createView = Effect.fn('views.createView')(function* (
 ) {
   // An object kept from whoever asks has no views for them (object-access.ts).
   yield* mustSee(objectKey)
-  yield* mustShare(input.private === true)
+  yield* mustShare(objectKey, input.private === true)
 
   const source = input.copyFrom
     ? (yield* resolveViews(objectKey, userId)).find((v) => v.id === input.copyFrom)
@@ -305,7 +308,7 @@ export const deleteView = Effect.fn('views.deleteView')(function* (
 
   // A private view that got this far is this person's own. Anything else is everyone's, a
   // config view's override row included.
-  yield* mustShare(!!saved && parse(saved.settings).private === true)
+  yield* mustShare(objectKey, !!saved && parse(saved.settings).private === true)
 
   // A saved view goes; a config view loses its override row, which puts it back as the config says.
   yield* store.remove(SavedView, { where: saved ? { id: viewId } : { objectKey, key: viewId } })

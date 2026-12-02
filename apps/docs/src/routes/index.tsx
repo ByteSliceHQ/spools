@@ -73,7 +73,7 @@ const foundations = [
     text: 'Failures are typed with Effect, and calls are retried where that is safe.',
   },
   {
-    title: 'More than 500 tests',
+    title: 'More than 1,300 tests',
     text: 'The server tests run on all three database adapters.',
   },
 ] as const

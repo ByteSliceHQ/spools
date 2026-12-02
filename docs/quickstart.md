@@ -23,7 +23,8 @@ sign-in lets you straight in. A production build refuses to start with it.
 | File                    | What it holds                                                         |
 | ----------------------- | --------------------------------------------------------------------- |
 | `crm.config.json`       | Objects, fields, views, actions, automations, and email sequences     |
-| `src/spool.server.ts`   | The services your CRM runs on                                         |
+| `src/spool.server.ts`   | The services your CRM runs on, and the modules it uses                |
+| `src/spool.ui.ts`       | The browser halves of sign-in and of modules                          |
 | `src/app/extensions.ts` | Your hooks and handlers                                               |
 | `src/routes`            | One small file per page. Delete one to drop a page, or write your own |
 | `swirls`                | Swirls workflows and the assistant                                    |
@@ -121,7 +122,12 @@ tables with `bun run db:push`.
 
 ## Next
 
-- Say who may sign in with [`access`](configuration.md#access).
+- Say who may sign in with [`access`](configuration.md#access), and what each
+  [role](roles.md#access) may reach.
+- Keep records right with [record rules](configuration.md#record-rules): unique, locked,
+  append-only and server-only fields.
+- Add a feature set as a [module](modules.md), or let people who are not teammates in through
+  [a door of your own](extending.md#building-your-own-door).
 - Read about [signing in](auth.md), [databases](database.md), and
   [writing an adapter](adapters.md#write-your-own).
 - Add [workflows and the assistant](swirls.md).

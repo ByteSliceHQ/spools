@@ -13,12 +13,15 @@ Built and maintained by the team at [Swirls](https://swirls.ai).
 Your agents write a config, choose the services and add your own code. Spools handles everything underneath:
 
 - **Access checked on every request.** Pages and endpoints check the session and the access list. Lint refuses one your agent writes without the check.
+- **Roles the server enforces.** A role can be denied an object or left to read it, and a branch kept to its own records. The check is in the data layer, for every page, search, export and your own code.
 - **Typed Postgres tables.** Each object is a table in your database, with migrations and row-level security.
+- **Rules that hold for every writer.** Unique values, locked and append-only records, and fields set once are each a line of config, kept for the interface, imports, the assistant and your own code alike. A field can also be left to the server to write.
 - **Each email sent once.** Sequences keep their place through a restart, and two servers never send the same email.
 - **Each post sent once.** Social posts go out when a teammate approves them, to LinkedIn, X, Facebook or a network you add, and never twice.
 - **Secrets kept on the server.** Tokens are sealed before they are stored, and the build fails if server code built on Effect reaches the browser.
 - **Time limits on outside calls.** Failures are typed with [Effect](https://effect.website), and calls are retried where that is safe.
-- **More than 500 tests.** The server tests run on all three database adapters.
+- **Modules.** A feature set (its objects, code, tables and panels) plugs into any Spool, and a clash with yours is refused, never silently won.
+- **More than 1,300 tests.** The server tests run on all three database adapters.
 
 Most changes are a few lines you can read. The framework updates as a package, so you never merge it. You can [import your records](https://spools.codes/docs/coding-agents#moving-from-another-crm) from HubSpot, Salesforce or a spreadsheet.
 
@@ -78,44 +81,49 @@ export default defineSpool({
 
 Each page and endpoint is a small file in `src/routes`. Delete one to drop a page, or write your own.
 
-| Import                                                                             | What it is                                                             |
-| ---------------------------------------------------------------------------------- | ---------------------------------------------------------------------- |
-| `@swirls/spools`                                                                   | `defineSpool`                                                          |
-| `@swirls/spools/extensions`                                                        | For `src/app/extensions.ts`: hooks, handlers, and the record functions |
-| `@swirls/spools/auth/*`, `database/*`, `files/*`, `email/*`, `vault/*`, `agents/*` | The adapters that ship with it                                         |
-| `@swirls/spools/adapter`                                                           | What an adapter is written with                                        |
-| `@swirls/spools/pages/*`, `api/*`, `ui/*`                                          | Pages, endpoints, and interface parts for your route files             |
+| Import                                                                                              | What it is                                                             |
+| --------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------- |
+| `@swirls/spools`                                                                                    | `defineSpool`                                                          |
+| `@swirls/spools/extensions`                                                                         | For `src/app/extensions.ts`: hooks, handlers, and the record functions |
+| `@swirls/spools/module`, `ui/slots`                                                                 | What a [module](https://spools.codes/docs/modules) is written with     |
+| `@swirls/spools/auth/*`, `database/*`, `files/*`, `email/*`, `vault/*`, `agents/*`, `rate-limits/*` | The adapters that ship with it                                         |
+| `@swirls/spools/adapter`                                                                            | What an adapter is written with                                        |
+| `@swirls/spools/pages/*`, `api/*`, `ui/*`                                                           | Pages, endpoints, and interface parts for your route files             |
 
 ## Parts
 
-| Part       | Ships with                                                                          | Without one                                 |
-| ---------- | ----------------------------------------------------------------------------------- | ------------------------------------------- |
-| `auth`     | Clerk, Better Auth, a development sign-in                                           | Required                                    |
-| `database` | Any Postgres through Effect SQL, PGlite in the server, Prisma 8 (release candidate) | Required                                    |
-| `files`    | Your database with a local disk or any S3 bucket, FlashDrive                        | The Files pages say files aren't set up     |
-| `email`    | Resend, or your own function                                                        | Emails are logged                           |
-| `vault`    | CipherStash, AES-256-GCM                                                            | No outside tokens are stored                |
-| `agents`   | Swirls                                                                              | Workflows are skipped, the assistant is off |
+| Part         | Ships with                                                                          | Without one                                 |
+| ------------ | ----------------------------------------------------------------------------------- | ------------------------------------------- |
+| `auth`       | Clerk, Better Auth, a development sign-in                                           | Required                                    |
+| `database`   | Any Postgres through Effect SQL, PGlite in the server, Prisma 8 (release candidate) | Required                                    |
+| `files`      | Your database with a local disk or any S3 bucket, FlashDrive                        | The Files pages say files aren't set up     |
+| `email`      | Resend, or your own function                                                        | Emails are logged                           |
+| `vault`      | CipherStash, AES-256-GCM                                                            | No outside tokens are stored                |
+| `agents`     | Swirls                                                                              | Workflows are skipped, the assistant is off |
+| `rateLimits` | Counts in the server's memory, or in your database                                  | Counted in memory, per instance             |
 
-Every database adapter passes the same 122 integration tests. See [choosing adapters and writing your own](https://spools.codes/docs/adapters).
+Every database adapter runs the same integration tests. See [choosing adapters and writing your own](https://spools.codes/docs/adapters).
+
+A feature set of your own, or someone else's, plugs in as a [module](https://spools.codes/docs/modules): `modules: [approvals]` in the same file. [`examples/modules/approvals`](./examples/modules/approvals) is a worked one.
 
 ## Before deploying
 
-Read the [deployment guide](https://spools.codes/docs/deployment) and the [security guide](https://spools.codes/docs/security). Everyone on the access list can see and change every record, and fields marked `encrypted` are stored as plaintext until `@cipherstash/stack-prisma` supports Prisma 8.
+Read the [deployment guide](https://spools.codes/docs/deployment) and the [security guide](https://spools.codes/docs/security). Everyone on the access list can see and change every record until you give roles [access](https://spools.codes/docs/roles#access) or turn on [record scopes](https://spools.codes/docs/security#record-scopes), and fields marked `encrypted` are stored as plaintext until `@cipherstash/stack-prisma` supports Prisma 8.
 
 Spools is early software (0.x). It works end to end, and minor versions may include breaking changes, which the [changelog](./packages/spools/CHANGELOG.md) explains.
 
 ### Status
 
-| Area                                                                           | State                                                                                           |
-| ------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------- |
-| Config, records, views, search, tasks, notes, reports, CSV, actions, sequences | Unit and integration tested on PGlite, Postgres through Effect SQL, and Postgres through Prisma |
-| Interface                                                                      | Browser tests cover access, records, the board, search, import, tasks and the assistant         |
-| Swirls workflows, assistant, tool API                                          | `swirls doctor` clean and the tool API tested; not yet run against a live project               |
-| Better Auth, Resend, FlashDrive, S3, the AES vault                             | Tested against stand-ins; not yet run against live accounts                                     |
-| Marketing: the website check, posts, ad results, and each built-in network     | Tested against stand-ins; not yet run against live LinkedIn, X, Meta or Google Ads accounts     |
-| Clerk, CipherStash, the Swirls adapter                                         | Only the code around the service is tested; not yet run against live accounts                   |
-| Field encryption in the database                                               | Not yet                                                                                         |
+| Area                                                                               | State                                                                                           |
+| ---------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------- |
+| Config, records, views, search, tasks, notes, reports, CSV, actions, sequences     | Unit and integration tested on PGlite, Postgres through Effect SQL, and Postgres through Prisma |
+| Modules, record rules, role access, live updates, idempotent requests, rate limits | Unit and integration tested on the same three stores, each on a Spool of its own                |
+| Interface                                                                          | Browser tests cover access, records, the board, search, import, tasks and the assistant         |
+| Swirls workflows, assistant, tool API                                              | `swirls doctor` clean and the tool API tested; not yet run against a live project               |
+| Better Auth, Resend, FlashDrive, S3, the AES vault                                 | Tested against stand-ins; not yet run against live accounts                                     |
+| Marketing: the website check, posts, ad results, and each built-in network         | Tested against stand-ins; not yet run against live LinkedIn, X, Meta or Google Ads accounts     |
+| Clerk, CipherStash, the Swirls adapter                                             | Only the code around the service is tested; not yet run against live accounts                   |
+| Field encryption in the database                                                   | Not yet                                                                                         |
 
 What's next is in the [roadmap](./ROADMAP.md).
 
@@ -136,7 +144,7 @@ The starter CRM runs at http://localhost:3000 and the website at http://127.0.0.
 | `packages/create-spools` | `@swirls/create-spools`, which makes a new Spool                     |
 | `apps/starter`           | A working Spool: what `create-spools` copies, and where work happens |
 | `apps/docs`              | Source for [spools.codes](https://spools.codes)                      |
-| `examples`               | Adapters written outside the framework                               |
+| `examples`               | Adapters and a module written outside the framework                  |
 | `docs`                   | The documentation                                                    |
 
 ## Help and contributions

@@ -21,9 +21,11 @@ import { crmConfig } from './spool'
 
 /**
  * Server functions for the file browser (the Files page and a record's Files
- * tab). Anyone who may use the CRM may see and change everything in the file
- * store, as they may notes and tasks. The store's key stays on the server: the
- * browser only ever gets a transfer URL for the one file it is sending.
+ * tab). Anyone who may use the CRM may see and change what is in the file
+ * store, except what record scopes and role access keep from them (files.ts
+ * checks every folder and file it is asked about): a record's folder is changed
+ * only by whoever may change the record. The store's key stays on the server:
+ * the browser only ever gets a transfer URL for the one file it is sending.
  */
 
 const id = z.string().uuid()

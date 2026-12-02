@@ -51,8 +51,11 @@ type Site = {
 
 const RECORD = 'the record must be one its changer may write'
 
+const ROLE =
+  'role access: the record’s object must be one its changer may change, not one their roles let them only read (`mustEdit`)'
+
 const FOLDER =
-  'the folder (and so every record whose folder it is in) must be within reach to write'
+  'the folder (and so every record whose folder it is in) must be within reach to write, by record scopes and by role access (`folderEditable`)'
 
 const BUSINESS =
   'the whole business’s, not a record’s: changed and sent only for someone who can change something (`mustChange`), never for a read-only person'
@@ -116,12 +119,55 @@ const SITES: readonly Site[] = [
     after: /mustWrite\(/,
     why: RECORD,
   },
+  // Role access comes before the app's hooks too, not only in records.ts after them.
+  {
+    file: 'server/service.ts',
+    within: 'createRecord',
+    effect: /fromHook\('beforeCreate'/,
+    after: /mustEdit\(/,
+    why: ROLE,
+  },
+  {
+    file: 'server/service.ts',
+    within: 'updateRecord',
+    effect: /fromHook\('beforeUpdate'/,
+    after: /mustEdit\(/,
+    why: ROLE,
+  },
+  {
+    file: 'server/service.ts',
+    within: 'deleteRecord',
+    effect: /fromHook\('beforeDelete'/,
+    after: /mustEdit\(/,
+    why: ROLE,
+  },
+  {
+    file: 'server/actions.ts',
+    within: 'runTarget',
+    effect: /fromHook\(/,
+    after: /mustEdit\(/,
+    why: ROLE,
+  },
   {
     file: 'server/actions.ts',
     within: 'startWorkflow',
     effect: /executeWorkflow\(/,
     after: null,
     why: 'only reached through runTarget (the `swirls` kind), which has checked',
+  },
+  {
+    file: 'server/workspace.ts',
+    within: 'sendRecordEmail',
+    effect: /sendFromMailbox\(/,
+    after: /mustEdit\(/,
+    why: ROLE,
+  },
+  {
+    file: 'server/workspace.ts',
+    within: 'sendRecordEmail',
+    effect: /email\.send\(/,
+    after: /mustEdit\(/,
+    why: ROLE,
   },
   {
     file: 'server/workspace.ts',
@@ -159,6 +205,13 @@ const SITES: readonly Site[] = [
     effect: /take\(run, now\)/,
     after: /\.insert\(SequenceRun/,
     why: 'the enrolment is a row on the record, which the store takes only from someone who may change the record',
+  },
+  {
+    file: 'server/campaigns.ts',
+    within: 'enroll',
+    effect: /take\(run, now\)/,
+    after: /mustEdit\(/,
+    why: `${ROLE}; the store's guard knows nothing of roles`,
   },
   {
     file: 'server/campaigns.ts',
@@ -248,6 +301,13 @@ const SITES: readonly Site[] = [
   },
   {
     file: 'server/files.ts',
+    within: 'recordFolder',
+    effect: /files\.ensureFolders\(/,
+    after: /canEdit\(objectKey\)/,
+    why: `${ROLE}: someone who may only read it finds no folder made`,
+  },
+  {
+    file: 'server/files.ts',
     within: 'plannedPath',
     effect: /fromHook\('files\.location'/,
     after: null,
@@ -262,10 +322,17 @@ const SITES: readonly Site[] = [
   },
   {
     file: 'server/files.ts',
+    within: 'startUpload',
+    effect: /files\.startUpload\(/,
+    after: /recordEditable\(input\.record\.objectKey\)/,
+    why: `${ROLE}, for the record its timeline line goes on`,
+  },
+  {
+    file: 'server/files.ts',
     within: 'relayContent',
     effect: /files\.relay\(/,
     after: /pendingUpload\(/,
-    why: 'pendingUpload asks again whether the folder may be added to',
+    why: 'pendingUpload asks again whether the folder may be added to, and the record changed (role access)',
   },
   {
     file: 'server/files.ts',

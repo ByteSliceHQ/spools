@@ -41,9 +41,11 @@ In the rest of this file `P` is `packages/spools/src`, and a path that starts wi
   `crm.config.schema.json`: they're generated, and CI fails if they drift.
 - **A Spool chooses its services in `src/spool.server.ts`** (`defineSpool`), and auth's
   browser half in `src/spool.ui.ts`. The framework asks for **ports** (`Store`, `Auth`,
-  `FileStore`, `Email`, `Vault`, `Agents`, `RateLimiter`) and never imports an adapter, a vendor's SDK
-  or the app: lint refuses it. Adapters are in `P/adapters/<port>/<name>`
-  (`docs/adapters.md`).
+  `FileStore`, `Email`, `Vault`, `Agents`, `RateLimiter`, and `Tokens`, which an auth
+  adapter may also give) and never imports an adapter, a vendor's SDK or the app: lint refuses
+  it. Adapters are in `P/adapters/<port>/<name>` (`docs/adapters.md`). Feature sets a Spool
+  plugs in are `modules` in the same file, their browser halves in `src/spool.ui.ts`
+  (`docs/modules.md`).
 - **Extend, don't patch.** App-specific server code goes in `src/app/extensions.ts`
   (handlers, hooks, run-target kinds, email transport, integration providers, the file
   layout). Only change `packages/spools` when adding a framework capability.
@@ -82,6 +84,11 @@ In the rest of this file `P` is `packages/spools/src`, and a path that starts wi
 - **Browser code imports `P/crm/naming.ts` for helpers**, not `config-schema.ts`
   (which pulls Zod and the config schema into the browser bundle). Type-only
   imports are fine. Pages reach the auth provider with `useAuth()` (`P/crm/ui/auth.tsx`).
+- **Page code draws a moment with `<RelativeTime>`** (`P/crm/ui/kit.tsx`), never by calling
+  `relativeTime(...)` during render: "3 minutes ago" differs between the server that draws a
+  page and the browser that takes it over, and React rebuilds the tree over the difference.
+  `packages/spools/tests/unit/relative-time.test.ts` reads `P/crm/ui`, `P/views` and `P/pages`
+  and fails for one that does.
 - **System columns.** Every object's table has `createdAt`, `updatedAt`,
   `createdBy`, `lastActivityAt`, `lastContactedAt` and `nextTaskDue`
   (`SYSTEM_COLUMNS` in `P/crm/filters.ts`). They can be shown, sorted and
@@ -92,16 +99,18 @@ In the rest of this file `P` is `packages/spools/src`, and a path that starts wi
   keys. An adapter may add its own (`tables`), which must not depend on the environment.
 - **Timeline summaries are sentence fragments** that follow the actor's name
   ("changed Stage to Won", "added a note: Pricing call"): lower-case, no full stop.
-- **Single business per deployment**, deny-by-default `access` allowlist. No roles unless the
-  config has `scopes` (record scopes: `P/crm/scopes.ts`, docs/security.md#record-scopes). Then
+- **Single business per deployment**, deny-by-default `access` allowlist. Everyone on it
+  reaches every record unless the config gives a role `access` (role access, below) or has
+  `scopes` (record scopes: `P/crm/scopes.ts`, docs/security.md#record-scopes). With scopes
   every store is behind the guard in `P/server/store/scope.ts`, which narrows each call to the
   scopes of whoever the request is for (`CurrentAccess`). Don't work around it: code with
   nobody signed in (a cron route, a schedule, a script) runs inside `asSystem(...)` or it is
   refused a scoped table, and a new store method doesn't build until it says what it does
   about scopes. The file store is checked separately, in `P/server/files.ts`. Anything the
   server does outside its database (an email, a workflow, the app's own code, the file store)
-  comes after the check that says who may: `mustWrite` in `P/server/scopes.ts` for a record,
-  `folderInReach` for a folder. `packages/spools/tests/unit/effects-after-checks.test.ts`
+  comes after the check that says who may: `mustWrite` in `P/server/scopes.ts` and role
+  access's `mustEdit` (`P/server/object-access.ts`) for a record, `folderInReach` for a folder
+  (it asks both). `packages/spools/tests/unit/effects-after-checks.test.ts`
   lists every such place and fails for one that is new or checks late. A row that hangs off a
   record carries a copy of its record's scope, which is stale after a change to
   `scopes.objects` until `spools scopes backfill` (`P/server/scope-backfill.ts`). A scope a
@@ -127,6 +136,14 @@ In the rest of this file `P` is `packages/spools/src`, and a path that starts wi
   the tool API, and carried into the app's promise code as scopes are (`fromHook`, `runServer`): anything new that reads records, or rows hung off them, checks it (`mustSee`,
   `mustEdit`, `seen`, `hiddenObjects`); a denied object is "not found". Pages hide what either
   refuses (`fieldEditable`, `pageReach`), for their own sake only.
+- **`asSystem` is what marks the server's own work.** Both forms (the Effect one in
+  `P/server/scopes.ts`, the promise one in `P/server/extension-api.ts`) set `SystemWork`
+  (`P/server/runtime/access.ts`), which is carried into the app's promise code with the rest.
+  It lifts record scopes and role access, and it alone deletes a record a `lock` or a
+  `parentLock` holds (`deleteRecord` in `P/server/records.ts`): a person, the assistant and code
+  with nobody said are refused. Writing with `actor: null` is a different thing: it says no
+  person is to be put down for the change (which lets a `readonly` field be set), and lifts
+  nothing. Never read "no actor" as "the system".
 
 ## Where things go
 
@@ -159,14 +176,16 @@ In the rest of this file `P` is `packages/spools/src`, and a path that starts wi
 - **An app's own door for outside callers.** No framework concept: an app builds it behind `publicRoute` from small helpers in `@swirls/spools/extensions` (docs/extending.md#building-your-own-door): `bearerToken`, `callerAddress` (`TRUST_PROXY`), `verifyToken` (the auth adapter's optional `tokens`, the `Tokens` port `P/server/runtime/tokens.ts`; Clerk's keyring `P/adapters/auth/clerk/keyring.ts`, no network call per token), `hitLimit`/`consumeLimit` (the `RateLimiter` port `P/server/runtime/rate-limit.ts`, adapters `P/adapters/rate-limits/*`; app buckets are `app:<bucket>`), `idempotent` (`P/server/idempotency.ts`, `idempotent_requests`; the claim is the insert, the work runs as it would without a key; app callers are `app:<caller>`, staff `staff:<id>`), `changedSinceAs`, `sealText`/`openText`, `writeKeptFields`. Promise wrappers in `P/server/extension-api.ts`, Effect forms in `P/server/callers.ts`, `P/server/runtime/boundary.ts` (`idempotent`). What must hold across servers (a claim, a limit) is raced from runtimes of the test's own (`tests/support/servers.ts`), in the door world (`tests/integration/door-world.ts`).
 - **Record CRUD.** `P/server/records.ts` (data) under `P/server/service.ts` (hooks, timeline, automations)
 - **Record rules, role access, change signals, live pages.** Rules: `P/crm/rules.ts` (pure), `P/server/record-rules.ts` (checks, `Conflict` from a database refusal with `clashOr`, the `spools rules` pre-flight `uniqueViolations`), the indexes in `P/server/store/schema-sql.ts` (`conditionSql`, PGlite) and `P/crm/codegen.ts` (Prisma `@@index(..., unique: true, where:)`); tests `tests/integration/rules.test.ts` on `tests/fixtures/rules.config.json`. Role access: `objectAccess` in `P/crm/roles.ts`, enforcement `P/server/object-access.ts`, every read path walked in `tests/integration/role-access.test.ts`. Signals: the `change_signals` table, `P/server/signals.ts` (`touchRecord`/`touchHanging` queue with `afterCommit` in `P/server/store/store.ts`; `changedSince`, `changedSinceFor`), `changedSinceFn` in `P/server/crm.functions.ts`, the pages' hook `P/crm/ui/live.ts` (`live` in the config). docs/configuration.md#record-rules, docs/roles.md#access
-- **Filters and sorting.** What a condition is, the operators each field type has (and each encryption mode allows), relative dates and `cleanFilters` in `P/crm/filters.ts` (pure, shared). `P/server/filter-query.ts` turns conditions into a store predicate for `listRecords` and `countMatching`. Everything that arrives from a page address, a saved view, the config or the assistant goes through `cleanFilters` first: it drops what the config doesn't allow and cuts a filter back to the size limits declared beside it (a filter fits in a link, so its cost must be bounded). Server function validators check shape only and never refuse a filter for its size or contents. The filter box, chips and editors are `P/crm/ui/filter-bar.tsx`; what typed text offers is `P/crm/suggest.ts` (pure). Filters and sort a person changes live in the list page's address (`f`, `s`) until saved to the view. docs/search-and-filters.md
+- **Filters and sorting.** What a condition is, the operators each field type has (and each encryption mode allows), relative dates (in days for every date, and to the minute for a `datetime`: `MINUTE_OPS`) and `cleanFilters` in `P/crm/filters.ts` (pure, shared). `P/server/filter-query.ts` turns conditions into a store predicate for `listRecords` and `countMatching`. Everything that arrives from a page address, a saved view, the config or the assistant goes through `cleanFilters` first: it drops what the config doesn't allow and cuts a filter back to the size limits declared beside it (a filter fits in a link, so its cost must be bounded). Server function validators check shape only and never refuse a filter for its size or contents. The filter box, chips and editors are `P/crm/ui/filter-bar.tsx`; what typed text offers is `P/crm/suggest.ts` (pure). Filters and sort a person changes live in the list page's address (`f`, `s`) until saved to the view. docs/search-and-filters.md
 - **Search (Cmd+K).** Records are matched in the browser against an index of titles and unencrypted `searchable` fields: matching, ranking and the index store in `P/crm/search.ts` (pure), built by `quickIndex` in `P/server/search.ts`, held by `searchIndex` in `P/crm/ui/session.ts`. Never put an `encrypted` field other than the title in it, nor long text. Notes, emails, calls and tasks are searched by `deepSearch` (Postgres full-text indexes declared in `P/crm/codegen.ts`). The palette is `P/crm/ui/search.tsx`
 - **Guides (the tours that show people around).** What a guide is, the built-in ones, which is offered where and the config checks in `P/crm/guides.ts` (pure, shared). An app replaces, turns off or adds guides under `guides` in `crm.config.json`, never in framework files; the welcome is offered first, then guides for one object, then the rest. Steps point at `data-guide` anchors (listed in `ANCHORS`); a step whose anchor is missing from the page is left out, so write each step to be true whenever its anchor is there. What each person has finished or dismissed is the `guide_progress` table (`P/server/guides.ts`, server functions in `P/server/guides.functions.ts`, which take no user id); it reaches the browser with the session, so offering a guide must never add a request. The offer, the step card and the Help menu are `P/crm/ui/guides.tsx`: nothing in it may be modal or take focus unasked. `CRM_GUIDES=off` stops offers (the e2e harness sets it). When a page gains or loses something a guide mentions, update the guide and docs/guides.md with it
 - **Last activity, last contacted, next task due.** Columns on every object's table, recomputed by `refreshStats` in `P/server/records.ts` whenever an activity or task is written (`addActivity`, the task functions in `workspace.ts`). Which activity kinds count is in `P/crm/filters.ts`. Write activities through `addActivity`, or run `bun run db:stats` afterwards (it exits non-zero if any object fails)
 - **Tables and the schema.** Described in `P/server/store/tables.ts` (system) and `objects.ts` (from the config). `P/crm/codegen.ts` (pure) turns them into Prisma's schema for `spools gen` (`P/cli/gen.ts`); `P/server/store/schema-sql.ts` into the SQL PGlite makes for itself. A change here must leave `prisma/schema.json` as it was unless it means to change the database
 - **A database adapter, or the store port.** `P/server/store/store.ts` (the port, `Backend`, `makeStore`), `sql.ts` (conditions as Postgres SQL, pure), `sql-store.ts` (a store over Effect's `SqlClient`); adapters `P/adapters/database/*`; what a store promises is `packages/spools/tests/unit/store.test.ts`. docs/database.md
 - **Auth.** The port `P/server/runtime/auth.ts` (directory, `session`, `handle`) and `P/crm/ui/auth.tsx` (browser half); adapters `P/adapters/auth/*`. Who may use the CRM is `P/server/users.ts`, from the config's access list and the verified email. docs/auth.md
-- **What an app may import.** `exports` in `packages/spools/package.json`
+- **What an app may import.** `exports` in `packages/spools/package.json`; listed for people in docs/api.md
+- **A `spools` command.** `P/cli/<name>.ts`, named in `P/cli/main.ts`, with a row in docs/api.md and, when an app runs it often, a script in `apps/starter/package.json`
+- **Documentation.** `docs/<page>.md`, each listed in `apps/docs/src/nav.ts`. `bun run index-docs` in `apps/docs` rewrites `apps/docs/src/docs-manifest.json`, and `apps/docs/src/docs.test.ts` fails when it is stale, a page is missing from the menu, or a link between pages or to a file in the repository leads nowhere. What an existing app must do after an update goes in `docs/upgrading.md` and the changeset. What a new Spool's agent is told is `packages/create-spools/overrides/AGENTS.md`
 - **What a new Spool starts as.** `apps/starter`, through `packages/create-spools/scripts/template.ts`, with `packages/create-spools/overrides` on top. `bun run check:package` makes one from the packed packages and runs it
 - **Env vars.** `.env.example`, the `Config` declaration (and `features` entry, for the boot report) in `P/server/runtime/config.ts`; required ones in `P/server/env.ts`
 - **New server module.** `P/server/<name>.ts` with `Effect.fn` functions; tests use `run`/`failure` (integration) or `testRuntime` with fake layers (unit) from `@swirls/spools/testing` (`P/testing/run.ts`). docs/server-code.md
@@ -187,7 +206,9 @@ bun run docs               # the website alone
 bun run verify             # everything below
 bun run check-types
 bun run test               # unit tests
-bun run test:integration   # the server on PGlite; TEST_STORE=postgres|prisma with DATABASE_URL for the others
+bun run test:integration   # the server on PGlite; TEST_STORE=postgres|prisma with DATABASE_URL for the others.
+                           # A suite with a Spool of its own opens its store with openFixtureStore
+                           # (packages/spools/tests/support/fixture-store.ts), so it follows TEST_STORE too
 bun run lint               # oxlint
 bun run fmt                # oxfmt, in place
 bun run check:package      # builds and packs the packages, makes a new Spool from them and runs it

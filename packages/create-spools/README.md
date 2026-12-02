@@ -17,4 +17,11 @@ bun run dev
 | `--yes`             | Take the defaults instead of asking                |
 | `--no-install`      | Don't install packages or run the first-time setup |
 
+The new folder is a copy of the Spool the framework is developed on: its config, its route
+files, `src/spool.server.ts` for the services and `src/spool.ui.ts` for their browser halves.
+It is ready for [modules](https://spools.codes/docs/modules): `src/routes/__root.tsx` has the
+`SpoolUiProvider` their panels need, and `src/spool.ui.ts` the list to add them to. A Spool
+made with an earlier version adds both by hand
+([Upgrading](https://spools.codes/docs/upgrading#modules)).
+
 Licensed under [Apache-2.0](./LICENSE).

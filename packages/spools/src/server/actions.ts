@@ -3,7 +3,7 @@ import { Cause, Effect } from 'effect'
 import type { RunContext, RunResult, RunTargetHandler } from '../crm/extensions'
 import { automationRuns } from '../crm/sequences'
 import { enroll } from './campaigns'
-import { unrestricted } from './object-access'
+import { mustEdit, unrestricted } from './object-access'
 import { addActivity, type CrmRecord, valueText } from './records'
 import { Agents } from './runtime/agents'
 import { runServer } from './runtime/app'
@@ -126,7 +126,10 @@ export const runTarget = Effect.fn('actions.runTarget')(function* (
 
   // A target changes things: it starts a workflow, sends email, runs the app's own code. So it
   // runs only for someone who may change the record, and is refused before anything is started,
-  // not when the first write comes back refused with the work already under way.
+  // not when the first write comes back refused with the work already under way. By role access
+  // too: someone who may only read these records starts nothing for one (automations run
+  // `unrestricted`, after a change that was let through).
+  yield* mustEdit(ctx.objectKey)
   yield* mustWrite(ctx.objectKey, ctx.record)
 
   const { handler, name } = found

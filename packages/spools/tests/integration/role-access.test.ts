@@ -3,18 +3,19 @@ import { beforeAll, describe, expect, test } from 'bun:test'
 import type { Effect } from 'effect'
 
 import { objectAccess } from '../../src/crm/roles'
+import { runTarget } from '../../src/server/actions'
 import * as api from '../../src/server/extension-api'
 import { accessOfPerson, asPerson, withObjectAccess } from '../../src/server/object-access'
 import * as records from '../../src/server/records'
 import type { AppServices } from '../../src/server/runtime/app'
 import { fromHook, Invalid, NotFound } from '../../src/server/runtime/errors'
-import { asSystem } from '../../src/server/scopes'
+import { asSystem, changesNothing } from '../../src/server/scopes'
 import { deepSearch, quickIndex, suggestValues } from '../../src/server/search'
 import * as service from '../../src/server/service'
 import { crmConfig } from '../../src/server/spool'
 import { TeamRole } from '../../src/server/store/tables'
 import { runTool } from '../../src/server/tools'
-import { createView, resolveViews } from '../../src/server/views'
+import { createView, deleteView, resolveViews, saveView } from '../../src/server/views'
 import * as workspace from '../../src/server/workspace'
 import { db, failure, run } from '../../src/testing/run'
 import { useRulesSpool } from '../support/rules-spool'
@@ -25,7 +26,22 @@ import { useRulesSpool } from '../support/rules-spool'
 // everything. Every read path a page or the assistant has is walked for the
 // ledger, which must be "not found" and never leak, not even as a relation's title.
 
-useRulesSpool()
+/** Every `before` hook the app ran, by object: a change role access refuses must run none. */
+const hookCalls: string[] = []
+
+useRulesSpool({
+  hooks: {
+    beforeCreate: ({ objectKey }) => {
+      hookCalls.push(`beforeCreate:${objectKey}`)
+    },
+    beforeUpdate: ({ objectKey }) => {
+      hookCalls.push(`beforeUpdate:${objectKey}`)
+    },
+    beforeDelete: ({ objectKey }) => {
+      hookCalls.push(`beforeDelete:${objectKey}`)
+    },
+  },
+})
 
 const office = { id: 'user_office', email: 'office@example.com', name: 'Office' }
 const designer = { id: 'user_designer', email: 'designer@example.com', name: 'Dee Signer' }
@@ -248,11 +264,10 @@ describe('a denied object is not found on every read path', () => {
 
     expect(await denied(workspace.exportCsv('ledger', {}))).toBeInstanceOf(NotFound)
 
-    const imported = await as(designer)(
-      service.importRecords('ledger', [{ path: 'new.csv' }], designer),
-    )
-
-    expect(imported).toMatchObject({ created: 0, errors: [{ message: 'Record not found' }] })
+    // Refused once, before any row: not one "not found" for each line of the file.
+    expect(
+      await denied(service.importRecords('ledger', [{ path: 'new.csv' }], designer)),
+    ).toBeInstanceOf(NotFound)
   })
 
   test('the timeline on Home', async () => {
@@ -300,6 +315,183 @@ describe('read-only objects', () => {
     await run(
       asPerson(designer)(service.createRecord('crews', { name: 'Designer crew' }, designer)),
     )
+  })
+
+  test("are refused before the app's `before` hooks run, which run for a change that goes ahead", async () => {
+    hookCalls.length = 0
+
+    await refused(designer)(service.createRecord('jobs', { name: 'x' }, designer))
+    await refused(designer)(service.updateRecord('jobs', job, { name: 'x' }, designer))
+    await refused(designer)(service.deleteRecord('jobs', job, designer))
+    await refused(designer)(service.updateRecord('ledger', entry, { path: 'x' }, designer))
+    await refused(designer)(service.importRecords('jobs', [{ name: 'Imported' }], designer))
+    expect(hookCalls).toEqual([])
+
+    const crew = await as(designer)(service.createRecord('crews', { name: 'Hooked' }, designer))
+    expect(hookCalls).toEqual(['beforeCreate:crews'])
+    await as(designer)(service.deleteRecord('crews', crew.id, designer))
+  })
+
+  const readOnly = 'You can look at jobs but not change them.'
+
+  test('take no note, task, logged call or email from someone who may only read them', async () => {
+    const said = async <A, E extends { message: string }>(
+      program: Effect.Effect<A, E, AppServices>,
+    ) => (await refused(designer)(program)).message
+
+    const jobTask = (await as(office)(workspace.listTasks({ objectKey: 'jobs', recordId: job })))[0]
+
+    const jobNote = await as(office)(
+      workspace.createNote(
+        { title: 'Office note', body: 'b', objectKey: 'jobs', recordId: job },
+        office,
+      ),
+    )
+
+    expect(
+      await said(
+        workspace.createNote({ title: 'x', body: 'y', objectKey: 'jobs', recordId: job }, designer),
+      ),
+    ).toBe(readOnly)
+
+    expect(await said(workspace.updateNote(jobNote.id, { body: 'changed' }))).toBe(readOnly)
+    expect(await said(workspace.deleteNote(jobNote.id))).toBe(readOnly)
+
+    expect(
+      await said(
+        workspace.createTask({ title: 'x', objectKey: 'jobs', recordId: job }, designer.id),
+      ),
+    ).toBe(readOnly)
+
+    // Even one assigned to them: completing it is a change to what hangs off the job.
+    expect(jobTask?.title).toBe('Job task')
+
+    expect(
+      await said(workspace.updateTask(String(jobTask?.id), { completed: true }, designer.id)),
+    ).toBe(readOnly)
+
+    expect(await said(workspace.deleteTask(String(jobTask?.id)))).toBe(readOnly)
+
+    // Nor moved onto a job from somewhere they may change.
+    const own = await as(designer)(workspace.createTask({ title: 'Mine' }, designer.id))
+
+    expect(await said(workspace.updateTask(own.id, { objectKey: 'jobs', recordId: job }))).toBe(
+      readOnly,
+    )
+
+    expect(
+      await said(
+        workspace.logActivity({ objectKey: 'jobs', recordId: job, kind: 'call' }, designer),
+      ),
+    ).toBe(readOnly)
+
+    expect(
+      await said(
+        workspace.sendRecordEmail(
+          { objectKey: 'jobs', recordId: job, field: 'name', subject: 's', body: 'b' },
+          designer,
+        ),
+      ),
+    ).toBe(readOnly)
+
+    // What they may change is theirs as before: a task on no record, a note on a crew.
+    const crew = await as(office)(service.createRecord('crews', { name: 'Noted' }, office))
+
+    await as(designer)(
+      workspace.createNote(
+        { title: 'n', body: 'b', objectKey: 'crews', recordId: crew.id },
+        designer,
+      ),
+    )
+
+    await as(designer)(workspace.updateTask(own.id, { completed: true }, designer.id))
+    const notes = await as(office)(workspace.listNotes({ objectKey: 'jobs', recordId: job }))
+    expect(notes.map((n) => n.body)).toEqual(['b'])
+  })
+
+  test("start no action, sequence or app code's timeline line for someone who may only read them", async () => {
+    const record = await as(office)(records.getRecord('jobs', job))
+
+    if (!record) {
+      throw new Error('The job is gone')
+    }
+
+    const ran = await refused(designer)(
+      runTarget('local:anything', {
+        objectKey: 'jobs',
+        record,
+        actor: designer,
+        trigger: 'action:x',
+      }),
+    )
+
+    expect(ran.message).toBe(readOnly)
+
+    const line = await failure(
+      asPerson(designer)(
+        fromHook('test.app', () =>
+          api.addActivity({ objectKey: 'jobs', recordId: job, kind: 'system', summary: 'x' }),
+        ),
+      ),
+    )
+
+    expect(line).toBeDefined()
+    const timeline = await as(office)(records.listActivities('jobs', job))
+    expect(timeline.some((a) => a.summary === 'x')).toBe(false)
+  })
+
+  test('their shared views are not changed by someone who may only read them; their own views are', async () => {
+    const shared = await refused(designer)(
+      createView('jobs', { label: 'Shared', type: 'table' }, designer.id),
+    )
+
+    expect(shared).toBeInstanceOf(Invalid)
+
+    expect(
+      await refused(designer)(saveView('jobs', 'all', { label: 'Renamed' }, designer.id)),
+    ).toBeInstanceOf(Invalid)
+
+    expect(await refused(designer)(deleteView('jobs', 'all', designer.id))).toBeInstanceOf(Invalid)
+
+    const mine = await as(designer)(
+      createView('jobs', { label: 'Mine', type: 'table', private: true }, designer.id),
+    )
+
+    await as(designer)(saveView('jobs', mine, { label: 'Still mine' }, designer.id))
+    await as(designer)(deleteView('jobs', mine, designer.id))
+
+    // A favourite is a person's own, and changes nothing of the job's.
+    expect(await as(designer)(workspace.toggleFavorite(designer.id, 'jobs', job))).toBe(true)
+    expect(await as(designer)(workspace.toggleFavorite(designer.id, 'jobs', job))).toBe(false)
+  })
+})
+
+describe('a role that may change no object (`readOnly: true`)', () => {
+  test('changes nothing of the business’s either: no task or note on no record, no shared view, no shared connection', async () => {
+    expect(await as(viewer)(changesNothing)).toBe(true)
+    expect(await as(designer)(changesNothing)).toBe(false)
+    expect(await as(office)(changesNothing)).toBe(false)
+
+    const message = 'You can look at these records, but not change them.'
+
+    expect((await refused(viewer)(workspace.createTask({ title: 'x' }, viewer.id))).message).toBe(
+      message,
+    )
+
+    expect(
+      (await refused(viewer)(workspace.createNote({ title: 'x', body: 'y' }, viewer))).message,
+    ).toBe(message)
+
+    expect(
+      await refused(viewer)(createView('crews', { label: 'Shared', type: 'table' }, viewer.id)),
+    ).toBeInstanceOf(Invalid)
+
+    // Their own is theirs.
+    await as(viewer)(
+      createView('crews', { label: 'Mine', type: 'table', private: true }, viewer.id),
+    )
+
+    expect(await as(viewer)(workspace.toggleFavorite(viewer.id, 'jobs', job))).toBe(true)
   })
 })
 

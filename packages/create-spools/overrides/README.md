@@ -14,7 +14,8 @@ way.
 | Change                                           | Where                                     |
 | ------------------------------------------------ | ----------------------------------------- |
 | Objects, fields, views, actions, email sequences | `crm.config.json`, then `bun run crm:gen` |
-| Which services it runs on                        | `src/spool.server.ts`                     |
+| Record rules, and what each role may reach       | `crm.config.json`, then `bun run crm:gen` |
+| Which services it runs on, and which modules     | `src/spool.server.ts`, `src/spool.ui.ts`  |
 | Your own handlers and hooks                      | `src/app/extensions.ts`                   |
 | Pages                                            | `src/routes`                              |
 | Colours                                          | `src/styles.css`                          |

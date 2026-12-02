@@ -41,6 +41,15 @@ every write path:
   enforced on every read and write path, carried into the app's own code (`asSystem` lifts it).
   Timeline lines never name a record a reader is kept from; `spools timeline redact` rewrites
   older ones. The tool API wraps every timeline line and untrusted value as `{ untrusted, text }`.
+  A read-only object changes nothing of what hangs off its records either: no file or folder in
+  a record's folder (or one inside it) is added, renamed, moved or deleted, no folder is made or
+  shared for one, and no note, task, logged call, email, action, sequence enrolment, CSV import
+  or change to a view everyone shares goes through; each is refused before the app's `before`
+  hooks run, a workflow starts, an email is sent or the file store is asked. A role that may
+  change no object (`readOnly: true`) changes nothing of the business's either (the file
+  library, shared views, Marketing, shared connections), as a read-only person with record
+  scopes. A file is reached through its folder, never its id alone, for anyone role access
+  keeps something from, and a denied record's folder is not listed.
 - **Live updates**: `change_signals`, `"live": { "seconds" }`, and `signals: { also }`.
 - **Filters to the minute** on date-and-time fields.
 
@@ -82,4 +91,12 @@ records, run `bun run db:rules`. Make every `audit.note` field `readonly`. After
 to a role, to everyone without one or to the assistant, run `bunx spools timeline redact` once.
 Hooks and an `apiRoute`'s or a handler's own code now keep the role access of the teammate they
 run for: wrap what must reach further in `asSystem`. A rate limiter of your own implements
-`consume`. A Spool with no `modules` and none of the new keys behaves as before.
+`consume`. To show modules' panels and sidebar links, add `export const ui = defineSpoolUi({
+modules: [] })` to `src/spool.ui.ts` and put `<SpoolUiProvider ui={ui}>` around the document in
+`src/routes/__root.tsx` (both from `@swirls/spools/ui/slots`); without them the slots are empty.
+`modules` in `crm.config.json` is now the modules' settings: settings for a module
+`src/spool.server.ts` doesn't list are refused. A workflow of your own that reads a record's
+timeline through the tool API gets each line's `summary`, `body` and `actor` as
+`{ untrusted, text }`; copy the two lines about wrapped values from the starter's
+`swirls/assistant.swirls`. Otherwise a Spool with no `modules` and none of the new keys behaves
+as before. The whole list is in docs/upgrading.md.

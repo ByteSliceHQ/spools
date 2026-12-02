@@ -5,6 +5,7 @@ import { fieldLabel } from '../crm/naming'
 import { deniedBeside } from '../crm/roles'
 import { isUntrustedField } from '../crm/rules'
 import { fireAutomations } from './actions'
+import { mustEdit } from './object-access'
 import { auditTrail, clashOr, readonlyRefusal } from './record-rules'
 import type { CrmRecord, CrmValue, RecordInput } from './records'
 import * as records from './records'
@@ -241,8 +242,10 @@ export const createRecord = Effect.fn('service.createRecord')(function* (
   actor: Actor,
   options: { summary?: string; automations?: boolean } = {},
 ) {
-  // Before the app's hook: it runs only for a change that can go ahead.
+  // Before the app's hook: it runs only for a change that can go ahead, by role access
+  // (records.ts asks again, for its direct callers) and by record scopes.
   const values = sent
+  yield* mustEdit(objectKey)
   yield* mustWrite(objectKey, undefined, values)
 
   // A `readonly` field is the server's own (src/crm/rules.ts): whoever a change is put down to
@@ -309,6 +312,8 @@ export const importRecords = Effect.fn('service.importRecords')(function* (
   rows: readonly Record<string, string>[],
   actor: Actor,
 ) {
+  // Refused once, in words, rather than once for every row.
+  yield* mustEdit(objectKey)
   const errors: { row: number; message: string }[] = []
   let created = 0
 
@@ -344,6 +349,8 @@ export const updateRecord = Effect.fn('service.updateRecord')(function* (
     return null
   }
 
+  // As on create: before the app's hook.
+  yield* mustEdit(objectKey)
   yield* mustWrite(objectKey, before, values)
 
   // As on create: a `readonly` field is the server's own. A value the record already holds is no change.
@@ -450,6 +457,8 @@ export const deleteRecord = Effect.fn('service.deleteRecord')(function* (
     return false
   }
 
+  // As on create: before the app's hook.
+  yield* mustEdit(objectKey)
   yield* mustWrite(objectKey, record)
 
   // The app's say, before anything is removed: a throw refuses the delete.

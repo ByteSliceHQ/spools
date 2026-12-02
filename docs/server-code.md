@@ -234,7 +234,8 @@ held in memory).
   typed error a program fails with. To replace an outside service for the
   whole app (the boundary and `extension-api.ts` included), call
   `await installStandIns({ fetch: fake.handle })` (and `vault`, `signIns`,
-  `auth` for those services) and `await installLiveServices()` afterwards. One
+  `auth`, `tokens`, `rateLimits` for those services; `Tokens.layerTest` and
+  `RateLimiter.layerTest` come from `@swirls/spools/testing`) and `await installLiveServices()` afterwards. One
   `fetch` answers every outside call, so route by URL when a test plays more
   than one provider, and read bodies with `bodyText(init)`: Effect's client
   sends them as bytes; `packages/spools/tests/integration/files.test.ts` does this with

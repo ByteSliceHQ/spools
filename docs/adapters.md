@@ -98,13 +98,25 @@ write the same tables.
 ### Rate limits
 
 Your own endpoints count requests through the `RateLimiter` port
-(`packages/spools/src/server/runtime/rate-limit.ts`, and `hitLimit`/`consumeLimit` in
-`@swirls/spools/extensions`, [Extending](extending.md#rate-limits)): `hit` counts one when a key is under its
+(`packages/spools/src/server/runtime/rate-limit.ts`, and `hitLimit`, `peekLimit` and
+`consumeLimit` in `@swirls/spools/extensions`, [Extending](extending.md#rate-limits)): `hit` counts one when a key is under its
 limit in a sliding window, `wait` says how long until it would be, `record` counts one
 regardless (a failed sign-in check), and `consume` counts an amount against a quota in a fixed
 window (a UTC day, a minute on the minute): all of it when it fits, nothing when it doesn't, in
 one step. `rateLimits` in
 `defineSpool` chooses where:
+
+```ts
+import { storeRateLimits } from '@swirls/spools/rate-limits/store'
+
+export default defineSpool({
+  // ...
+  rateLimits: storeRateLimits(),
+})
+```
+
+`storeRateLimits()` adds the `rate_limit_slots` table: run `bun run crm:gen` and
+`bun run db:push` (or plan a migration) after choosing it.
 
 - `memoryRateLimits()` (the default) keeps counts in this server's memory. Each instance has its
   own, so N instances allow up to N times each limit, and a restart forgets. A bucket keeps at

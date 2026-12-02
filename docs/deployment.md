@@ -140,7 +140,9 @@ An app with endpoints for people who are not teammates
   edge is the one proxy, and it sets `X-Forwarded-For`. Behind one reverse proxy (nginx, Caddy,
   a load balancer) that appends the caller's address to `X-Forwarded-For`, set it to `1`; behind
   a CDN and then a load balancer, `2`. Never set it higher than the proxies you have: a caller
-  could then name any address they like. Without it every caller is the same unknown address.
+  could then name any address they like. Without it, or with a value that isn't a whole
+  number from 1 to 10, `callerAddress` answers `null`: the address can't be known, and your
+  endpoint skips its limit by address or refuses.
 - **An offline token key.** With `clerk()`, set `CLERK_JWT_KEY` (the instance's PEM public key,
   from the Clerk dashboard's API keys) so `verifyToken` checks tokens without asking Clerk.
   Without it the server fetches the instance's keys itself, at most once a minute for a key id

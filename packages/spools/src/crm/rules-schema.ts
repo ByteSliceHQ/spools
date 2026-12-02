@@ -84,7 +84,9 @@ export const objectRules = {
   unique: z.array(uniqueRule).max(10).optional(),
   /**
    * Once a record meets `when`, nothing but the fields in `except` changes,
-   * whoever asks. A record can still be deleted.
+   * whoever asks, and it can't be deleted by a person, the assistant or code
+   * with nobody said: only the server's own work (`asSystem`) deletes it
+   * (`deleteRecord` in src/server/records.ts).
    */
   lock: z
     .strictObject({

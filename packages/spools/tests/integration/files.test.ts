@@ -21,6 +21,7 @@ import {
 } from '../../src/server/files'
 import { withObjectAccess } from '../../src/server/object-access'
 import * as records from '../../src/server/records'
+import type { AppServices } from '../../src/server/runtime/app'
 import { crmConfig } from '../../src/server/spool'
 import { FileUpload, RecordFolder } from '../../src/server/store/tables'
 import type { CrmUser } from '../../src/server/users'
@@ -587,4 +588,180 @@ test("a record's files are not found for whoever role access keeps its object fr
 
   const opened = await run(Effect.flip(kept(listFolder(inside.id))))
   expect(opened.message).toBe('Folder not found')
+})
+
+/** What the store was asked to change since `fake.calls` was last emptied: anything but a read. */
+const writes = () => fake.calls.filter((c) => c.method !== 'GET')
+
+test("a record's folder is changed only by whoever may change the record: a read-only role reads it, and changes nothing in it", async () => {
+  const company = await run(recordFolder('companies', companyId))
+  const deal = await run(recordFolder('deals', dealId))
+  const inside = await run(createFolder(company.folderId, `Read only ${tag}`))
+  const plan = await upload(`Plan ${tag}.pdf`, company.folderId)
+
+  // Started while they could, finished when they can't.
+  const started = await run(
+    startUpload({ folderId: company.folderId, name: 'late.pdf', sizeBytes: 5, sha256: sha }, user),
+  )
+
+  if (!plan) {
+    throw new Error('The plan was not added')
+  }
+
+  // As the boundary sets it for a person whose roles may only read companies.
+  const reads = withObjectAccess({ hidden: [], readOnly: ['companies'] })
+  const said = 'You can look at companies but not change them.'
+
+  const refusal = async <A, E>(program: Effect.Effect<A, E, AppServices>) => {
+    fake.calls.length = 0
+    const error = await run(Effect.flip(reads(program)))
+    expect(writes()).toEqual([])
+    return error instanceof FilesError ? error.message : String(error)
+  }
+
+  const tree = fake.tree()
+
+  expect(
+    await refusal(
+      startUpload({ folderId: company.folderId, name: 'x.pdf', sizeBytes: 5, sha256: sha }, user),
+    ),
+  ).toBe(said)
+
+  // Nor onto a company's timeline, from wherever the file goes.
+  expect(
+    await refusal(
+      startUpload(
+        {
+          folderId: null,
+          name: 'x.pdf',
+          sizeBytes: 5,
+          sha256: sha,
+          record: { objectKey: 'companies', recordId: companyId },
+        },
+        user,
+      ),
+    ),
+  ).toBe(said)
+
+  expect(await refusal(finishUpload(started.id, user))).toBe(said)
+  expect(fake.calls.some((c) => c.path.includes('/uploads'))).toBe(false)
+  expect(await refusal(createFolder(company.folderId, 'New'))).toBe(said)
+  expect(await refusal(changeFolder(inside.id, { name: 'Renamed' }))).toBe(said)
+  expect(await refusal(changeFolder(inside.id, { parentId: null }))).toBe(said)
+  expect(await refusal(deleteFolder(inside.id))).toBe(said)
+  expect(await refusal(changeFile(plan.id, { name: 'renamed.pdf' }, company.folderId))).toBe(said)
+  expect(await refusal(changeFile(plan.id, { folderId: null }, company.folderId))).toBe(said)
+  expect(await refusal(deleteFile(plan.id, company.folderId))).toBe(said)
+
+  // A folder of theirs to move into a company's is refused too, and so is the company's own folder.
+  const loose = await run(reads(createFolder(null, `Loose ${tag}`)))
+  expect(await refusal(changeFolder(loose.id, { parentId: company.folderId }))).toBe(said)
+  expect(await refusal(changeFolder(company.folderId, { name: 'Renamed' }))).toBe(said)
+  expect(await refusal(deleteFolder(company.folderId))).toBe(said)
+
+  // A folder above a company's holds what they can't change: "Companies" isn't theirs to rename.
+  const [companies] = (await run(listFolder(company.folderId))).trail
+
+  expect(await refusal(changeFolder(String(companies?.id), { name: 'Firms' }))).toContain(
+    "records you can't change",
+  )
+
+  // Its deal's folder is inside it, so it is the company's too.
+  expect(await refusal(createFolder(deal.folderId, 'New'))).toBe(said)
+
+  // Without the folder it is in, a file can't be reached by its id alone.
+  expect(await refusal(deleteFile(plan.id))).toBe('Not found')
+  expect(await refusal(openFile(plan.id))).toBe('Not found')
+
+  // A company's folder isn't shared with another record by them, nor made for one that has none.
+  expect(
+    await refusal(
+      shareRecordFolder(
+        { objectKey: 'companies', recordId: companyId },
+        { objectKey: 'deals', recordId: dealId },
+      ),
+    ),
+  ).toBe(said)
+
+  const fresh = await run(records.createRecord('companies', { name: `Fresh ${tag}` }, user.id))
+
+  expect(await refusal(recordFolder('companies', fresh.id))).toBe(
+    'This record has no folder yet. Someone who can change it can add one.',
+  )
+
+  // All the store holds now that it didn't is the folder they could make.
+  expect(fake.tree().filter((path) => !tree.includes(path))).toEqual([`Loose ${tag}`])
+  expect(tree.filter((path) => !fake.tree().includes(path))).toEqual([])
+
+  // They still read it all, and are offered nothing that changes it.
+  const listing = await run(reads(listFolder(company.folderId)))
+  expect(listing.canWrite).toBe(false)
+  expect(names(listing.files)).toContain(`Plan ${tag}.pdf`)
+  expect(listing.folders.every((f) => !f.canWrite)).toBe(true)
+
+  expect(await run(reads(Effect.map(openFile(plan.id, company.folderId), (f) => f.kind)))).toBe(
+    'link',
+  )
+
+  expect((await run(reads(recordFolder('companies', companyId)))).folderId).toBe(company.folderId)
+
+  // Denied: not found, and never "you may only read".
+  const kept = withObjectAccess({ hidden: ['companies'], readOnly: [] })
+  fake.calls.length = 0
+  const hidden = await run(Effect.flip(kept(createFolder(company.folderId, 'New'))))
+  expect(hidden.message).toBe('Not found')
+
+  expect(await run(Effect.flip(kept(openFile(plan.id, company.folderId))))).toMatchObject({
+    message: 'Not found',
+  })
+
+  expect(writes()).toEqual([])
+
+  // Nor is its folder listed where it is kept: its name is the company's.
+  const above = await run(kept(listFolder(String(companies?.id))))
+  expect(above.folders.some((f) => f.id === company.folderId)).toBe(false)
+
+  // A role that may change companies (and only reads contacts) is unaffected.
+  const writer = withObjectAccess({ hidden: [], readOnly: ['contacts'] })
+  const made = await run(writer(createFolder(company.folderId, `Writer ${tag}`)))
+  await run(writer(changeFolder(made.id, { name: `Writer two ${tag}` })))
+  await run(writer(changeFile(plan.id, { name: `Plan two ${tag}.pdf` }, company.folderId)))
+  expect((await run(writer(listFolder(company.folderId)))).canWrite).toBe(true)
+  await run(writer(deleteFolder(made.id)))
+  await run(writer(deleteFolder(loose.id)))
+  await run(writer(deleteFolder(inside.id)))
+  await run(writer(deleteFile(plan.id, company.folderId)))
+  await run(records.deleteRecord('companies', fresh.id))
+})
+
+test('a role that may change no record (`readOnly: true`) changes nothing in the shared library either', async () => {
+  const everything = Object.keys(crmConfig().objects)
+  const reads = withObjectAccess({ hidden: [], readOnly: everything })
+  const top = await run(reads(listFolder(null)))
+  const library = top.folders.find((f) => f.name === 'Company files')
+  expect(top.canWrite).toBe(false)
+  expect(library?.canWrite).toBe(false)
+  expect((await run(reads(listFolder(String(library?.id))))).canWrite).toBe(false)
+
+  fake.calls.length = 0
+  const said = 'You can look at these files, but not change them.'
+  expect((await run(Effect.flip(reads(createFolder(null, 'x'))))).message).toBe(said)
+  expect((await run(Effect.flip(reads(createFolder(String(library?.id), 'x'))))).message).toBe(said)
+
+  expect(
+    (
+      await run(
+        Effect.flip(
+          reads(
+            startUpload(
+              { folderId: String(library?.id), name: 'x.pdf', sizeBytes: 5, sha256: sha },
+              user,
+            ),
+          ),
+        ),
+      )
+    ).message,
+  ).toBe(said)
+
+  expect(writes()).toEqual([])
 })
