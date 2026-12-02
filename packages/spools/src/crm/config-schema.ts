@@ -10,6 +10,7 @@ import { inverseOf, linkEnds, linksTableName, reservedBy } from './links'
 import { DELIVERIES, type TagKind, TAGS } from './marketing'
 import { modelName, tableName } from './naming'
 import { checkRules, liveSchema, objectRules, roleAccess } from './rules-schema'
+import { roleRecordSchema, sectionIssues, sectionSchema } from './sections'
 import { durationPattern, fieldPath, fieldPathPattern, placeholderPattern } from './sequences'
 
 export { type CrmField, fieldSchema } from './field-types'
@@ -257,6 +258,13 @@ const objectSchema = z.object({
   views: z.array(viewSchema).min(1),
   actions: z.array(actionSchema).default([]),
   /**
+   * The record page's fields in sections, in order: `[{ "key": "site", "label":
+   * "Site", "fields": [...], "collapsed": true }]`. Fields no section names go in
+   * a last, collapsed "More details". Without it, every field is one list.
+   * Each role's `record` says which start open, and which it leaves off.
+   */
+  sections: z.array(sectionSchema).max(30).optional(),
+  /**
    * Let teammates attach files to this object's records: adds a Files tab.
    * `folders` names the sections a record's files are sorted into, in order,
    * e.g. ["Drawings", "Proposal"]. They become folders in the file store.
@@ -389,6 +397,13 @@ const roleSchema = z.object({
    * roles gets what any of them allows. Without it, everything.
    */
   access: roleAccess.optional(),
+  /**
+   * How this role sees record pages, by object: the sections that start open
+   * (`open`, every other one collapsed) and those left off (`hide`). Someone
+   * with several roles gets every section any of them opens, and loses only
+   * the ones all of them hide. Presentation only: `access` is what restricts.
+   */
+  record: z.record(ident, roleRecordSchema).optional(),
 })
 
 const automationSchema = z.object({
@@ -569,6 +584,11 @@ export const crmConfigSchema = z
   })
   .superRefine((cfg, ctx) => {
     const objectKeys = new Set(Object.keys(cfg.objects))
+
+    // Record page sections, and each role's view of them (src/crm/sections.ts).
+    for (const issue of sectionIssues(cfg)) {
+      ctx.addIssue({ code: 'custom', path: issue.path, message: issue.message })
+    }
 
     // The CRM is served from the site root, so an object's key is its first path
     // segment. These are the static routes an object key would shadow.

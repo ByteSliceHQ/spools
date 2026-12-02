@@ -15,6 +15,7 @@ import contract from '../prisma/schema.json' with { type: 'json' }
 import { stubAgents } from './assistant-stub'
 import extensions from './extensions'
 import { people, scoped, SCOPED, scopes } from './scoped'
+import { withSections } from './sections'
 import { withTags } from './tags'
 
 const teammates = SCOPED
@@ -54,7 +55,8 @@ const session: typeof dev.session = async (request) => {
  * src/spool.server.ts). The app's own access list still decides who gets in.
  *
  * `E2E_TAGS=on` adds the objects and fields the browser tests of many-to-many
- * relations need (e2e/tags.ts). e2e/serve.ts sets it, always on PGlite, which
+ * relations need (e2e/tags.ts), with the Tags record page in sections and a
+ * role that sees it its own way (e2e/sections.ts). e2e/serve.ts sets it, always on PGlite, which
  * makes their tables itself. Without it (`bun run demo`, `bun run dev:e2e`)
  * the config is the starter's, as its database and its Prisma contract are.
  * With `E2E_SCOPES=1` record scopes are laid over whichever of the two it is
@@ -62,7 +64,7 @@ const session: typeof dev.session = async (request) => {
  * module (examples/modules/approvals), set to approve deals: its browser half
  * is in every build (e2e/spool.ui.ts), and shows only where its objects are.
  */
-const base = process.env['E2E_TAGS'] === 'on' ? withTags(crm) : crm
+const base = process.env['E2E_TAGS'] === 'on' ? withSections(withTags(crm)) : crm
 const MODULES = process.env['E2E_MODULES'] === '1'
 const withModules = MODULES ? { ...base, modules: { approvals: { object: 'deals' } } } : base
 

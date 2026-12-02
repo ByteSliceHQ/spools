@@ -236,6 +236,78 @@ describe('the config of modules and the app', () => {
     ])
   })
 
+  test('a module adds record page sections to an object it doesn’t own, over anyone’s fields', () => {
+    const sectioned = defineModule({
+      name: 'sectioned',
+      label: 'Sectioned',
+      config: {
+        extend: {
+          companies: {
+            fields: { tier: { type: 'text' } },
+            // Over the module's own field and the app's.
+            sections: [{ key: 'grading', label: 'Grading', fields: ['tier'] }],
+          },
+        },
+      },
+    })
+
+    // The app's own section, then the module's; a role names the module's.
+    const crm = {
+      ...base,
+      objects: {
+        companies: {
+          ...base.objects.companies,
+          fields: { ...base.objects.companies.fields, phone: { type: 'phone' } },
+          sections: [{ key: 'contact', label: 'Contact', fields: ['phone'] }],
+        },
+      },
+      roles: { office: { label: 'Office', record: { companies: { open: ['grading'] } } } },
+    }
+
+    const made = define({ crm, modules: [sectioned] })
+
+    expect(made.config.objects['companies']?.sections?.map((section) => section.key)).toEqual([
+      'contact',
+      'grading',
+    ])
+
+    // A key the app's object has already is refused, naming both, unless the app overrides it.
+    const clashing = defineModule({
+      name: 'clashing',
+      label: 'Clashing',
+      config: {
+        extend: {
+          companies: { sections: [{ key: 'contact', label: 'Theirs', fields: ['phone'] }] },
+        },
+      },
+    })
+
+    const plain = { ...crm, roles: {} }
+
+    expect(refusal(() => define({ crm: plain, modules: [clashing] }))).toEqual([
+      `objects.companies.sections.contact is defined by the app and by module "clashing". To use the app's, add "objects.companies.sections.contact" to overrides in src/spool.server.ts`,
+    ])
+
+    const kept = define({
+      crm: plain,
+      modules: [clashing],
+      overrides: ['objects.companies.sections.contact'],
+    })
+
+    expect(kept.config.objects['companies']?.sections?.[0]?.label).toBe('Contact')
+
+    // A section naming a field nobody gives is refused on the composed config.
+    const stray = defineModule({
+      name: 'straySection',
+      label: 'Stray section',
+      config: {
+        extend: { companies: { sections: [{ key: 'x', label: 'X', fields: ['nothing'] }] } },
+      },
+    })
+
+    expect(() => define({ modules: [stray] })).toThrow(/unknown field .+nothing.+ on companies/)
+  })
+
   test('a module that adds to an object nobody defines is refused', () => {
     const stray = defineModule({
       name: 'stray',

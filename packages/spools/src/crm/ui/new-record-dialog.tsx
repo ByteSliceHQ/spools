@@ -34,6 +34,7 @@ export function NewRecordDialog({
       <RecordForm
         // Remount per preset so defaults apply to a fresh form.
         key={JSON.stringify(preset ?? {})}
+        objectKey={objectKey}
         obj={obj}
         record={preset}
         titles={titles}

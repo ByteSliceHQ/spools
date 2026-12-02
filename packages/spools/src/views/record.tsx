@@ -28,6 +28,7 @@ import { Avatar, Button, Count, cx, IconButton, MenuItem, MenuLabel, Popover } f
 import { useLiveRefresh } from '../crm/ui/live'
 import { NewRecordDialog } from '../crm/ui/new-record-dialog'
 import { rememberOpened } from '../crm/ui/search'
+import { SectionBlock, useOpenSections, useSections } from '../crm/ui/sections'
 import { TopBar } from '../crm/ui/shell'
 import { RecordPanels } from '../crm/ui/slots'
 import { useCrmConfig, useCrmObject } from '../crm/ui/use-crm'
@@ -169,6 +170,43 @@ export function RecordPage(): ReactNode {
   const [editingNote, setEditingNote] = useState<NoteItem | undefined>()
   const [creating, setCreating] = useState<{ objectKey: string; field: string } | null>(null)
   const [detailsOpen, setDetailsOpen] = useState(true)
+  // The record page's sections for this person's roles, and which are open (src/crm/sections.ts).
+  const sections = useSections(object)
+  const sectionOpen = useOpenSections(object, sections)
+
+  /** One field of the record, to read and change in place. */
+  const fieldRow = (key: string) => {
+    const field = obj.fields[key]
+
+    if (!field) {
+      return null
+    }
+
+    const Icon = fieldTypeIcons[field.type]
+
+    return (
+      <div
+        key={key}
+        data-guide={`field:${key}`}
+        className="grid grid-cols-[7.25rem_1fr] items-start"
+      >
+        <dt className="text-c-fg2 flex h-7 items-center gap-2 px-1.5" title={field.description}>
+          <Icon className="text-c-fg3 size-3.5 shrink-0" strokeWidth={2} />
+          <span className="truncate">{fieldLabel(key, field)}</span>
+        </dt>
+        <dd className="min-w-0">
+          <InlineField
+            objectKey={object}
+            record={record}
+            fieldKey={key}
+            field={field}
+            titleFieldOf={titleFieldOf}
+            variant="detail"
+          />
+        </dd>
+      </div>
+    )
+  }
 
   const title = titleOf(record[obj.titleField], 'Untitled')
   const link = { objectKey: object, recordId: id, title }
@@ -421,47 +459,36 @@ export function RecordPage(): ReactNode {
           )}
 
           <div data-guide="record-details" className="border-c-line border-t px-1.5 py-2">
-            <button
-              type="button"
-              onClick={() => setDetailsOpen(!detailsOpen)}
-              className="text-c-fg2 hover:text-c-fg flex h-7 items-center gap-1 px-1.5 text-xs font-medium"
-            >
-              Record details{' '}
-              <ChevronDown
-                className={cx('size-3 transition-transform', !detailsOpen && '-rotate-90')}
-              />
-            </button>
-            {detailsOpen && (
-              <dl>
-                {Object.entries(obj.fields).map(([key, field]) => {
-                  const Icon = fieldTypeIcons[field.type]
-                  return (
-                    <div
-                      key={key}
-                      data-guide={`field:${key}`}
-                      className="grid grid-cols-[7.25rem_1fr] items-start"
-                    >
-                      <dt
-                        className="text-c-fg2 flex h-7 items-center gap-2 px-1.5"
-                        title={field.description}
-                      >
-                        <Icon className="text-c-fg3 size-3.5 shrink-0" strokeWidth={2} />
-                        <span className="truncate">{fieldLabel(key, field)}</span>
-                      </dt>
-                      <dd className="min-w-0">
-                        <InlineField
-                          objectKey={object}
-                          record={record}
-                          fieldKey={key}
-                          field={field}
-                          titleFieldOf={titleFieldOf}
-                          variant="detail"
-                        />
-                      </dd>
-                    </div>
-                  )
-                })}
-              </dl>
+            {sections ? (
+              <>
+                {/* The title field heads the page: it is in no section, and always here to edit. */}
+                <dl>{fieldRow(obj.titleField)}</dl>
+                {sections.map((section) => (
+                  <SectionBlock
+                    key={section.key}
+                    objectKey={object}
+                    section={section}
+                    open={sectionOpen.isOpen(section.key)}
+                    onToggle={() => sectionOpen.toggle(section.key)}
+                  >
+                    <dl>{section.fields.map(fieldRow)}</dl>
+                  </SectionBlock>
+                ))}
+              </>
+            ) : (
+              <>
+                <button
+                  type="button"
+                  onClick={() => setDetailsOpen(!detailsOpen)}
+                  className="text-c-fg2 hover:text-c-fg flex h-7 items-center gap-1 px-1.5 text-xs font-medium"
+                >
+                  Record details{' '}
+                  <ChevronDown
+                    className={cx('size-3 transition-transform', !detailsOpen && '-rotate-90')}
+                  />
+                </button>
+                {detailsOpen && <dl>{Object.keys(obj.fields).map(fieldRow)}</dl>}
+              </>
             )}
           </div>
 

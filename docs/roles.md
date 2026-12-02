@@ -38,15 +38,16 @@ Roles are in `crm.config.json`. Without the `roles` key there are none, and no T
 }
 ```
 
-| Key                   | Required | Description                                                                                                              |
-| --------------------- | -------- | ------------------------------------------------------------------------------------------------------------------------ |
-| `label`               | yes      | What the role is called on the Team page.                                                                                |
-| `hide`                | no       | Objects the sidebar leaves out for this role.                                                                            |
-| `home.create`         | no       | `false` leaves the New button ([`home.create`](configuration.md#home)) off this role's Home.                             |
-| `home.pipeline`       | no       | This role's part of [`home.pipeline`](configuration.md#home), or `false` to leave the pipeline off its Home.             |
-| `home.pipeline.owner` | no       | Which of the pipeline's owner fields make a record this role's: one field or a list. Without it, every one of them does. |
-| `home.pipeline.team`  | no       | `true` shows this role everyone's records, under "Team pipeline".                                                        |
-| `access`              | no       | What the role may reach: `{ "deny": [objects], "readOnly": true or [objects] }`. See [Access](#access).                  |
+| Key                   | Required | Description                                                                                                                                          |
+| --------------------- | -------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `label`               | yes      | What the role is called on the Team page.                                                                                                            |
+| `hide`                | no       | Objects the sidebar leaves out for this role.                                                                                                        |
+| `home.create`         | no       | `false` leaves the New button ([`home.create`](configuration.md#home)) off this role's Home.                                                         |
+| `home.pipeline`       | no       | This role's part of [`home.pipeline`](configuration.md#home), or `false` to leave the pipeline off its Home.                                         |
+| `home.pipeline.owner` | no       | Which of the pipeline's owner fields make a record this role's: one field or a list. Without it, every one of them does.                             |
+| `home.pipeline.team`  | no       | `true` shows this role everyone's records, under "Team pipeline".                                                                                    |
+| `access`              | no       | What the role may reach: `{ "deny": [objects], "readOnly": true or [objects] }`. See [Access](#access).                                              |
+| `record.<object>`     | no       | `{ "open": [sections], "hide": [sections] }`: how that object's record page starts for this role. See [Record page sections](#record-page-sections). |
 
 With a pipeline whose `owner` is `["owner", "designer"]`, a salesperson's pipeline is the
 deals they own, a designer's is the deals they design, and management sees the team's.
@@ -65,6 +66,42 @@ Someone can hold more than one role, and gets what any of them is given:
 
 Someone with no role sees Home and the sidebar as the config has them, as everyone did
 before roles.
+
+## Record page sections
+
+An object with [`sections`](configuration.md#record-page-sections) can start differently for each
+role: a designer opens Design and Site, the office opens Invoicing and never sees Design.
+
+```json
+"roles": {
+  "designer": {
+    "label": "Designer",
+    "record": { "jobs": { "open": ["design", "site"], "hide": ["invoicing"] } }
+  },
+  "office": {
+    "label": "Office",
+    "record": { "jobs": { "open": ["invoicing"], "hide": ["design", "more"] } }
+  }
+}
+```
+
+- **`open`**: these sections start open for the role, and every other one collapsed. Someone
+  holding several roles has open every section any of them opens. When none of their roles
+  says `open` for the object, each section starts as the config says.
+- **`hide`**: these sections are left off the role's record page and new-record form. A section
+  is left off only when **every** role someone holds hides it, so holding a role with no
+  `record` entry for the object, or one without `hide`, keeps every section.
+- **Someone with no role** sees each section as the config starts it.
+- `more` is the built-in "More details" section, and can be opened or hidden like any other.
+- The keys are checked: an object that isn't there, one without `sections`, or a section it
+  doesn't have, is refused. A [module's](modules.md#how-the-parts-are-put-together) sections can
+  be named.
+
+**`hide` is presentation only.** It tidies a page; it keeps nothing from anyone. The fields of a
+hidden section are still in the record the browser is sent, and still the role's to read and
+change in lists, filters, exports, imports, the API and the assistant. To keep an object from a
+role, use [`access`](#access). A required field is never left off a new-record form, whatever
+`hide` says: it is put first, with the title field.
 
 ## Access
 
