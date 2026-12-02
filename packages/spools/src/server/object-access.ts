@@ -102,6 +102,17 @@ export const mustSee = Effect.fn('objectAccess.mustSee')(function* (objectKey: s
   return undefined
 })
 
+/** What staff are told when they change something of an object they may only read. */
+export const readOnlyMessage = (objectKey: string): string =>
+  `You can look at ${getObject(objectKey).labelPlural.toLowerCase()} but not change them.`
+
+/** Whether the program running may change this object's records (and what hangs off them). */
+export const canEdit = (objectKey: string) =>
+  Effect.map(
+    CurrentObjectAccess,
+    (access) => !access?.hidden.includes(objectKey) && !access?.readOnly.includes(objectKey),
+  )
+
 /**
  * Fails when the program running may not change this object's records:
  * `NotFound` when they are kept from it, `Invalid` saying so when it may only
@@ -115,12 +126,32 @@ export const mustEdit = Effect.fn('objectAccess.mustEdit')(function* (objectKey:
   }
 
   if (access?.readOnly.includes(objectKey)) {
-    return yield* new Invalid({
-      message: `You can look at ${getObject(objectKey).labelPlural.toLowerCase()} but not change them.`,
-    })
+    return yield* new Invalid({ message: readOnlyMessage(objectKey) })
   }
 
   return undefined
+})
+
+/**
+ * Whether the program running may change no object's records at all: every
+ * object is read-only to it or kept from it (a role with `readOnly: true`).
+ * Someone who may change no record changes nothing that is the whole
+ * business's either (the shared file library, views everyone shares,
+ * Marketing, the team's connections), as record scopes treat a read-only
+ * person (`changesNothing` in scopes.ts asks this too). False when nothing is
+ * kept.
+ */
+export const editsNothing = Effect.map(CurrentObjectAccess, (access) => {
+  if (!access) {
+    return false
+  }
+
+  const objects = Object.keys(crmConfig().objects)
+
+  return (
+    objects.length > 0 &&
+    objects.every((key) => access.hidden.includes(key) || access.readOnly.includes(key))
+  )
 })
 
 /**

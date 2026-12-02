@@ -180,9 +180,17 @@ hooks: {
   names the `actor` you pass.
 - Code nobody is signed in for (a script, a `cronRoute`, a `publicRoute`, the config's
   automations) holds no role, so nothing is kept from it, and `access.default` does not apply.
-- Role access is checked in the data layer, when the record is read or written. A `before`
-  hook runs first, so it can run for a change that is then refused: keep a `before` hook to
-  checking and changing values, and do work outside the CRM in an `after` hook.
+- Role access is checked before your hooks: a `before` hook is not called for a change to an
+  object the person may only read, or not see, as it is not called for one record scopes
+  refuse. The data layer checks it again when the record is written, for code that writes
+  there directly. The same holds for a run target (an action), an email to a record and an
+  enrolment in a sequence: none starts for someone who may only read the record.
+- `addActivity` from `@swirls/spools/extensions` is a change to the record: refused, for the
+  teammate your code runs for, on a record of an object they may only read, and not found on
+  one they are kept from. So are `createTask`, `updateTask`, `deleteTask` and `createNote`,
+  `recordFolder` for a record that has no folder yet (it would make one), and
+  `shareRecordFolder`, which changes both records' folders. Wrap the server's own bookkeeping
+  in `asSystem`.
 - A hook is handed the record it is about. Don't send that on to someone it is kept from.
 
 ### Kept fields: values the server keeps for itself

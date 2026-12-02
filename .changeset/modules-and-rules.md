@@ -41,6 +41,15 @@ every write path:
   enforced on every read and write path, carried into the app's own code (`asSystem` lifts it).
   Timeline lines never name a record a reader is kept from; `spools timeline redact` rewrites
   older ones. The tool API wraps every timeline line and untrusted value as `{ untrusted, text }`.
+  A read-only object changes nothing of what hangs off its records either: no file or folder in
+  a record's folder (or one inside it) is added, renamed, moved or deleted, no folder is made or
+  shared for one, and no note, task, logged call, email, action, sequence enrolment, CSV import
+  or change to a view everyone shares goes through; each is refused before the app's `before`
+  hooks run, a workflow starts, an email is sent or the file store is asked. A role that may
+  change no object (`readOnly: true`) changes nothing of the business's either (the file
+  library, shared views, Marketing, shared connections), as a read-only person with record
+  scopes. A file is reached through its folder, never its id alone, for anyone role access
+  keeps something from, and a denied record's folder is not listed.
 - **Live updates**: `change_signals`, `"live": { "seconds" }`, and `signals: { also }`.
 - **Filters to the minute** on date-and-time fields.
 

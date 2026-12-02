@@ -5,9 +5,9 @@ import { z } from 'zod'
 
 import { LIBRARY_LABEL, MAX_UPLOAD_BYTES, safeName } from '../crm/files'
 import { EVERY_SCOPE, type ScopeAccess } from '../crm/scopes'
-import { hiddenObjects, mustSee } from './object-access'
+import { canEdit, editsNothing, hiddenObjects, mustSee, readOnlyMessage } from './object-access'
 import { addActivity, getRecord, valueText } from './records'
-import { CurrentAccess } from './runtime/access'
+import { CurrentAccess, CurrentObjectAccess } from './runtime/access'
 import { FilesError, fromHook, NotFound, type StaffError } from './runtime/errors'
 import { type FileChange, FileStore, type FolderChange, type StoredFolder } from './runtime/files'
 import { asSystem, hungScope, mustWrite, recordScope, scopesOn } from './scopes'
@@ -64,7 +64,7 @@ export type DriveFolder = {
   items: number | null
   /** The record this folder belongs to, when it is one's own folder. */
   record: RecordRef | null
-  /** Whether whoever asked may rename, move, delete or add to it. Always true in a Spool without record scopes. */
+  /** Whether whoever asked may rename, move, delete or add to it. Always true in a Spool without record scopes or role access. */
   canWrite: boolean
 }
 export type DriveFile = {
@@ -93,7 +93,7 @@ export type Listing = {
   /**
    * Whether whoever asked may add to this folder and change what is in it. The
    * file browser shows its controls by it; the server checks every change
-   * again. Always true in a Spool without record scopes.
+   * again. Always true in a Spool without record scopes or role access.
    */
   canWrite: boolean
 }
@@ -198,13 +198,16 @@ const placed = (trail: readonly Crumb[]): Placed[] =>
       .join('/'),
   }))
 
+/** A record a folder belongs to, as the checks need it: its object, and its scope. */
+type Owner = { objectKey: string; scope: string | null }
+
 /**
- * The scopes of the records these folders belong to, by folder: none for a
- * folder that is no record's. Asked as the system, since a record out of reach
- * has a row the person asking can't see.
+ * The records these folders belong to, by folder: none for a folder that is no
+ * record's. Asked as the system, since a record out of reach has a row the
+ * person asking can't see.
  */
 const ownersOf = Effect.fn('files.ownersOf')(function* (folders: readonly Placed[]) {
-  const owners = new Map<string, (string | null)[]>()
+  const owners = new Map<string, Owner[]>()
 
   if (folders.length === 0) {
     return owners
@@ -226,16 +229,87 @@ const ownersOf = Effect.fn('files.ownersOf')(function* (folders: readonly Placed
 
     for (const row of rows) {
       const id = byPath.get(row.folderId) ?? row.folderId
+
       // "*" is taken at its word only while the record's object is shared (`hungScope`).
-      owners.set(id, [...(owners.get(id) ?? []), hungScope(row)])
+      owners.set(id, [
+        ...(owners.get(id) ?? []),
+        { objectKey: row.objectKey, scope: hungScope(row) },
+      ])
     }
   }
 
   return owners
 })
 
-/** Fails as a missing folder would unless `folderId` is within reach. Nothing to check in a Spool without scopes. */
+/** What staff are told when they may change no file at all, by record scopes or by role access. */
+const FILES_READ_ONLY = 'You can look at these files, but not change them.'
+
+/**
+ * Fails, as `mustEdit` (object-access.ts) does, unless whoever asks may change
+ * this object's records: a record's folder is changed only by whoever may
+ * change the record. Not found when its object is kept from them; refused in
+ * words when they may only read it. As the file browser's own error, so it is
+ * shown where it happened.
+ */
+const recordEditable = Effect.fn('files.recordEditable')(function* (objectKey: string) {
+  const access = yield* CurrentObjectAccess
+
+  if (access?.hidden.includes(objectKey)) {
+    return yield* notThere()
+  }
+
+  if (access?.readOnly.includes(objectKey)) {
+    return yield* fail(readOnlyMessage(objectKey))
+  }
+
+  return undefined
+})
+
+/**
+ * Role access for a change in a folder (`roles.<role>.access`, object-access.ts):
+ * a record's folder, and every folder inside it, is changed only by whoever may
+ * change that record's object (`recordEditable`). And whoever may change no
+ * object's records (`readOnly: true`) changes no folder or file at all, the
+ * shared library's included, as record scopes treat a read-only person.
+ * Nothing to check when nothing is kept from whoever asks.
+ */
+const folderEditable = Effect.fn('files.folderEditable')(function* (folderId: string | null) {
+  if ((yield* CurrentObjectAccess) === null) {
+    return undefined
+  }
+
+  if (folderId !== null) {
+    const owners = yield* ownersOf(placed(yield* trailTo(folderId)))
+
+    for (const owner of [...owners.values()].flat()) {
+      yield* recordEditable(owner.objectKey)
+    }
+  }
+
+  return (yield* editsNothing) ? yield* fail(FILES_READ_ONLY) : undefined
+})
+
+/**
+ * Fails as a missing folder would unless `folderId` is within reach of record
+ * scopes, and, to write, unless role access lets whoever asks change it
+ * (`folderEditable`). Nothing to check in a Spool without either.
+ */
 const folderInReach = Effect.fn('files.folderInReach')(function* (
+  folderId: string | null,
+  mode: 'read' | 'write',
+) {
+  // Scopes first: a folder out of reach is not there, whatever a role would say of it.
+  yield* folderInScope(folderId, mode)
+
+  if (mode === 'write') {
+    yield* folderEditable(folderId)
+  }
+
+  return undefined
+})
+
+/** Fails as a missing folder would unless `folderId` is within reach of record scopes. Nothing to check in a Spool without scopes. */
+const folderInScope = Effect.fn('files.folderInScope')(function* (
   folderId: string | null,
   mode: 'read' | 'write',
 ) {
@@ -251,7 +325,7 @@ const folderInReach = Effect.fn('files.folderInReach')(function* (
 
   // Whoever can write nothing changes no folder and no file, the shared ones included.
   if (mode === 'write' && access.write !== 'all' && access.write.length === 0) {
-    return yield* fail('You can look at these files, but not change them.')
+    return yield* fail(FILES_READ_ONLY)
   }
 
   if (folderId === null) {
@@ -260,7 +334,7 @@ const folderInReach = Effect.fn('files.folderInReach')(function* (
 
   const owners = yield* ownersOf(placed(yield* trailTo(folderId)))
 
-  return [...owners.values()].flat().every((scope) => within(access[mode], scope))
+  return [...owners.values()].flat().every((owner) => within(access[mode], owner.scope))
     ? undefined
     : yield* notThere()
 })
@@ -277,8 +351,8 @@ const foldersOutOfReach = Effect.fn('files.foldersOutOfReach')(function* (
 
   const access = yield* CurrentAccess
 
-  for (const [id, scopes] of yield* ownersOf(folders)) {
-    if (!access || !scopes.every((scope) => within(access.read, scope))) {
+  for (const [id, owners] of yield* ownersOf(folders)) {
+    if (!access || !owners.every((owner) => within(access.read, owner.scope))) {
       hidden.add(id)
     }
   }
@@ -348,20 +422,23 @@ const BENEATH_LIMIT = 2000
 
 /**
  * Before a folder is renamed, moved or deleted: nothing beneath it may be the
- * folder of a record out of reach. "Companies" is nobody's own, but every
- * company's folder is inside it. The folders beneath are walked in the store
- * itself, so one that was moved there by hand is found too.
+ * folder of a record out of reach, nor of a record whose object role access
+ * lets whoever asks only read or not see. "Companies" is nobody's own, but
+ * every company's folder is inside it. The folders beneath are walked in the
+ * store itself, so one that was moved there by hand is found too.
  */
 const nothingBeneathOutOfReach = Effect.fn('files.nothingBeneathOutOfReach')(function* (
   folderId: string,
 ) {
   const access = scopesOn() ? yield* CurrentAccess : null
+  const objects = yield* CurrentObjectAccess
+  const scoped = scopesOn() && access?.write !== 'all'
 
-  if (!scopesOn() || access?.write === 'all') {
+  if (!scoped && objects === null) {
     return undefined
   }
 
-  if (!access) {
+  if (scopesOn() && !access) {
     return yield* notThere()
   }
 
@@ -387,9 +464,19 @@ const nothingBeneathOutOfReach = Effect.fn('files.nothingBeneathOutOfReach')(fun
     queue = next
   }
 
-  const owners = yield* ownersOf(beneath)
+  const owners = [...(yield* ownersOf(beneath)).values()].flat()
 
-  if (![...owners.values()].flat().every((scope) => within(access.write, scope))) {
+  const outOfScope =
+    scoped && !!access && !owners.every((owner) => within(access.write, owner.scope))
+
+  const keptByRole =
+    objects !== null &&
+    owners.some(
+      (owner) =>
+        objects.hidden.includes(owner.objectKey) || objects.readOnly.includes(owner.objectKey),
+    )
+
+  if (outOfScope || keptByRole) {
     return yield* fail(
       "This folder holds the folders of records you can't change, so it can't be renamed, moved or deleted by you.",
     )
@@ -400,15 +487,16 @@ const nothingBeneathOutOfReach = Effect.fn('files.nothingBeneathOutOfReach')(fun
 
 /**
  * Fails as a missing file would unless the file is in `folderId` and that
- * folder is within reach. In a Spool with scopes a file can't be reached by its
- * id alone.
+ * folder is within reach. In a Spool with scopes, and for whoever role access
+ * keeps something from, a file can't be reached by its id alone: which record's
+ * folder it is in is what says whether they may open or change it.
  */
 const fileInReach = Effect.fn('files.fileInReach')(function* (
   id: string,
   folderId: string | null | undefined,
   mode: 'read' | 'write',
 ) {
-  if (!scopesOn()) {
+  if (!scopesOn() && (yield* CurrentObjectAccess) === null) {
     return undefined
   }
 
@@ -417,6 +505,12 @@ const fileInReach = Effect.fn('files.fileInReach')(function* (
   }
 
   yield* folderInReach(folderId, mode)
+
+  // A file in a record's folder whose object is kept from whoever asks is not there for them.
+  if (mode === 'read' && (yield* inHiddenRecordFolder(folderId))) {
+    return yield* notThere()
+  }
+
   return yield* mustBeInFolder(id, folderId)
 })
 
@@ -536,18 +630,35 @@ export const listFolder = Effect.fn('files.listFolder')(function* (folderId: str
   const under = trail.map((c) => c.name).join('/')
 
   // A record's folder is listed only for those who can reach the record, and can be changed
-  // only by those who can change it.
+  // only by those who can change it: in its scope, and by role access to its object.
   const access = scopesOn() ? yield* CurrentAccess : null
+  const objects = yield* CurrentObjectAccess
 
-  const owners = scopesOn()
-    ? yield* ownersOf(
-        inside.folders.map((f) => ({ id: f.id, path: under ? `${under}/${f.name}` : f.name })),
+  const owners =
+    scopesOn() || objects !== null
+      ? yield* ownersOf(
+          inside.folders.map((f) => ({ id: f.id, path: under ? `${under}/${f.name}` : f.name })),
+        )
+      : new Map<string, Owner[]>()
+
+  const reaches = (id: string, mode: 'read' | 'write') => {
+    const theirs = owners.get(id) ?? []
+
+    // A denied object's record folder isn't listed (its name is the record's title); a
+    // read-only object's is listed, and not offered for changing.
+    const keptByRole =
+      objects !== null &&
+      theirs.some(
+        (owner) =>
+          objects.hidden.includes(owner.objectKey) ||
+          (mode === 'write' && objects.readOnly.includes(owner.objectKey)),
       )
-    : new Map<string, (string | null)[]>()
 
-  const reaches = (id: string, mode: 'read' | 'write') =>
-    !scopesOn() ||
-    (!!access && (owners.get(id) ?? []).every((scope) => within(access[mode], scope)))
+    return (
+      !keptByRole &&
+      (!scopesOn() || (!!access && theirs.every((owner) => within(access[mode], owner.scope))))
+    )
+  }
 
   const shownFolders = inside.folders.filter((f) => reaches(f.id, 'read'))
 
@@ -940,7 +1051,11 @@ export const recordFolder = Effect.fn('files.recordFolder')(function* (
   }
 
   // Whoever can't write the row is stopped here, with nothing made: a read-only person who
-  // finds no folder is told there is none yet.
+  // finds no folder is told there is none yet. By role access as by record scopes.
+  if (!(yield* canEdit(objectKey))) {
+    return yield* fail('This record has no folder yet. Someone who can change it can add one.')
+  }
+
   if (scopesOn()) {
     const access = yield* CurrentAccess
     const record = yield* getRecord(objectKey, recordId)
@@ -997,11 +1112,16 @@ export const recordFolder = Effect.fn('files.recordFolder')(function* (
 /**
  * Give one record another record's folder, for apps where a record hands over
  * to the next (a won deal becoming a job): both then open the same folder.
+ * Changes both: `to`'s folder, and who reaches `from`'s files. So whoever it
+ * runs for must be able to change both records' objects (role access), before
+ * a folder is made or a row written.
  */
 export const shareRecordFolder = Effect.fn('files.shareRecordFolder')(function* (
   from: RecordRef,
   to: RecordRef,
 ) {
+  yield* recordEditable(from.objectKey)
+  yield* recordEditable(to.objectKey)
   yield* filesObject(to.objectKey)
   const source = yield* recordFolder(from.objectKey, from.recordId)
   const files = yield* FileStore
@@ -1075,6 +1195,11 @@ export const startUpload = Effect.fn('files.startUpload')(function* (
 
   const name = safeName(input.name, 'File')
   yield* folderInReach(input.folderId, 'write')
+
+  // The record whose timeline the file is put on, by role access: changed only by whoever may.
+  if (input.record) {
+    yield* recordEditable(input.record.objectKey)
+  }
 
   // The record whose timeline the file is put on has to be one this person may change. The row
   // below is refused otherwise, but by then the store has been asked to take the file.
@@ -1152,6 +1277,11 @@ const pendingUpload = Effect.fn('files.pendingUpload')(function* (id: string, us
   }
 
   yield* folderInReach(row.folderId, 'write')
+
+  if (row.objectKey) {
+    yield* recordEditable(row.objectKey)
+  }
+
   return row
 })
 

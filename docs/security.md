@@ -46,9 +46,22 @@ the data layer checks it on every read and write:
   exports and imports, the record's folder and the folders inside it, and actions. A relation
   to one is returned with its id only: no title, no linked records. Home and the sidebar leave
   the object out.
-- A read-only object's records are read and never changed: a create, change, delete or action
-  is refused in words ("You can look at jobs but not change them.") and the page doesn't offer
-  it.
+- A read-only object's records are read and never changed, and neither is what hangs off
+  them: a create, change, delete, import or action, a note, task or logged call on one, an
+  email to one, an enrolment in a sequence, a file or folder added, renamed, moved or deleted
+  in its folder (or any folder inside it, a related record's included), a folder made for it
+  or shared with another record, and a change to a view everyone shares of that object are
+  each refused in words ("You can look at jobs but not change them."), and the page doesn't
+  offer them. It is refused before anything else happens: before the app's `before` hooks
+  run, before a workflow starts or an email is sent, and before the file store is asked to
+  do anything (the test that reads the server's source for every such place lists these
+  checks too). Reading, listing, searching and downloading stay theirs, and so do a
+  favourite and the views only they see.
+- A role that may change no object (`readOnly: true`, or every object read-only or denied)
+  changes nothing that is the whole business's either, as a read-only person with record
+  scopes changes nothing: no task or note on no record, nothing in the shared file library or
+  any folder, no view everyone shares, no marketing post and no connection the team or a group
+  shares. Each is refused before it is written, sent or asked of the file store.
 - Several roles: a person gets what **any** of them allows. Someone with no role reaches
   everything, unless `access.default` says otherwise.
 
@@ -88,7 +101,9 @@ Four ways that would otherwise have reached a denied object are closed:
 - **The team activity report** counts no call, email, meeting, task or note on a denied
   object's records.
 - **File search** finds no file in a denied record's folder or below it, as the folder itself
-  can't be opened.
+  can't be opened. Nor is the folder listed in the one above it (its name is the record's
+  title), and a file is opened, renamed, moved or deleted through the folder it is in (the
+  link carries it), never by its id alone, for anyone role access keeps something from.
 
 ## Record scopes
 

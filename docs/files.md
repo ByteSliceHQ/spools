@@ -279,8 +279,35 @@ with two of that name. Folders, and moves, are settled between them.
 ## Who can see what
 
 Anyone who may use the CRM can see, add, rename, move and delete every file, as they can
-notes and tasks. Folders give no separate permissions. Whoever can open a FlashDrive drive,
-or holds a key to the bucket, can read every file in it.
+notes and tasks, unless [role access](roles.md#access) or [record scopes](#with-record-scopes)
+say otherwise. Folders give no separate permissions: a record's folder is the record's.
+Whoever can open a FlashDrive drive, or holds a key to the bucket, can read every file in it.
+
+### With role access
+
+A role's [`access`](roles.md#access) reaches a record's files as it reaches the record. The
+CRM checks it for every folder and file it is asked about, before the file store is asked to
+do anything.
+
+| The role, for the record's object | In the record's folder, and every folder inside it                                                                                                                                                                                      |
+| --------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Edits it                          | Everything, as before                                                                                                                                                                                                                   |
+| Only reads it (`readOnly`)        | Lists, searches, opens and downloads. Adds, renames, moves and deletes nothing, makes no folder for a record that has none, and shares none with another record: each is refused in words ("You can look at jobs but not change them.") |
+| Doesn't see it (`deny`)           | Nothing: the folder isn't listed, searched or opened, and a change to it is told it isn't there                                                                                                                                         |
+
+- **A folder inside another record's folder is that record's too.** A deal's folder made
+  inside its company's (`files.under`) is read-only to someone who only reads companies,
+  whatever they may do with deals, as it is out of reach to someone a scope keeps the company
+  from. Lay the folders out apart (`files.location`) where that is not what you want.
+- **A folder that holds record folders** ("Companies") is renamed, moved or deleted only by
+  someone who may change every record whose folder is inside it.
+- **A file is reached through the folder it is in** (the link carries it), never by its id
+  alone, for anyone role access keeps something from.
+- **A role that may change no record** (`"readOnly": true`) changes nothing in the shared
+  library or in a folder the team made either ("You can look at these files, but not change
+  them."), as a read-only person with record scopes changes nothing.
+- The file browser shows no controls for what can't be changed; the server refuses each change
+  itself.
 
 ### With record scopes
 

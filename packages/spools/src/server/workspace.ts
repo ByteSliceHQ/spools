@@ -23,8 +23,9 @@ import { roleHome } from '../crm/roles'
 import { fieldPath } from '../crm/sequences'
 import { textToHtml } from './email'
 import { sendFromMailbox } from './mailbox'
-import { canSee, mustSee, outsideHidden, seen } from './object-access'
+import { canSee, editsNothing, mustEdit, mustSee, outsideHidden, seen } from './object-access'
 import {
+  type ActivityInput,
   addActivity,
   countMatching,
   type CrmValue,
@@ -99,6 +100,32 @@ const mustSeeAll = Effect.fn('workspace.mustSeeAll')(function* (
   }
 })
 
+/**
+ * Fails unless whoever asks may change what hangs off these records (role
+ * access, object-access.ts): a task or note on a record whose object they may
+ * only read is refused in words, as a change to the record is, and one on a
+ * record kept from them is not found. One on no record is refused only to
+ * someone who may change nothing at all, as record scopes refuse it.
+ */
+const mustEditAll = Effect.fn('workspace.mustEditAll')(function* (
+  objectKeys: readonly (string | null | undefined)[],
+) {
+  // Not found comes before "you may only read", whichever is named first.
+  yield* mustSeeAll(objectKeys)
+  const keys = objectKeys.filter((key): key is string => !!key)
+
+  for (const key of keys) {
+    yield* mustEdit(key)
+  }
+
+  // Record scopes' store guard refuses this itself, with its own words.
+  if (keys.length === 0 && (yield* editsNothing)) {
+    return yield* new Invalid({ message: 'You can look at these records, but not change them.' })
+  }
+
+  return undefined
+})
+
 // ── Tasks ───────────────────────────────────────────────────────────────────
 
 export type TaskInput = {
@@ -158,10 +185,8 @@ export const createTask = Effect.fn('workspace.createTask')(function* (
   userId: string,
 ) {
   const store = yield* Store
-
-  if (input.objectKey) {
-    yield* mustSee(input.objectKey)
-  }
+  // A task on a record is a change to what hangs off it: for whoever may change the record.
+  yield* mustEditAll([input.objectKey])
 
   const task = yield* store.insert(Task, {
     title: input.title,
@@ -186,8 +211,9 @@ export const updateTask = Effect.fn('workspace.updateTask')(function* (
   const store = yield* Store
   const before = yield* store.first(Task, { where: { id } })
 
-  // A task on a record kept from whoever asks is not there for them; nor is moving one onto such a record.
-  yield* mustSeeAll([before?.objectKey, fields.objectKey])
+  // A task on a record kept from whoever asks is not there for them; nor is moving one onto such a
+  // record. One on a record they may only read, or moved onto one, they don't change.
+  yield* mustEditAll([before?.objectKey, fields.objectKey])
 
   // Only a change to `completed` touches when the task was completed, and by whom.
   const changes =
@@ -215,7 +241,7 @@ export const updateTask = Effect.fn('workspace.updateTask')(function* (
 export const deleteTask = Effect.fn('workspace.deleteTask')(function* (id: string) {
   const store = yield* Store
   const task = yield* store.first(Task, { where: { id } })
-  yield* mustSeeAll([task?.objectKey])
+  yield* mustEditAll([task?.objectKey])
   yield* store.remove(Task, { where: { id } })
   yield* taskChanged(task)
 })
@@ -276,7 +302,7 @@ export const createNote = Effect.fn('workspace.createNote')(function* (
   author: { id: string; name: string },
 ) {
   const store = yield* Store
-  yield* mustSeeAll([input.objectKey])
+  yield* mustEditAll([input.objectKey])
 
   const note = yield* store.insert(Note, {
     title: input.title || 'Untitled note',
@@ -296,7 +322,7 @@ export const updateNote = Effect.fn('workspace.updateNote')(function* (
   patch: { title?: string; body?: string },
 ) {
   const store = yield* Store
-  yield* mustSeeAll([(yield* store.first(Note, { where: { id } }))?.objectKey])
+  yield* mustEditAll([(yield* store.first(Note, { where: { id } }))?.objectKey])
   yield* store.update(Note, { where: { id } }, patch)
   const note = yield* store.first(Note, { where: { id } })
   yield* touchHanging(note?.objectKey, note?.recordId)
@@ -306,7 +332,7 @@ export const updateNote = Effect.fn('workspace.updateNote')(function* (
 export const deleteNote = Effect.fn('workspace.deleteNote')(function* (id: string) {
   const store = yield* Store
   const note = yield* store.first(Note, { where: { id } })
-  yield* mustSeeAll([note?.objectKey])
+  yield* mustEditAll([note?.objectKey])
   yield* store.remove(Note, { where: { id } })
   yield* touchHanging(note?.objectKey, note?.recordId)
 })
@@ -368,9 +394,32 @@ export type LogActivityInput = {
   notes?: string | null
 }
 
-/** Put a call or meeting on a record's timeline, credited to the teammate who logged it. */
-export const logActivity = (input: LogActivityInput, user: { id: string; name: string }) =>
-  addActivity({
+/**
+ * A line the app's own code puts on a record's timeline (`addActivity` in
+ * `@swirls/spools/extensions`), for whoever it runs for: a change to the
+ * record, so refused to someone who may only read its object, and not found to
+ * someone it is kept from. The server's own lines go through
+ * `records.addActivity`, which asks nothing.
+ */
+export const addActivityFor = Effect.fn('workspace.addActivityFor')(function* (
+  input: ActivityInput,
+) {
+  yield* mustEdit(input.objectKey)
+  return yield* addActivity(input)
+})
+
+/**
+ * Put a call or meeting on a record's timeline, credited to the teammate who
+ * logged it. A line on the timeline is a change to the record: for whoever may
+ * change its object (role access).
+ */
+export const logActivity = Effect.fn('workspace.logActivity')(function* (
+  input: LogActivityInput,
+  user: { id: string; name: string },
+) {
+  yield* mustEdit(input.objectKey)
+
+  return yield* addActivity({
     objectKey: input.objectKey,
     recordId: input.recordId,
     kind: input.kind,
@@ -381,6 +430,7 @@ export const logActivity = (input: LogActivityInput, user: { id: string; name: s
     occurredAt: input.occurredAt ?? new Date(),
     outcome: input.outcome ?? null,
   })
+})
 
 // ── One-to-one email ────────────────────────────────────────────────────────
 
@@ -409,6 +459,8 @@ export const sendRecordEmail = Effect.fn('workspace.sendRecordEmail')(function* 
   input: RecordEmailInput,
   user: CrmUser,
 ) {
+  // An email to a record is a change to it: refused first to whoever may only read its object.
+  yield* mustEdit(input.objectKey)
   const obj = getObject(input.objectKey)
   // The record's own address, or that of a record it is related to (`client.email` on a deal).
   const { relation, field } = fieldPath(input.field)
@@ -429,7 +481,7 @@ export const sendRecordEmail = Effect.fn('workspace.sendRecordEmail')(function* 
     return yield* new NotFound({ what: 'Record' })
   }
 
-  // Before any mailbox or provider is asked for anything.
+  // Before any mailbox or provider is asked for anything: by record scopes, as by role access above.
   yield* mustWrite(input.objectKey, record)
 
   const to = emailAddress.safeParse(

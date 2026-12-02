@@ -17,6 +17,7 @@ import {
   type ScopeSession,
   SYSTEM_ACCESS,
 } from '../crm/scopes'
+import { editsNothing } from './object-access'
 import type { RecordInput } from './records'
 import {
   type BoundRecord,
@@ -350,14 +351,22 @@ export const reportUnlisted = Effect.fn('scopes.reportUnlisted')(function* () {
 })
 
 /**
- * Whether whoever this work is for can change nothing at all, in a Spool with
- * record scopes: a read-only role, or nobody's role. False when nobody is said
- * (a schedule's tick, a workflow's answer): there is no person to ask about.
+ * Whether whoever this work is for can change nothing at all: in a Spool with
+ * record scopes, a read-only role or nobody's role; and with role access
+ * (object-access.ts), a role that may change no object's records
+ * (`readOnly: true`, or every object read-only or denied). False when nobody
+ * is said (a schedule's tick, a workflow's answer): there is no person to ask
+ * about.
  */
-export const changesNothing = Effect.map(
-  CurrentAccess,
-  (access) => scopesOn() && !!access && access.write !== 'all' && access.write.length === 0,
-)
+export const changesNothing = Effect.gen(function* () {
+  const access = yield* CurrentAccess
+
+  if (scopesOn() && !!access && access.write !== 'all' && access.write.length === 0) {
+    return true
+  }
+
+  return yield* editsNothing
+})
 
 /**
  * Refuses a change to what is no record's (a marketing post, a connection the
@@ -365,7 +374,8 @@ export const changesNothing = Effect.map(
  * may do with records, and someone who may change none of them changes nothing
  * else of the business's either: they read Marketing and Integrations, and
  * every write and everything sent out from there is refused before it
- * happens, in `said`'s words. Nothing to check in a Spool without scopes.
+ * happens, in `said`'s words. Nothing to check in a Spool without scopes or
+ * role access.
  */
 export const mustChange = Effect.fn('scopes.mustChange')(function* (said: string) {
   return (yield* changesNothing) ? yield* new Invalid({ message: said }) : undefined

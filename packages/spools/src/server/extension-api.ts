@@ -271,8 +271,8 @@ export const countMatching = promised(
 
 // ── The timeline ────────────────────────────────────────────────────────────
 
-/** Put an entry on a record's timeline. */
-export const addActivity = promised('addActivity', () => records.addActivity, named)
+/** Put an entry on a record's timeline: for whoever may change the record (role access). */
+export const addActivity = promised('addActivity', () => workspace.addActivityFor, named)
 
 /** A record's timeline, newest first. */
 export const listActivities = promised(

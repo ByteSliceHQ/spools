@@ -108,8 +108,9 @@ In the rest of this file `P` is `packages/spools/src`, and a path that starts wi
   refused a scoped table, and a new store method doesn't build until it says what it does
   about scopes. The file store is checked separately, in `P/server/files.ts`. Anything the
   server does outside its database (an email, a workflow, the app's own code, the file store)
-  comes after the check that says who may: `mustWrite` in `P/server/scopes.ts` for a record,
-  `folderInReach` for a folder. `packages/spools/tests/unit/effects-after-checks.test.ts`
+  comes after the check that says who may: `mustWrite` in `P/server/scopes.ts` and role
+  access's `mustEdit` (`P/server/object-access.ts`) for a record, `folderInReach` for a folder
+  (it asks both). `packages/spools/tests/unit/effects-after-checks.test.ts`
   lists every such place and fails for one that is new or checks late. A row that hangs off a
   record carries a copy of its record's scope, which is stale after a change to
   `scopes.objects` until `spools scopes backfill` (`P/server/scope-backfill.ts`). A scope a

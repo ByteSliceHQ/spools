@@ -5,6 +5,7 @@ import type { CrmCampaign } from '../crm/config-schema'
 import type { Actor } from '../crm/extensions'
 import { dueAt, fieldPath, stepAfter } from '../crm/sequences'
 import { isSuppressed, renderTemplate, textToHtml, unsubscribeUrl } from './email'
+import { mustEdit } from './object-access'
 import {
   addActivity,
   type CrmRecord,
@@ -505,6 +506,10 @@ export const enroll = Effect.fn('campaigns.enroll')(function* (
   record: CrmRecord,
   actor: Actor,
 ) {
+  // An enrolment is a change to the record, and sends its email: refused, before anything is
+  // written or sent, to whoever may only read its object (role access; the store's guard knows
+  // record scopes only). Automations enrol with nothing kept from them.
+  yield* mustEdit(objectKey)
   const { campaigns, hours, zone } = yield* (yield* Sequences).current
   const campaign = Object.hasOwn(campaigns, campaignKey) ? campaigns[campaignKey] : undefined
   const opening = campaign?.steps[0]

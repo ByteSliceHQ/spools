@@ -173,6 +173,15 @@ roles still decide only what Home and the sidebar show. Once the config has one:
   await asSystem(() => createRecord('ledger', { jobId: record.id, amount }, actor))
   ```
 
+- **A read-only object changes nothing of what hangs off its records.** Someone who only reads
+  jobs adds no note, task or logged call to one, completes no task on one, sends it no email,
+  starts no action or sequence for it, and adds, renames, moves or deletes no file in its
+  folder or a folder inside it. A role with `"readOnly": true` changes nothing in the file
+  library, shared views, Marketing or shared connections either. Your own code's
+  `addActivity`, `createTask` and `createNote` keep to the same for the teammate it runs for:
+  wrap the server's own bookkeeping in `asSystem`. A file is opened or changed through the
+  folder it is in (the file browser's links carry it) for anyone role access keeps something
+  from; a link of your own to `/api/files/<id>` adds `?folder=<the folder's id>`.
 - **`asSystem` lifts role access as well as record scopes.** Code already inside it reaches
   every object. Keep its uses few, and never hand what it read to someone it is kept from.
 - **Code with nobody behind it holds no role.** A cron route, a script, a `publicRoute` and

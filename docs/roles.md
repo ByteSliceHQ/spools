@@ -90,8 +90,22 @@ before roles.
   a change to a relation that leads to an object any role, `access.default` or
   `assistant.deny` keeps from someone is written "updated Client" (or "added Tags: 2"), for
   everyone, because a timeline line is kept as it was written.
-- `readOnly`: `true` for every object, or a list. Its holders read the records and change none
-  of them; the page doesn't offer the controls, and the server refuses in words.
+- `readOnly`: `true` for every object, or a list. Its holders read the records and change
+  nothing of them: not the record, and not what hangs off it. No note, task or logged call is
+  added to one, changed or deleted (a task assigned to them included), no email is sent to it,
+  no action, workflow or sequence is started for it, and no file or folder in its folder, or
+  in the folders inside it, is added, renamed, moved or deleted. Nor is a view everyone shares
+  of that object; they make, change and delete views only they see. They still open, list,
+  search and download it all, and star a favourite, which is their own. The page doesn't offer
+  the controls, and the server refuses in words ("You can look at jobs but not change them.")
+  before the app's hooks run or anything is sent.
+- `"readOnly": true` (or every object read-only or denied) is someone who may change no
+  record, and so changes nothing that is the whole business's either, as with
+  [record scopes](security.md#record-scopes): no task or note on no record, nothing in the
+  shared file library or any folder ("You can look at these files, but not change them."), no
+  view everyone shares, nothing on the Marketing page, and no connection the team or a group
+  shares. Their own things (their mailbox, their favourites, the views only they see) stay
+  theirs.
 - A role without `access` allows everything.
 
 Someone with several roles gets what **any** of them allows: an object is hidden from them

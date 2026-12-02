@@ -47,13 +47,21 @@ export function pageReach(
   objects: Readonly<Record<string, RuledObject>> = {},
 ): PageReach {
   const reach = writeReach(session)
+  const keys = Object.keys(objects)
+
+  // A role that may change no object's records (`readOnly: true`) changes nothing of the
+  // business's either: no task or note on no record, no shared folder, no Marketing.
+  const editsNothing =
+    access !== null &&
+    keys.length > 0 &&
+    keys.every((key) => access.hidden.includes(key) || access.readOnly.includes(key))
 
   return {
     field: (objectKey, fieldKey, record) => {
       const obj = Object.hasOwn(objects, objectKey) ? objects[objectKey] : undefined
       return obj === undefined || fieldEditable(obj, fieldKey, record)
     },
-    any: reach.any,
+    any: reach.any && !editsNothing,
     record: (objectKey, record) => {
       if (access && (access.hidden.includes(objectKey) || access.readOnly.includes(objectKey))) {
         return false
@@ -67,7 +75,7 @@ export function pageReach(
 
       return reach.scoped(heldScope.safeParse(record[column]).data)
     },
-    hanging: reach.hanging,
+    hanging: (scope) => !editsNothing && reach.hanging(scope),
   }
 }
 
