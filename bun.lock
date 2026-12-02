@@ -108,14 +108,14 @@
     },
     "packages/create-spools": {
       "name": "@swirls/create-spools",
-      "version": "0.7.0",
+      "version": "0.8.0",
       "bin": {
         "create-spools": "./src/main.ts",
       },
     },
     "packages/spools": {
       "name": "@swirls/spools",
-      "version": "0.7.0",
+      "version": "0.8.0",
       "bin": {
         "spools": "./src/cli/main.ts",
       },
