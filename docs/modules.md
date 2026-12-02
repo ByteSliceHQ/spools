@@ -118,14 +118,15 @@ does the same, so the schema and the server always agree.
   })
   ```
 
-  | Path                                                                | The app's replaces                                                   |
-  | ------------------------------------------------------------------- | -------------------------------------------------------------------- |
-  | `objects.<key>`                                                     | The module's object: the app's keys over the module's, fields by key |
-  | `objects.<key>.fields.<field>`                                      | A field a module adds to the app's object: the module's is left out  |
-  | `roles.<key>`, `guides.<key>`                                       | The module's role or guide                                           |
-  | `handlers.<name>`, `runTargets.<kind>`, `integrations.<id>`         | The module's code of that name                                       |
-  | `marketing.posts.<key>`, `marketing.ads.<key>`                      | The module's network                                                 |
-  | `email`, `roles`, `scopes`, `files.location`, `marketing.canManage` | The module's                                                         |
+  | Path                                                                | The app's replaces                                                    |
+  | ------------------------------------------------------------------- | --------------------------------------------------------------------- |
+  | `objects.<key>`                                                     | The module's object: the app's keys over the module's, fields by key  |
+  | `objects.<key>.fields.<field>`                                      | A field a module adds to the app's object: the module's is left out   |
+  | `objects.<key>.sections.<section>`                                  | A section a module adds to the app's object: the module's is left out |
+  | `roles.<key>`, `guides.<key>`                                       | The module's role or guide                                            |
+  | `handlers.<name>`, `runTargets.<kind>`, `integrations.<id>`         | The module's code of that name                                        |
+  | `marketing.posts.<key>`, `marketing.ads.<key>`                      | The module's network                                                  |
+  | `email`, `roles`, `scopes`, `files.location`, `marketing.canManage` | The module's                                                          |
 
   The compiler knows which paths a module's fixed config gives, and refuses one it doesn't. A path
   that names nothing is refused when the Spool is defined, so a typo can't hide a clash. Two
@@ -143,6 +144,14 @@ does the same, so the schema and the server always agree.
   refused, naming both (`objects.<object>.unique.<name>`). `assistant: { deny: [...] }` adds
   objects to those the tool API never reaches, beside the app's. `spools rules` checks the
   composed config's rules, and `spools modules` lists what each module adds of them.
+- **Record page sections come along too.** A module's own objects carry their
+  [`sections`](configuration.md#record-page-sections), and a module adds sections to an object it
+  doesn't own with `extend.<object>.sections`, after the object's own, in the order the modules
+  are listed. A section may name any contributor's fields of the object, and is checked on the
+  composed config: a field in two sections, whoever added them, is refused. A section key another
+  contributor uses on that object is refused, naming both (`objects.<object>.sections.<key>`);
+  the app keeps its own by naming that path in `overrides`. A role's `record` entry, the app's
+  or a module's, may name any of them.
 
 ## Hooks compose
 

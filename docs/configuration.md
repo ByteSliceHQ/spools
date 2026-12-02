@@ -25,7 +25,7 @@ bun run db:push   # with DATABASE_URL set: apply the schema to that database
 | `scopes`           | no       | Keep groups of the business (branches, regions, teams) to their own records. See [Scopes](#scopes).                                                                                                                 |
 | `files`            | no       | The shared library on the Files page: `{ "label": "Company files", "folders": ["Templates"] }`. The library exists without it. See [Files](files.md#the-library).                                                   |
 | `home`             | no       | What Home shows each person beside its built-in sections: a button that adds a record, and their own pipeline. See [Home](#home).                                                                                   |
-| `roles`            | no       | What people do in the business: what Home and the sidebar show each of them, and with `access`, which objects they may reach. Set on the Team page by `access.admins`. See [Roles](roles.md).                       |
+| `roles`            | no       | What people do in the business: what Home, the sidebar and record pages show each of them, and with `access`, which objects they may reach. Set on the Team page by `access.admins`. See [Roles](roles.md).         |
 | `automations`      | no       | Run something when records change. See [Automations](#automations).                                                                                                                                                 |
 | `app.sendingHours` | no       | The hours a sequence's later emails may go out in, on the clock of `app.timezone`: `{ "from": "08:00", "to": "18:00" }`, weekdays only unless `"weekdaysOnly": false`. See [Campaigns](campaigns.md#sending-hours). |
 | `campaigns`        | no       | Durable email sequences. See [Campaigns](#campaigns).                                                                                                                                                               |
@@ -145,6 +145,7 @@ database). `companies` becomes the `Company` model and the `companies` table.
 | `fields`               | yes      | See [Fields](#fields).                                                                                                                                                                                                                                                                                 |
 | `views`                | yes      | At least one. See [Views](#views).                                                                                                                                                                                                                                                                     |
 | `actions`              | no       | Buttons on the record page. See [Actions](#actions).                                                                                                                                                                                                                                                   |
+| `sections`             | no       | The record page and new-record form in named groups of fields, `[{ "key", "label", "fields", "collapsed" }]`, each role seeing the ones it cares about open. See [Record page sections](#record-page-sections).                                                                                        |
 | `unique`               | no       | Sets of fields no two records may share, optionally among the records a condition picks out. See [Record rules](#record-rules).                                                                                                                                                                        |
 | `lock`                 | no       | `{ "when": <condition>, "except": [fields] }`: once a record meets the condition, nothing but the excepted fields changes. See [Record rules](#record-rules).                                                                                                                                          |
 | `parentLock`           | no       | `{ "on": <relation field>, "when": <condition> }`: once the record the relation points at meets the condition, records pointing at it are not added, changed or deleted. See [Record rules](#record-rules).                                                                                            |
@@ -594,6 +595,46 @@ Buttons on the record page:
 
 `crm:gen` and server start-up check that every target resolves, so a misspelt
 campaign, handler or kind fails early instead of when someone clicks the button.
+
+## Record page sections
+
+An object with many fields can put them in sections on its record page and in its new-record
+form, most of them collapsed, with what each role cares about open:
+
+```json
+"deals": {
+  "titleField": "title",
+  "fields": { "...": "..." },
+  "sections": [
+    { "key": "money", "label": "Money", "fields": ["value", "stage"] },
+    { "key": "people", "label": "People", "fields": ["company", "contact"], "collapsed": true }
+  ]
+}
+```
+
+| Key         | Required | Description                                                                          |
+| ----------- | -------- | ------------------------------------------------------------------------------------ |
+| `key`       | yes      | What roles and each person's toggles know the section by. Not `more` (see below).    |
+| `label`     | yes      | Its heading.                                                                         |
+| `fields`    | yes      | Its fields, in order. A field is in one section at most; the title field is in none. |
+| `collapsed` | no       | `true` starts it collapsed for someone no role opens it for. Default `false`.        |
+
+- **The title field heads the page**, above every section, so it is always there to edit.
+- **"More details"** is a last section, key `more`, collapsed, that holds every field no section
+  names. It is left off when every field is in a section.
+- **Each role** can open some sections and leave others off its pages, with
+  `roles.<role>.record.<object>` ([Roles: record page sections](roles.md#record-page-sections)).
+- **Each person's toggles** are remembered in their browser, per object and section, on the record
+  page and the new-record form alike. A toggle never brings back a section their roles leave off.
+- **The new-record form** puts the title field and every required field first, open, outside the
+  sections, so a record can always be made whatever a role hides or collapses. The other fields
+  follow in their sections. A collapsed section's inputs are still sent; a section a role leaves
+  off is not in the form, and its fields take their defaults.
+- **Checked when the config is:** a section naming a field the object doesn't have, the title
+  field, or a field another section names, and two sections with one key, are refused.
+
+Without `sections` the record page and the form list every field, as they always have.
+[Modules](modules.md#how-the-parts-are-put-together) can add sections to any object.
 
 ## Home
 

@@ -1,6 +1,7 @@
 import { defineExtensions, type IntegrationProvider } from '@swirls/spools/extensions'
 
 import app from '../src/app/extensions'
+import { TAGGER, TESS } from './sections'
 
 /**
  * The app's extensions, with three services to connect on the Integrations
@@ -49,4 +50,7 @@ const integrations = {
   acme_phone: acme('Acme Phone', 'Log your calls'),
 } satisfies Record<string, IntegrationProvider>
 
-export default defineExtensions(acmeUrl ? { ...app, integrations } : app)
+/** Tess holds the role the browser tests of record page sections are about (e2e/sections.ts); nobody else holds one. */
+const roles = { held: (user: { id: string }) => (user.id === TESS ? [TAGGER] : []) }
+
+export default defineExtensions(acmeUrl ? { ...app, integrations, roles } : { ...app, roles })
