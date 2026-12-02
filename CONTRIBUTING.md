@@ -60,7 +60,7 @@ TEST_STORE=postgres DATABASE_URL=postgresql://localhost/spools_test bun run test
 TEST_STORE=prisma DATABASE_URL=postgresql://localhost/spools_test bun run test:integration
 ```
 
-The record-scope tests use a second database beside that one (`spools_test_scopes`), which they make, push their own schema to and empty themselves. See [Database](docs/database.md#tests).
+Suites that need a Spool of their own use more databases beside that one, on the same server: record scopes (`spools_test_scopes`), and record rules, an app's own door and modules (`_rules`, `_door`, `_modules`, `_module_rules`). They make each, push their own schema to it and empty it themselves. A new suite that defines a Spool opens its store with `openFixtureStore` (`packages/spools/tests/support/fixture-store.ts`), so it runs on every store `TEST_STORE` names. See [Database](docs/database.md#tests).
 
 ### Optional tools
 
@@ -97,7 +97,7 @@ bun run doctor
 | `packages/create-spools` | `bun create @swirls/spools`, published as `@swirls/create-spools`       |
 | `apps/starter`           | A working Spool: what a new one starts as, and where the framework runs |
 | `apps/docs`              | Source for [spools.codes](https://spools.codes)                         |
-| `examples/`              | Adapters written outside the framework                                  |
+| `examples/`              | Adapters and a module written outside the framework                     |
 | `docs/`                  | The documentation, in Markdown                                          |
 | `tools/oxlint/`          | Repository lint rules                                                   |
 | `turbo.json`             | Workspace task graph                                                    |
@@ -114,6 +114,10 @@ Some things we hold to:
 - **Ports, not vendors.** The framework asks for a port and never imports an adapter, a vendor's SDK, or the app. Lint refuses it. An adapter that can't keep a port's promise is a reason to talk before bending the port.
 - **A new adapter** passes the tests the others do and works without an account in CI. See [writing an adapter](https://spools.codes/docs/adapters#write-your-own).
 - **Config first.** If a feature can be expressed in `crm.config.json`, add it to the schema with validation and a clear message, to the generator if it affects storage, and to the [configuration reference](./docs/configuration.md).
+- **Rules and access live in the data layer.** A record rule or role access is checked in `packages/spools/src/server/records.ts` for every caller, never only in a page or a server function. Anything new that reads records, or rows hung off them, checks role access and works under the record-scope guard. `asSystem` is what marks the server's own work: nothing else lifts either.
+- **A feature set is a module, not a patch.** Something an app could plug in (its objects, code, tables, panels) is written with the public APIs as a [module](./docs/modules.md), as [`examples/modules/approvals`](./examples/modules/approvals) is. The framework never learns a module's nouns.
+- **No built-in door for outsiders.** An endpoint for people who are not teammates is the app's own, behind `publicRoute`, from the helpers in `@swirls/spools/extensions`. A change there keeps each helper to one job, and says in [Security](./docs/security.md#your-own-door) what it guarantees.
+- **Pages draw times with `<RelativeTime>`**, so the server and the browser draw the same. A test reads the source for it.
 - **Generated files are committed.** Run `bun run crm:gen` in `apps/starter` after changing the config or the tables, and `bun run build` after adding a route. CI fails when they are out of date.
 
 Every commit follows [Conventional Commits](https://www.conventionalcommits.org/), and so does the pull request's title.
@@ -126,7 +130,8 @@ You are responsible for understanding and being able to explain the changes you 
 
 - [ ] `bun run verify` passes
 - [ ] Changeset added if `@swirls/spools` behavior changes (`bun run changeset`)
-- [ ] Docs updated for API / architecture changes
+- [ ] Docs updated for API / architecture changes, and `bun run index-docs` run in `apps/docs`
+- [ ] What an existing app must do is in the changeset and in `docs/upgrading.md`
 
 See [`RELEASE.md`](./RELEASE.md) for versioning and publishing.
 

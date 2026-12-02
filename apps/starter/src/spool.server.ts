@@ -16,7 +16,9 @@ import extensions from './app/extensions'
 /**
  * Your Spool: the config, your own code and the services it runs on. To change
  * a service, change its adapter here (and in spool.ui.ts when it has a browser
- * half). See docs/adapters.md.
+ * half). See docs/adapters.md. Feature sets that plug in are listed in `modules`,
+ * in the order their hooks run, with their browser halves in spool.ui.ts. See
+ * docs/modules.md.
  */
 
 // A copy with no keys still runs on your machine: a database inside the server, and a sign-in that

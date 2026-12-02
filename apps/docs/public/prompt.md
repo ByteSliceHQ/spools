@@ -69,8 +69,18 @@ Reach for the config first. If the config cannot say it, write a hook or a handl
 `src/app/extensions.ts`, and after that a page in `src/routes`. Never edit anything in
 `node_modules`, and never query the database directly.
 
+The config also keeps records right and says who reaches what. Use these before you write a
+hook that guards a field:
+
+- [Record rules](https://spools.codes/docs/configuration#record-rules): no two records alike
+  (`unique`), nothing changed once a record is in some state (`lock`), a field set once
+  (`immutable`) or written only by the server (`readonly`).
+- [Role access](https://spools.codes/docs/roles#access): objects a role never sees or only
+  reads. The server enforces it.
+
 - [Configuration](https://spools.codes/docs/configuration) lists every key.
 - [Extending](https://spools.codes/docs/extending) covers hooks, handlers and pages.
+- [Modules](https://spools.codes/docs/modules) covers a feature set that plugs into a Spool.
 - [Build with coding agents](https://spools.codes/docs/coding-agents) shows requests and where each
   one goes.
 

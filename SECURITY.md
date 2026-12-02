@@ -38,5 +38,6 @@ Your application is responsible for:
 - Keeping secrets on the server, and rotating them when someone who had them leaves
 - Keeping the bucket, disk, or drive behind the Files pages private, and the database reachable only by the server
 - Configuring the number of proxies in front of the server, request limits, and backups
+- Every check in an endpoint you build for people who are not teammates: the framework gives helpers for one and enforces nothing about its callers
 
-Everyone who may use a Spool can see and change every record. The [security guide](https://spools.codes/docs/security) describes each boundary the code enforces and what to know before putting customer data in one. These responsibilities do not exclude reports of defects in documented behavior.
+Everyone who may use a Spool can see and change every record, unless you give roles access to only some objects or turn on record scopes. The [security guide](https://spools.codes/docs/security) describes each boundary the code enforces and what to know before putting customer data in one. These responsibilities do not exclude reports of defects in documented behavior.
