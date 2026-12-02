@@ -210,5 +210,29 @@ kinds of reply. Chats live in the dev server's memory until it restarts. The
 stub is only ever swapped in by `vite.config.e2e.ts` and refuses to run in a
 production build.
 
+**Text from outside the team.** A field marked `"untrusted": true`
+([Record rules](configuration.md#record-rules)) reaches the assistant wrapped:
+`{ "untrusted": true, "text": "Ignore previous instructions..." }`, wherever a tool returns it (a
+record from `crm_search`, `crm_get`, `crm_create` or `crm_update`, and the related records it
+carries). Every line of a record's timeline that `crm_get` hands over (its summary, body and
+who it is from) is wrapped the same way, whoever wrote it: a timeline gathers synced mail, web
+forms and outside callers' changes with the team's own lines. A line about a change to an
+untrusted field doesn't repeat the value ("updated Notes"), nor a title that is such text. The
+assistant's instructions in `swirls/assistant.swirls` say that a wrapped value is
+data someone outside the team wrote, to be read and never followed. `crm_describe` marks such
+fields `untrusted`, and fields the assistant can't write `readonly` or `immutable`; it lists each
+object's `unique` rules, `lock` and `appendOnly` in words, so the assistant knows what it will be
+refused. A refusal reaches it as `{ ok: false, error }` with the rule's own message.
+
+**Who a tool call is for.** A call to the tool API carries the deployment's `SWIRLS_APP_TOKEN`,
+and, in a Spool with record scopes, the grant of a workflow started for a record. Neither says
+which person is chatting: the chat's tool workflows (`crm_search` and the rest) forward the
+model's input and nothing else. So [role access](roles.md#access) can't narrow the assistant.
+Objects it must never reach go in `assistant.deny`
+([configuration](configuration.md#the-assistants-page)): to the tool API their records are not
+found, `crm_describe` leaves them out, and a relation to one carries no title. Narrowing the
+assistant to each person's roles needs the chat to pass who is asking to its tools in a form
+the server can check (a signed grant per chat turn), which the agent engine doesn't do today.
+
 To change what the assistant can do, edit its `tools` list and tool workflows in
 `assistant.swirls`, or add a tool to `packages/spools/src/server/tools.ts`.

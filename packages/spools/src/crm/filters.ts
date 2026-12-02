@@ -36,6 +36,9 @@ export type Op =
   | 'inLast'
   | 'inNext'
   | 'olderThan'
+  // date and time: to the minute
+  | 'newerThanMinutes'
+  | 'olderThanMinutes'
   // select, teammate, relation
   | 'in'
   | 'notIn'
@@ -323,9 +326,27 @@ const ENCRYPTED_OPS: Record<NonNullable<CrmField['encrypted']>, Op[] | 'all'> = 
   search: 'all',
 }
 
+/** A date-and-time field is asked by the minute too: "in the last 30 minutes", "more than 2 hours ago" in minutes. */
+const MINUTE_OPS: Op[] = ['newerThanMinutes', 'olderThanMinutes']
+
+/** The longest a minute filter reaches back: a year. */
+const MAX_MINUTES = 525_600
+
 /** The operators a field can be filtered with, in the order they are offered. */
 export function operatorsFor(field: CrmField): Op[] {
-  const ops = FAMILY_OPS[familyOf(field)]
+  const family = FAMILY_OPS[familyOf(field)]
+
+  // Before "is empty": the minute operators go with the other relative ones.
+  const ops =
+    field.type === 'datetime'
+      ? [
+          ...family.filter((op) => op !== 'empty' && op !== 'notEmpty'),
+          ...MINUTE_OPS,
+          'empty' as const,
+          'notEmpty' as const,
+        ]
+      : family
+
   const allowed = field.encrypted ? ENCRYPTED_OPS[field.encrypted] : 'all'
   return allowed === 'all' ? ops : ops.filter((op) => allowed.includes(op))
 }
@@ -377,6 +398,8 @@ const OP_LABELS: Record<Op, string> = {
   inLast: 'in the last',
   inNext: 'in the next',
   olderThan: 'more than',
+  newerThanMinutes: 'in the last',
+  olderThanMinutes: 'more than',
   in: 'is',
   notIn: 'is not',
   yes: 'is yes',
@@ -770,6 +793,11 @@ function cleanValue(
       return n !== undefined && n >= 0 && n <= 36_500 ? Math.floor(n) : null
     }
 
+    if (op === 'newerThanMinutes' || op === 'olderThanMinutes') {
+      const n = number(value)
+      return n !== undefined && n >= 0 && n <= MAX_MINUTES ? Math.floor(n) : null
+    }
+
     return isDayOrPeriod(value) ? value : null
   }
 
@@ -1092,6 +1120,10 @@ export function describe(
     value = `${texts[0]} day${values[0] === 1 ? '' : 's'}`
   } else if (cond.op === 'olderThan') {
     value = `${texts[0]} day${values[0] === 1 ? '' : 's'} ago`
+  } else if (cond.op === 'newerThanMinutes') {
+    value = `${texts[0]} minute${values[0] === 1 ? '' : 's'}`
+  } else if (cond.op === 'olderThanMinutes') {
+    value = `${texts[0]} minute${values[0] === 1 ? '' : 's'} ago`
   } else if (cond.op === 'allOf') {
     value = texts.join(' and ')
   } else if (cond.op === 'in' || cond.op === 'anyOf') {

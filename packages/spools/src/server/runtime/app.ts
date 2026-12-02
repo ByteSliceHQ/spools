@@ -10,11 +10,15 @@ import { type Store, storeLayer } from '../store/store'
 import { Users } from '../users'
 import {
   carriedAccess,
+  carriedObjectAccess,
   carriedPerson,
   carriedRecord,
+  carriedSystemWork,
   CurrentAccess,
+  CurrentObjectAccess,
   CurrentPerson,
   CurrentRecord,
+  SystemWork,
 } from './access'
 import { Agents } from './agents'
 import type { Auth } from './auth'
@@ -22,7 +26,9 @@ import { Email } from './email'
 import { DatabaseError } from './errors'
 import { FileStore } from './files'
 import { type Fetch, httpLayer } from './http'
+import { RateLimiter } from './rate-limit'
 import type { CurrentRequest } from './request'
+import { Tokens } from './tokens'
 import { Vault } from './vault'
 
 /** Who holds which role: the app's own resolver, else the auth adapter's, else the Team page's table. */
@@ -58,9 +64,14 @@ export function appLayer(
     marketing?: Layer.Layer<MarketingSource>
     scopes?: Layer.Layer<Scopes>
     roles?: Layer.Layer<Roles>
+    tokens?: Layer.Layer<Tokens>
+    rateLimits?: Layer.Layer<RateLimiter>
   } = {},
 ) {
   return Layer.mergeAll(
+    // The auth adapter's token check (`verifyToken`), and where rate limits are counted.
+    swap.tokens ?? spool().auth.tokens ?? Tokens.none,
+    swap.rateLimits ?? spool().rateLimits?.layer ?? RateLimiter.memory,
     swap.files ?? spool().files?.layer ?? FileStore.none,
     swap.vault ?? spool().vault?.layer ?? Vault.none,
     swap.signIns ?? SignIns.layer,
@@ -155,13 +166,19 @@ export function runServer<A, E>(program: Effect.Effect<A, E, AppServices>): Prom
   // Called from an app's hook, this works with the access of whoever called the hook (access.ts).
   // Called from anywhere else, nobody has said, and a scoped table refuses until the program does.
   const access = carriedAccess()
+  // Called for a teammate, it keeps to what their roles let them reach (object-access.ts).
+  const objects = carriedObjectAccess()
+  const system = carriedSystemWork()
+
   return runtime().runPromise(
-    access
+    access || objects || system
       ? program.pipe(
           Effect.provideService(CurrentAccess, access),
           Effect.provideService(CurrentPerson, carriedPerson()),
           // A grant made for one record binds what its work does to that record, here too.
           Effect.provideService(CurrentRecord, carriedRecord()),
+          Effect.provideService(CurrentObjectAccess, objects),
+          Effect.provideService(SystemWork, system),
         )
       : program,
   )

@@ -3,7 +3,15 @@ import { Predicate } from 'effect'
 import type { CrmConfig } from '../../crm/config-schema'
 import { linkTables, objectTables } from './objects'
 import { searchDocument } from './sql'
-import { type AnyTable, type Column, columnName, type Kind } from './table'
+import {
+  type AnyTable,
+  type Column,
+  type ColumnClause,
+  type ColumnCondition,
+  columnName,
+  type Kind,
+  type UniqueWhere,
+} from './table'
 import { systemTables } from './tables'
 
 /**
@@ -47,6 +55,78 @@ function defaultOf(c: Column): string {
 
   return ` DEFAULT ${isText(c.default) ? quoted(c.default) : String(c.default)}`
 }
+
+/** A short, steady hash of some text: the same text always gives the same one. */
+function hashOf(text: string): string {
+  let hash = 5381
+
+  for (const ch of text) {
+    hash = (hash * 33 + ch.charCodeAt(0)) >>> 0
+  }
+
+  return hash.toString(36)
+}
+
+/** A literal SQL value. Only what the config's condition language allows reaches here. */
+const literal = (value: string | number | boolean): string =>
+  value === true || value === false
+    ? String(value)
+    : Object.is(Number(value), value)
+      ? String(value)
+      : quoted(String(value))
+
+/**
+ * Conditions on columns as the SQL of a partial index's `WHERE`, the same text
+ * for PGlite (here) and Prisma (src/crm/codegen.ts). Null when there are none.
+ */
+/** One condition's SQL. An existing rule's text never changes: its index's name is a hash of it. */
+function columnConditionSql(c: ColumnCondition): string {
+  const col = ident(columnName(c.column))
+
+  if ('equals' in c) {
+    return `${col} = ${literal(c.equals)}`
+  }
+
+  if ('in' in c) {
+    return `${col} IN (${c.in.map(literal).join(', ')})`
+  }
+
+  // Empty is none of the values: `NOT IN` alone says unknown of a NULL.
+  if ('notIn' in c) {
+    return `(${col} IS NULL OR ${col} NOT IN (${c.notIn.map(literal).join(', ')}))`
+  }
+
+  return c.empty ? `${col} IS NULL` : `${col} IS NOT NULL`
+}
+
+export function conditionSql(where: readonly ColumnClause[]): string | null {
+  if (where.length === 0) {
+    return null
+  }
+
+  const one = columnConditionSql
+
+  const group = (conditions: readonly ColumnCondition[]) =>
+    conditions.length === 1 && conditions[0]
+      ? one(conditions[0])
+      : `(${conditions.map(one).join(' AND ')})`
+
+  return where
+    .map((c) => ('anyOf' in c ? `(${c.anyOf.map(group).join(' OR ')})` : one(c)))
+    .join(' AND ')
+}
+
+/**
+ * The name of a uniqueness rule's index: the table, the rule, and a hash of
+ * what it says, so a rule that changes is a new index (and the old one is
+ * retired) rather than one kept under its old meaning.
+ */
+export const uniqueWhereName = (table: AnyTable, rule: UniqueWhere): string =>
+  named(
+    table.name,
+    rule.rule.replace(/[^A-Za-z0-9]+/g, '_'),
+    hashOf(`${rule.columns.join(',')}|${conditionSql(rule.where) ?? ''}`),
+  )
 
 /** Index and constraint names are cut at Postgres's 63 bytes, with a hash so two never meet. */
 function named(...words: string[]): string {
@@ -103,6 +183,28 @@ function indexesOf(table: AnyTable): { name: string; create: string }[] {
     ...table.unique.map((keys) =>
       index(named(table.name, names(keys), 'key'), 'UNIQUE INDEX', `(${list(keys)})`),
     ),
+    // The config's uniqueness rules, each partial when it picks out some rows (src/crm/rules.ts).
+    // A rule the rows already break can't have its index yet: the server still starts, says so,
+    // and the data layer keeps the rule for new writes. `spools rules` lists the rows in the way.
+    ...(table.uniqueWhere ?? []).map((rule) => {
+      const where = conditionSql(rule.where)
+      const name = uniqueWhereName(table, rule)
+
+      const made = index(
+        name,
+        'UNIQUE INDEX',
+        `(${list(rule.columns)})${where === null ? '' : ` WHERE ${where}`}`,
+      )
+
+      return {
+        name,
+        create: `DO $$ BEGIN
+  ${made.create};
+EXCEPTION WHEN unique_violation THEN
+  RAISE WARNING '%', ${quoted(`The uniqueness rule "${rule.rule}" of ${table.name} is not kept by the database yet: records already break it. Run "spools rules" to list them.`)};
+END $$`,
+      }
+    }),
     ...[...table.indexes, ...foreign].map((keys) =>
       index(named(table.name, names(keys), 'idx'), 'INDEX', `(${list(keys)})`),
     ),

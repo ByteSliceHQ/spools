@@ -4,6 +4,7 @@ import {
   createdAt,
   date,
   defineTable,
+  boolean,
   float,
   id,
   integer,
@@ -67,6 +68,11 @@ export const Activity = defineTable({
     outcome: optional(
       text({
         doc: 'How it went: a call or meeting outcome, or sent / received / not_sent for an email.',
+      }),
+    ),
+    field: optional(
+      text({
+        doc: "For a change: the key of the field it changed, so a line can be found again whatever the field's label becomes.",
       }),
     ),
     externalId: optional(
@@ -456,6 +462,76 @@ last read them from the network. A copy to look at: the network is where it is c
   unique: [['account', 'externalId']],
 })
 
+// ── Idempotent requests (src/server/idempotency.ts) ──────────────────────────
+
+export const IdempotentRequest = defineTable({
+  model: 'IdempotentRequest',
+  name: 'idempotent_requests',
+  doc: `A request sent with an \`Idempotency-Key\`: claimed by the first copy to arrive
+(the unique index is the claim), then the answer it got, kept to give again to a
+repeat. Not a CRM object: no page, search or assistant reads it.`,
+  columns: {
+    id: id(),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+    caller: text({
+      doc: 'Whose key it is: "staff:<user id>" for a teammate, "app:<caller>" for an app\'s own endpoint.',
+    }),
+    endpoint: text({
+      doc: 'The method, path and query, e.g. "POST /api/field/jobs/1/log?draft=1".',
+    }),
+    key: text({ doc: 'The `Idempotency-Key` the caller sent.' }),
+    fingerprint: text({
+      doc: "SHA-256 of the request's body, in hex: the same key with another body is refused.",
+    }),
+    status: withDefault(
+      integer({ doc: "The answer's HTTP status; 0 while the first copy is still running." }),
+      0,
+    ),
+    answer: optional(
+      text({
+        doc: "The answer's body, sealed by the vault. Empty without a vault: no body is kept in the clear.",
+      }),
+    ),
+    answerDigest: optional(
+      text({ doc: "SHA-256 of the answer's body, in hex, when the body itself is not kept." }),
+    ),
+    sealed: withDefault(boolean(), false),
+    contentType: optional(text()),
+    claim: optional(
+      text({
+        doc: 'The running request that holds the key: only it renews, answers or lets go of its claim.',
+      }),
+    ),
+    expiresAt: timestamp({
+      doc: 'When the answer stops being given again, and the row may be swept.',
+    }),
+  },
+  unique: [['caller', 'endpoint', 'key']],
+  indexes: [['caller', 'expiresAt']],
+})
+
+// ── Change signals (src/server/signals.ts) ──────────────────────────────────
+
+/**
+ * "Last changed" marks, for pages that refresh when what they show changes.
+ * Not a CRM object: no hooks, no timeline, no scope.
+ */
+export const ChangeSignal = defineTable({
+  model: 'ChangeSignal',
+  name: 'change_signals',
+  doc: `When something last changed, by key: an object ("jobs") or one record ("jobs:<id>").
+Touched after every committed change to a record, its timeline, tasks and notes
+(src/server/signals.ts); a page asks whether its keys moved (\`changedSince\`).`,
+  columns: {
+    id: id(),
+    key: text({ doc: 'An object key, or "<object>:<record id>".' }),
+    stamp: text({ doc: 'Made anew on every change: a page compares the one it was given.' }),
+    updatedAt: updatedAt(),
+  },
+  unique: [['key']],
+})
+
 /** Every system table, in the order they are written to the schema. */
 export const systemTables: readonly AnyTable[] = [
   Activity,
@@ -474,4 +550,6 @@ export const systemTables: readonly AnyTable[] = [
   MarketingSite,
   MarketingPost,
   MarketingAd,
+  IdempotentRequest,
+  ChangeSignal,
 ]

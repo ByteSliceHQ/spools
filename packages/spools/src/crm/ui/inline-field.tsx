@@ -89,7 +89,12 @@ export function InlineField({
   const router = useRouter()
   const users = useContext(CrmUsersContext)
   const reach = useWriteReach()
-  const locked = readOnly ?? !reach.record(objectKey, record)
+
+  // Not offered when the person can't change the record, or a record rule keeps the field from people
+  // (readonly, immutable once made, a lock, an append-only object: src/crm/rules.ts).
+  const locked =
+    readOnly ?? (!reach.record(objectKey, record) || !reach.field(objectKey, fieldKey, record))
+
   const [editing, setEditing] = useState(false)
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState<string>()

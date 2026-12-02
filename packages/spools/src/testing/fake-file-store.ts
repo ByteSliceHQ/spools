@@ -44,6 +44,10 @@ export function createFakeStore(
     sdkOnly: false,
     /** Whether the fuller documents listing is refused, as on an older drive. */
     plainListingOnly: false,
+    /** Whether a document says how large it is (`source_bytes`), as a store that can't would not. */
+    sizes: true,
+    /** Whether reading a document fails (a 500), as a store having a bad moment would. */
+    documentReadsFail: false,
   }
 
   let seq = 0
@@ -427,8 +431,18 @@ export function createFakeStore(
         return json({ url: `${origin}/storage/get/${d.id}`, expires_at: 'soon' })
       }
 
+      if (method === 'GET' && state.documentReadsFail) {
+        return refuse(500, 'internal', 'internal_error')
+      }
+
       if (method === 'GET') {
-        return json({ id: d.id, latest_revision: String(d.revision), folder_id: d.folder })
+        return json({
+          id: d.id,
+          latest_revision: String(d.revision),
+          folder_id: d.folder,
+          // What the store kept, whatever the upload declared (unless it is one that can't say).
+          source_bytes: state.sizes ? (d.bytes?.length ?? 0) : null,
+        })
       }
 
       if (headers['if-match'] !== `"${d.revision}"`) {

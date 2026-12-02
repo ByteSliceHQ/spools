@@ -1,3 +1,5 @@
+import { createPublicKey } from 'node:crypto'
+
 import { auth, clerkClient, clerkMiddleware } from '@clerk/tanstack-react-start/server'
 import { Effect, Layer, Option, Schema } from 'effect'
 import { z } from 'zod'
@@ -9,8 +11,10 @@ import type { Env } from '../../../server/runtime/adapter'
 import { Auth, type AuthAdapter, type AuthUser } from '../../../server/runtime/auth'
 import { AuthError, messageOf } from '../../../server/runtime/errors'
 import { policies, withPolicy } from '../../../server/runtime/policies'
+import { Tokens } from '../../../server/runtime/tokens'
 import { Scopes } from '../../../server/scopes'
 import { spool } from '../../../server/spool'
+import { keyring, kidOf } from './keyring'
 
 /**
  * Sign-in with Clerk (https://clerk.com). The only server code that uses the
@@ -442,6 +446,81 @@ const rolesAtClerk = (from: NonNullable<ClerkOptions['roles']>) =>
     ),
   )
 
+/**
+ * A token an app's own front end forwards, checked by Clerk (runtime/tokens.ts):
+ * a session token of this Clerk instance, issued to one of the app's
+ * front-end origins (its `azp`). It is checked on a request that carries
+ * nothing but the bearer header, so a CRM session cookie sent alongside counts
+ * for nothing. `CLERK_JWT_KEY`, when set, lets Clerk's SDK check it without
+ * fetching Clerk's keys. Without it, a token whose key id isn't one of the
+ * instance's keys (keyring.ts: fetched at most once a minute) is refused
+ * before the SDK is asked, so made-up tokens never make this server call
+ * Clerk. The key it names is handed to the SDK (`jwtKey`), so the SDK checks
+ * the signature offline and never fetches keys itself: every request shares
+ * the keyring's one fetch, also when keys are due again. A token Clerk
+ * refuses, or a Clerk that can't be asked, proves nothing: the caller is told
+ * no more than a bad token tells them, and the log says why.
+ */
+const signingKeys = keyring<string>(async () => {
+  const { keys } = await clerkClient().jwks.getJwks()
+
+  return (keys ?? []).flatMap((jwk) => {
+    if (!jwk.kid) {
+      return []
+    }
+
+    // The key as the SDK takes one offline: a PEM public key.
+    const pem = createPublicKey({ key: { ...jwk }, format: 'jwk' }).export({
+      type: 'spki',
+      format: 'pem',
+    })
+
+    return [[jwk.kid, pem] as const]
+  })
+})
+
+const tokens = Layer.succeed(
+  Tokens,
+  Tokens.of({
+    verify: (token, { authorizedParties }) =>
+      Effect.tryPromise({
+        try: async () => {
+          // With the instance's public key set, the SDK checks offline: nothing to guard.
+          const set = process.env['CLERK_JWT_KEY']
+          const kid = set ? null : kidOf(token)
+          const jwtKey = set ?? (kid === null ? null : await signingKeys.keyFor(kid))
+
+          if (!jwtKey) {
+            return null
+          }
+
+          const alone = new Request('https://token.invalid/', {
+            headers: { authorization: `Bearer ${token}` },
+          })
+
+          const state = await clerkClient().authenticateRequest(alone, {
+            acceptsToken: 'session_token',
+            jwtKey,
+            // Empty only in development (the boundary refuses production without origins).
+            authorizedParties: authorizedParties.length > 0 ? [...authorizedParties] : undefined,
+          })
+
+          return state.isAuthenticated ? (state.toAuth().userId ?? null) : null
+        },
+        catch: asAuthError,
+      }).pipe(
+        withPolicy({ ...policies.authUsers, service: 'Clerk' }, () => false),
+        Effect.catch((error) =>
+          Effect.as(
+            Effect.logError(`[auth] Clerk could not check a token: ${error.message}`),
+            null,
+          ),
+        ),
+        Effect.withSpan('Clerk.verifyToken'),
+      ),
+  }),
+)
+
 /** Sign-in with Clerk. */
 export const clerk = (options: ClerkOptions = {}): AuthAdapter => {
   const asScopes = options.scopes === 'organizations'
@@ -465,6 +544,7 @@ export const clerk = (options: ClerkOptions = {}): AuthAdapter => {
     },
     scopes: asScopes ? organizations(everyScopeFrom, scopesFrom) : undefined,
     roles: options.roles ? rolesAtClerk(options.roles) : undefined,
+    tokens,
     layer,
     requires: [
       { name: 'CLERK_SECRET_KEY', check: key('sk_') },

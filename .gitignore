@@ -58,3 +58,6 @@ packages/spools/tests/fixtures/scoped/migrations/
 # The relations fixture's Prisma schema, contract and migration refs, made by `bun run db:push:relations`
 packages/spools/tests/fixtures/relations/prisma/
 packages/spools/tests/fixtures/relations/migrations/
+
+# The Prisma projects of the fixture Spools on a Postgres store, written by tests/support/fixture-store.ts
+packages/spools/tests/fixtures/stores/

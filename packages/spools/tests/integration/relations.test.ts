@@ -718,7 +718,8 @@ describe('what a write to links holds', () => {
   const written = async (work: () => Promise<unknown>) => {
     writes.length = 0
     await work()
-    return writes.filter((write) => !/ (activities|record_folders)$/.test(write))
+    // Change signals are written once the change is kept, outside what it holds (signals.ts).
+    return writes.filter((write) => !/ (activities|record_folders|change_signals)$/.test(write))
   }
 
   test('a new record holds the records it names, table by table, before it is made', async () => {

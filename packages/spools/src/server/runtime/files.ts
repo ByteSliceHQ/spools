@@ -56,7 +56,16 @@ export type OpenedFile =
  * `refused` when it won't keep them, and asking again won't change that.
  */
 export type UploadOutcome =
-  | { state: 'kept'; fileId: string }
+  | {
+      state: 'kept'
+      fileId: string
+      /**
+       * How large the file the store kept is, when it says: the CRM removes a
+       * file larger than its upload declared (a quota is counted from what was
+       * declared). Left out by a store that can't say.
+       */
+      sizeBytes?: number | null
+    }
   | { state: 'working' }
   | { state: 'refused'; error: FilesError }
 
@@ -113,6 +122,12 @@ export class FileStore extends Context.Service<
       /** Of the bytes, in hex. */
       sha256: string
       addedBy: string
+      /**
+       * The type the uploader declared (an app's route that takes only photos says
+       * "image/jpeg"). An adapter that can make the store hold the upload to it
+       * does (docs/files.md says which); one that can't ignores it.
+       */
+      contentType?: string | undefined
     }) => Call<{ uploadId: string; target: UploadTarget }>
     /** Pass a relayed upload's bytes on. Only for an upload whose target is `relay`. */
     readonly relay: (

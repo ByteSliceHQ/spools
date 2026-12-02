@@ -66,6 +66,59 @@ Every table has row-level security on with no policies, and `spools harden` (whi
 `db:push` and `db:migrate` run) takes Supabase's Data API roles off them. The app
 connects as a privileged role.
 
+## Uniqueness rules
+
+An object's [`unique`](configuration.md#record-rules) rules are unique indexes in the database,
+partial when a rule has `where`:
+
+```sql
+CREATE UNIQUE INDEX "visits_oneOpenVisit_<hash>" ON "public"."visits" ("member", "job_id")
+  WHERE "checked_out_at" IS NULL
+```
+
+PGlite makes them from the config as it starts (`packages/spools/src/server/store/schema-sql.ts`),
+and the Prisma schema has them as ``@@index([member, jobId], unique: true, where: sql`"checked_out_at"
+IS NULL`, name: "visits_oneOpenVisit")`` (`packages/spools/src/crm/codegen.ts`), which Prisma 8
+applies to Postgres: Prisma's PSL has no partial `@@unique`, but its `@@index` takes `unique`
+and a `where` predicate, and names the index `<name>_<hash of what it says>`. Both are made from
+one function (`conditionSql`), so the two say the same `WHERE`. A rule that changes is a new
+index under a new name; the old one is dropped (by Prisma's migration, or by PGlite as it starts).
+
+The data layer looks for a clash before it writes and refuses it as a `Conflict`. The index is
+what holds when two writes race past that look, and the write it refuses is said as the same
+`Conflict` (`clashOr` in `packages/spools/src/server/record-rules.ts`, which asks again once the
+failed transaction is undone). Code that catches `DatabaseError` for one of the CRM's own
+unique indexes (synced emails, sequence runs) is unchanged: those are system tables.
+
+**Adding or changing a rule on a database that has records.** Postgres won't make a unique
+index over rows that already share values, so check first:
+
+```sh
+bun run crm:gen
+bunx spools rules             # lists each group of records that breaks a rule, by id
+# put them right: change or delete all but one of each, then run it again
+bun run db:push               # development
+bun run db:plan -- --name unique-visits && bun run db:migrate   # production
+```
+
+`spools rules` reads the config on disk, so run it after the edit and before the migration. It
+exits non-zero while any rule is broken. PGlite starts all the same over records that break a
+rule: it says so in a warning, makes the rest, and the data layer keeps the rule for new writes
+until the records are put right and the server restarts. Removing a rule drops its index and
+loses no data.
+
+## Change signals
+
+`change_signals` holds a "last changed" mark for each object and each record
+(`packages/spools/src/server/signals.ts`): a key (`jobs`, `jobs:<id>`) and a stamp made anew on
+every change. The data layer touches it after every create, change and delete of a record,
+and every activity, task and note on one: once the change is kept (`afterCommit` in
+`store/store.ts`, which runs work when the outermost transaction commits, never when it is
+undone), and never in a way that can fail the change. A page asks whether its keys moved with
+one read of an indexed table ([Live updates](configuration.md#live-updates)). The table grows
+by a row per record ever changed, and is safe to empty: a page that finds its mark gone simply
+reloads once.
+
 ## Record scopes
 
 Seven system tables (`activities`, `tasks`, `notes`, `favorites`, `record_folders`,
@@ -231,6 +284,21 @@ TEST_STORE=prisma   DATABASE_URL=... bun run test:integration
 
 Point `DATABASE_URL` at a database made for tests, with the schema pushed
 (`bun run db:push` in `apps/starter`). The tests write to it.
+
+The tests of record rules, role access and change signals (`rules.test.ts`,
+`role-access.test.ts`, `signals.test.ts`), an app's own door (`door*.test.ts`,
+`idempotency.test.ts`, `rate-limits.test.ts`) and modules
+(`modules.test.ts`, `module-rules.test.ts`) run on Spools of their own, on the store
+`TEST_STORE` names (`packages/spools/tests/support/fixture-store.ts`). On a real Postgres each
+has a database of its own beside the one `DATABASE_URL` names, with its name after it
+(`_rules`, `_door`, `_modules`, `_module_rules`), on the
+same server. The tests make it if it isn't there, empty it, and push the Spool's schema to it
+as an app's is: the Prisma schema `spools gen` would write (modules' objects and private tables
+in it, uniqueness rules as partial unique indexes), its contract emitted, and
+`prisma db update`. The Prisma projects are written to `packages/spools/tests/fixtures/stores`
+(not committed). Claims and limits that must hold across servers (idempotent requests, the
+database rate limiter, uniqueness rules) are raced from several runtimes at once, each with a
+pool of its own (`tests/support/servers.ts`).
 
 The record-scope tests (`scopes-*.test.ts`) run on a Spool of their own, whose config is not
 the starter's, so on a real Postgres they use a second database: the one `DATABASE_URL` names

@@ -4,7 +4,7 @@
  * They run against the harness build (vite.config.e2e.ts: the development
  * sign-in in place of the auth adapter), served the way a deployment is
  * (server.prod.ts). Who is signed in is decided when a server starts, so there
- * are four servers, each on a seeded database of its own (e2e/serve.ts):
+ * are five servers, each on a seeded database of its own (e2e/serve.ts):
  *
  *   staff         signed in as someone on the access list, assistant stubbed
  *   signed-out    nobody is signed in
@@ -13,15 +13,17 @@
  *                 (e2e/scoped.ts), two branches' records, and a file store
  *                 standing in for the real one. Signed in as head office: a
  *                 test is someone else by the `e2e_as` cookie (e2e/spool.server.ts)
+ *   modules       the starter using the example Approvals module, set to
+ *                 approve deals: its panels and sidebar link (modules.e2e.ts)
  *
- * A fifth process stands in for a service to connect on the Integrations page
+ * Another process stands in for a service to connect on the Integrations page
  * (e2e/provider.ts, an OAuth provider), which the staff and scoped servers are
  * set up to use: a vault key of their own, and three providers (e2e/extensions.ts).
  *
- * `E2E_PORT` moves the six ports (default 4310 to 4315): the three servers
+ * `E2E_PORT` moves the seven ports (default 4310 to 4316): the three servers
  * above take the first three, the provider the fourth, the scoped server the
- * fifth and its file store the sixth. The tests are named `*.e2e.ts`, not
- * `*.spec.ts`, so that `bun test` leaves them alone.
+ * fifth, its file store the sixth and the modules server the seventh. The tests
+ * are named `*.e2e.ts`, not `*.spec.ts`, so that `bun test` leaves them alone.
  */
 import { fileURLToPath } from 'node:url'
 
@@ -50,6 +52,7 @@ const connecting = (port: number) => ({
 
 const scopedPort = firstPort + 4
 const filesPort = firstPort + 5
+const modulesPort = firstPort + 6
 
 /**
  * What the scoped server is given: who everyone is signed in as, and a file
@@ -71,10 +74,11 @@ const servers = [
   { name: 'signed-out', port: firstPort + 1, env: { DEV_AUTH_SIGNED_OUT: '1' } },
   { name: 'not-allowed', port: firstPort + 2, env: { DEV_AUTH_EMAIL: 'otto@elsewhere.test' } },
   { name: 'scoped', port: scopedPort, env: scoped },
+  { name: 'modules', port: modulesPort, env: { E2E_MODULES: '1' } },
 ] as const
 
 /** The tests that are one server's alone. The staff server runs every other. */
-const own = /(signed-out|not-allowed|scopes)\.e2e\.ts$/
+const own = /(signed-out|not-allowed|scopes|modules)\.e2e\.ts$/
 
 export default defineConfig({
   testDir: './tests',

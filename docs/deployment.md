@@ -131,6 +131,27 @@ call these instead, with `CRON_SECRET` as a bearer token:
 
 Files need [a bucket or FlashDrive](files.md), because `localBlobs()` needs a disk that lasts.
 
+## Your own door
+
+An app with endpoints for people who are not teammates
+([Building your own door](extending.md#building-your-own-door)) needs, wherever it runs:
+
+- **`TRUST_PROXY`**, so `callerAddress` tells callers apart. On Vercel set `TRUST_PROXY=1`: its
+  edge is the one proxy, and it sets `X-Forwarded-For`. Behind one reverse proxy (nginx, Caddy,
+  a load balancer) that appends the caller's address to `X-Forwarded-For`, set it to `1`; behind
+  a CDN and then a load balancer, `2`. Never set it higher than the proxies you have: a caller
+  could then name any address they like. Without it every caller is the same unknown address.
+- **An offline token key.** With `clerk()`, set `CLERK_JWT_KEY` (the instance's PEM public key,
+  from the Clerk dashboard's API keys) so `verifyToken` checks tokens without asking Clerk.
+  Without it the server fetches the instance's keys itself, at most once a minute for a key id
+  it hasn't seen and once an hour otherwise, shared by every request, and refuses a token
+  naming a key the instance doesn't have before asking anything.
+- **Its front end's origins** in a setting of yours, for `verifyToken`'s `authorizedParties`:
+  with none, every token is refused outside development and tests.
+- **Limits in front of its routes.** Put a request-rate limit for them in the platform in front
+  (Vercel's firewall, Cloudflare, nginx `limit_req`) as well as your own `hitLimit`, so a flood
+  is turned away before it reaches the server at all.
+
 ## 5. Swirls
 
 Deploy `swirls/` and set its secrets (see [Swirls](swirls.md)), with
@@ -141,6 +162,7 @@ Deploy `swirls/` and set its secrets (see [Swirls](swirls.md)), with
 - [ ] `bun run db:migrate` (or `bun run db:harden`) has run, so RLS is on and the Supabase API roles have no access
 - [ ] Supabase → Settings → API → Exposed schemas doesn't include `public`
 - [ ] `TRUST_PROXY` matches the number of proxies in front of the app
+- [ ] With a door of your own: its front end's origins set, and `CLERK_JWT_KEY` with `clerk()`
 - [ ] `access` in `crm.config.json` lists your domain or emails
 - [ ] Sign-ups restricted at your auth provider
 - [ ] `APP_SECRET` and `SWIRLS_APP_TOKEN` are 32+ random characters, unique per environment

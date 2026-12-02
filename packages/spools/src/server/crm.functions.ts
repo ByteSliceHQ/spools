@@ -5,6 +5,7 @@ import { z } from 'zod'
 import { toPublicConfig } from '../crm/config'
 import { runTarget } from './actions'
 import * as guides from './guides'
+import { accessOfPerson, mustEdit, withObjectAccess } from './object-access'
 import * as records from './records'
 import * as roles from './roles'
 import { CurrentRequest } from './runtime/app'
@@ -13,6 +14,7 @@ import { Invalid, NotFound } from './runtime/errors'
 import { asUser, scopeSession } from './scopes'
 import * as search from './search'
 import * as service from './service'
+import { changedSinceFor, changedSinceInput } from './signals'
 import { crmConfig, getObject, spool } from './spool'
 import { Users } from './users'
 import * as workspace from './workspace'
@@ -51,6 +53,7 @@ export const getCrmSession = createServerFn({ method: 'GET' }).handler(
           guides: { seen: nothingSeen, offers },
           scopes: null,
           roles: { held: nothingSeen, admin: false },
+          access: null,
         }
       }
 
@@ -58,19 +61,23 @@ export const getCrmSession = createServerFn({ method: 'GET' }).handler(
       const request = yield* CurrentRequest
       const wanted = wantedIn(request.session, request.headers)
 
+      const access = yield* accessOfPerson(user)
+
       const [users, favorites, dueTasks, seen] = yield* asUser(
         user,
         wanted,
       )(
-        Effect.all(
-          [
-            // The team list feeds owner/assignee pickers; skip asking for it when no object has a `user` field.
-            hasUserFields ? Effect.flatMap(Users, (all) => all.team) : Effect.succeed([]),
-            workspace.listFavorites(user.id),
-            workspace.dueTaskCount(user.id),
-            guides.seenGuides(user.id),
-          ],
-          { concurrency: 'unbounded' },
+        withObjectAccess(access)(
+          Effect.all(
+            [
+              // The team list feeds owner/assignee pickers; skip asking for it when no object has a `user` field.
+              hasUserFields ? Effect.flatMap(Users, (all) => all.team) : Effect.succeed([]),
+              workspace.listFavorites(user.id),
+              workspace.dueTaskCount(user.id),
+              guides.seenGuides(user.id),
+            ],
+            { concurrency: 'unbounded' },
+          ),
         ),
       )
 
@@ -86,6 +93,8 @@ export const getCrmSession = createServerFn({ method: 'GET' }).handler(
         scopes: yield* scopeSession(user, wanted),
         // What they do, and whether they set what others do, in a Spool with roles.
         roles: yield* roles.roleSession(user),
+        // The objects their roles keep from them, and the ones they only read (docs/roles.md#access).
+        access,
       }
     }),
   ),
@@ -133,6 +142,15 @@ export const searchDeepFn = createServerFn({ method: 'GET' })
   .handler(crmHandler('crm.searchDeep', ({ data }) => search.deepSearch(data.q), neverStore))
 
 /** Values of an object's text fields that contain what was typed, to offer as filters. */
+/**
+ * Whether what a page shows changed since it last asked (src/server/signals.ts):
+ * the list, board and record pages ask this to refresh behind the scenes
+ * (src/crm/ui/live.ts). A key the person can't read says nothing.
+ */
+export const changedSinceFn = createServerFn({ method: 'GET' })
+  .validator(changedSinceInput)
+  .handler(crmHandler('crm.changedSince', ({ data }) => changedSinceFor(data), neverStore))
+
 export const suggestValuesFn = createServerFn({ method: 'GET' })
   .validator(z.object({ objectKey, q: z.string().trim().min(1).max(100) }))
   .handler(
@@ -274,6 +292,9 @@ export const runActionFn = createServerFn({ method: 'POST' })
         if (!record) {
           return yield* new NotFound({ what: 'Record' })
         }
+
+        // An action changes things, or sends them: someone who may only read these records can't start one.
+        yield* mustEdit(data.objectKey)
 
         return yield* runTarget(action.run, {
           objectKey: data.objectKey,

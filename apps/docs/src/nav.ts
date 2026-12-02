@@ -29,6 +29,7 @@ export const docsNav = [
     children: [
       { to: '/docs/configuration', label: 'Configuration' },
       { to: '/docs/extending', label: 'Extending' },
+      { to: '/docs/modules', label: 'Modules' },
       { to: '/docs/search-and-filters', label: 'Search & filters' },
       { to: '/docs/campaigns', label: 'Email sequences' },
       { to: '/docs/mailbox', label: 'Mailbox & calendar' },

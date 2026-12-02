@@ -44,7 +44,7 @@ ALTER TABLE "public"."deals" ADD COLUMN IF NOT EXISTS "contact_id" text;
 ALTER TABLE "public"."deals" ADD COLUMN IF NOT EXISTS "close_date" date;
 ALTER TABLE "public"."deals" ADD COLUMN IF NOT EXISTS "owner" text;
 ALTER TABLE "public"."deals" ENABLE ROW LEVEL SECURITY;
-CREATE TABLE IF NOT EXISTS "public"."activities" ("id" text NOT NULL PRIMARY KEY, "created_at" timestamptz(3) NOT NULL DEFAULT now(), "object_key" text NOT NULL, "record_id" text NOT NULL, "kind" text NOT NULL, "summary" text NOT NULL, "body" text, "actor" text, "actor_id" text, "occurred_at" timestamptz(3), "outcome" text, "external_id" text, "scope" text);
+CREATE TABLE IF NOT EXISTS "public"."activities" ("id" text NOT NULL PRIMARY KEY, "created_at" timestamptz(3) NOT NULL DEFAULT now(), "object_key" text NOT NULL, "record_id" text NOT NULL, "kind" text NOT NULL, "summary" text NOT NULL, "body" text, "actor" text, "actor_id" text, "occurred_at" timestamptz(3), "outcome" text, "field" text, "external_id" text, "scope" text);
 ALTER TABLE "public"."activities" ADD COLUMN IF NOT EXISTS "id" text;
 ALTER TABLE "public"."activities" ADD COLUMN IF NOT EXISTS "created_at" timestamptz(3) DEFAULT now();
 ALTER TABLE "public"."activities" ADD COLUMN IF NOT EXISTS "object_key" text;
@@ -56,6 +56,7 @@ ALTER TABLE "public"."activities" ADD COLUMN IF NOT EXISTS "actor" text;
 ALTER TABLE "public"."activities" ADD COLUMN IF NOT EXISTS "actor_id" text;
 ALTER TABLE "public"."activities" ADD COLUMN IF NOT EXISTS "occurred_at" timestamptz(3);
 ALTER TABLE "public"."activities" ADD COLUMN IF NOT EXISTS "outcome" text;
+ALTER TABLE "public"."activities" ADD COLUMN IF NOT EXISTS "field" text;
 ALTER TABLE "public"."activities" ADD COLUMN IF NOT EXISTS "external_id" text;
 ALTER TABLE "public"."activities" ADD COLUMN IF NOT EXISTS "scope" text;
 ALTER TABLE "public"."activities" ENABLE ROW LEVEL SECURITY;
@@ -243,6 +244,28 @@ ALTER TABLE "public"."marketing_ads" ADD COLUMN IF NOT EXISTS "daily_budget" flo
 ALTER TABLE "public"."marketing_ads" ADD COLUMN IF NOT EXISTS "period_days" int4 DEFAULT 30;
 ALTER TABLE "public"."marketing_ads" ADD COLUMN IF NOT EXISTS "synced_at" timestamptz(3);
 ALTER TABLE "public"."marketing_ads" ENABLE ROW LEVEL SECURITY;
+CREATE TABLE IF NOT EXISTS "public"."idempotent_requests" ("id" text NOT NULL PRIMARY KEY, "created_at" timestamptz(3) NOT NULL DEFAULT now(), "updated_at" timestamptz(3) NOT NULL, "caller" text NOT NULL, "endpoint" text NOT NULL, "key" text NOT NULL, "fingerprint" text NOT NULL, "status" int4 NOT NULL DEFAULT 0, "answer" text, "answer_digest" text, "sealed" boolean NOT NULL DEFAULT false, "content_type" text, "claim" text, "expires_at" timestamptz(3) NOT NULL);
+ALTER TABLE "public"."idempotent_requests" ADD COLUMN IF NOT EXISTS "id" text;
+ALTER TABLE "public"."idempotent_requests" ADD COLUMN IF NOT EXISTS "created_at" timestamptz(3) DEFAULT now();
+ALTER TABLE "public"."idempotent_requests" ADD COLUMN IF NOT EXISTS "updated_at" timestamptz(3);
+ALTER TABLE "public"."idempotent_requests" ADD COLUMN IF NOT EXISTS "caller" text;
+ALTER TABLE "public"."idempotent_requests" ADD COLUMN IF NOT EXISTS "endpoint" text;
+ALTER TABLE "public"."idempotent_requests" ADD COLUMN IF NOT EXISTS "key" text;
+ALTER TABLE "public"."idempotent_requests" ADD COLUMN IF NOT EXISTS "fingerprint" text;
+ALTER TABLE "public"."idempotent_requests" ADD COLUMN IF NOT EXISTS "status" int4 DEFAULT 0;
+ALTER TABLE "public"."idempotent_requests" ADD COLUMN IF NOT EXISTS "answer" text;
+ALTER TABLE "public"."idempotent_requests" ADD COLUMN IF NOT EXISTS "answer_digest" text;
+ALTER TABLE "public"."idempotent_requests" ADD COLUMN IF NOT EXISTS "sealed" boolean DEFAULT false;
+ALTER TABLE "public"."idempotent_requests" ADD COLUMN IF NOT EXISTS "content_type" text;
+ALTER TABLE "public"."idempotent_requests" ADD COLUMN IF NOT EXISTS "claim" text;
+ALTER TABLE "public"."idempotent_requests" ADD COLUMN IF NOT EXISTS "expires_at" timestamptz(3);
+ALTER TABLE "public"."idempotent_requests" ENABLE ROW LEVEL SECURITY;
+CREATE TABLE IF NOT EXISTS "public"."change_signals" ("id" text NOT NULL PRIMARY KEY, "key" text NOT NULL, "stamp" text NOT NULL, "updated_at" timestamptz(3) NOT NULL);
+ALTER TABLE "public"."change_signals" ADD COLUMN IF NOT EXISTS "id" text;
+ALTER TABLE "public"."change_signals" ADD COLUMN IF NOT EXISTS "key" text;
+ALTER TABLE "public"."change_signals" ADD COLUMN IF NOT EXISTS "stamp" text;
+ALTER TABLE "public"."change_signals" ADD COLUMN IF NOT EXISTS "updated_at" timestamptz(3);
+ALTER TABLE "public"."change_signals" ENABLE ROW LEVEL SECURITY;
 DO $$ DECLARE stale record; BEGIN
   FOR stale IN
     SELECT c.relname AS name FROM pg_index i JOIN pg_class c ON c.oid = i.indexrelid
@@ -452,6 +475,28 @@ DO $$ DECLARE stale record; BEGIN
     EXECUTE format('DROP INDEX "public".%I', stale.name);
   END LOOP;
 END $$;
+DO $$ DECLARE stale record; BEGIN
+  FOR stale IN
+    SELECT c.relname AS name FROM pg_index i JOIN pg_class c ON c.oid = i.indexrelid
+    WHERE i.indrelid = '"public"."idempotent_requests"'::regclass
+      AND NOT i.indisprimary
+      AND NOT EXISTS (SELECT 1 FROM pg_constraint k WHERE k.conindid = i.indexrelid)
+      AND c.relname <> ALL (ARRAY['idempotent_requests_caller_endpoint_key_key', 'idempotent_requests_caller_expires_at_idx']::text[])
+  LOOP
+    EXECUTE format('DROP INDEX "public".%I', stale.name);
+  END LOOP;
+END $$;
+DO $$ DECLARE stale record; BEGIN
+  FOR stale IN
+    SELECT c.relname AS name FROM pg_index i JOIN pg_class c ON c.oid = i.indexrelid
+    WHERE i.indrelid = '"public"."change_signals"'::regclass
+      AND NOT i.indisprimary
+      AND NOT EXISTS (SELECT 1 FROM pg_constraint k WHERE k.conindid = i.indexrelid)
+      AND c.relname <> ALL (ARRAY['change_signals_key_key']::text[])
+  LOOP
+    EXECUTE format('DROP INDEX "public".%I', stale.name);
+  END LOOP;
+END $$;
 CREATE INDEX IF NOT EXISTS "contacts_company_id_idx" ON "public"."contacts" ("company_id");
 CREATE INDEX IF NOT EXISTS "deals_company_id_idx" ON "public"."deals" ("company_id");
 CREATE INDEX IF NOT EXISTS "deals_contact_id_idx" ON "public"."deals" ("contact_id");
@@ -484,6 +529,9 @@ CREATE UNIQUE INDEX IF NOT EXISTS "marketing_sites_website_key" ON "public"."mar
 CREATE INDEX IF NOT EXISTS "marketing_posts_status_scheduled_at_idx" ON "public"."marketing_posts" ("status", "scheduled_at");
 CREATE INDEX IF NOT EXISTS "marketing_posts_created_at_idx" ON "public"."marketing_posts" ("created_at");
 CREATE UNIQUE INDEX IF NOT EXISTS "marketing_ads_account_external_id_key" ON "public"."marketing_ads" ("account", "external_id");
+CREATE UNIQUE INDEX IF NOT EXISTS "idempotent_requests_caller_endpoint_key_key" ON "public"."idempotent_requests" ("caller", "endpoint", "key");
+CREATE INDEX IF NOT EXISTS "idempotent_requests_caller_expires_at_idx" ON "public"."idempotent_requests" ("caller", "expires_at");
+CREATE UNIQUE INDEX IF NOT EXISTS "change_signals_key_key" ON "public"."change_signals" ("key");
 DO $$ BEGIN
   IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'contacts_company_id_fkey' AND conrelid = '"public"."contacts"'::regclass) THEN
     ALTER TABLE "public"."contacts" ADD CONSTRAINT "contacts_company_id_fkey" FOREIGN KEY ("company_id")

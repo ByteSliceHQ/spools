@@ -72,3 +72,39 @@ test('an edited field keeps its new value after a reload, and the timeline recor
   await expect(detail(page, 'Phone')).toHaveText(phone)
   await expect(timeline(page).filter({ hasText: 'Dev User updated Phone' }).first()).toBeVisible()
 })
+
+test('a filter picked while the typed search is still loading takes the search’s place', async ({
+  page,
+}) => {
+  await page.goto('/contacts')
+  await expect(page.getByRole('table').getByRole('link', { name: 'Ada Lovelace' })).toBeVisible()
+
+  // Every server call that carries the typed text is slow: the search's list is still loading.
+  await page.route('**/*', async (route) => {
+    const request = route.request()
+    const said = `${request.url()} ${request.postData() ?? ''}`
+
+    if (said.includes('Qualif')) {
+      await new Promise((resolve) => setTimeout(resolve, 2500))
+    }
+
+    await route.continue()
+  })
+
+  const box = page.getByRole('combobox', { name: /^Search or filter/ })
+  await box.fill('Qualif')
+  // The search is sent (after its pause), and its list is on its way.
+  await page.waitForTimeout(400)
+
+  await page
+    .getByRole('option', { name: /Qualified/ })
+    .first()
+    .click()
+
+  await expect(box).toHaveValue('')
+  await expect(page.getByRole('table').getByRole('link', { name: 'Ada Lovelace' })).toBeVisible()
+  // Once everything has landed, the address holds the filter and no search.
+  await page.waitForTimeout(3000)
+  expect(new URL(page.url()).searchParams.get('q') ?? '').toBe('')
+  await expect(page.getByRole('table').getByRole('link', { name: 'Ada Lovelace' })).toBeVisible()
+})

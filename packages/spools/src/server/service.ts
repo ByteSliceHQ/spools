@@ -1,14 +1,19 @@
-import { Effect } from 'effect'
+import { Clock, Effect } from 'effect'
 
 import type { Actor, Hooks } from '../crm/extensions'
 import { fieldLabel } from '../crm/naming'
+import { deniedBeside } from '../crm/roles'
+import { isUntrustedField } from '../crm/rules'
 import { fireAutomations } from './actions'
+import { auditTrail, clashOr, readonlyRefusal } from './record-rules'
 import type { CrmRecord, CrmValue, RecordInput } from './records'
 import * as records from './records'
 import { fromHook } from './runtime/errors'
 import { mustBeScope, mustWrite } from './scopes'
 import { crmConfig, getObject, objectTable, spool } from './spool'
+import { startsWith } from './store/query'
 import { Store } from './store/store'
+import { Activity } from './store/tables'
 
 /**
  * Record changes with everything that goes with them: extension hooks, the
@@ -26,6 +31,7 @@ import { Store } from './store/store'
  *    kept. They are not part of the transaction: a hook reaches the store on
  *    another connection, which would not see the change yet. If a hook fails
  *    here the change stays, and staff are told it was saved and what failed.
+
  */
 
 const hooks = (): Hooks => spool().extensions.hooks ?? {}
@@ -46,6 +52,21 @@ const namesOutOfScope = (objectKey: string, to: string): boolean =>
   crmConfig().scopes !== undefined &&
   objectTable(objectKey).scope === undefined &&
   objectTable(to).scope !== undefined
+
+/**
+ * Whether a line on this object's timeline must not name a record of `to`:
+ * someone who reads the record may hold no scope of `to`'s record
+ * (`namesOutOfScope`), or a role, the no-role default or the assistant may
+ * be kept from `to` while reading this object (`deniedBeside`, docs/roles.md#access).
+ * The line then says the field changed, or how many records it gained and
+ * lost, and never which.
+ */
+const namesHidden = (objectKey: string, to: string): boolean =>
+  namesOutOfScope(objectKey, to) || deniedBeside(crmConfig(), objectKey, to)
+
+/** Whether an object's records are titled by words someone outside the team wrote. */
+const titleUntrusted = (objectKey: string): boolean =>
+  isUntrustedField(getObject(objectKey), getObject(objectKey).titleField)
 
 /**
  * What an update changed, one sentence fragment per field ("changed Stage to Won").
@@ -99,11 +120,15 @@ function describeChanges(
       return records.valueText(value)
     }
 
+    // Words someone outside the team wrote (`untrusted`) are not repeated where they would reach
+    // the assistant unmarked: the line says the field changed. So is a related record's title
+    // when that is such words.
     const hideValue =
       field.encrypted ||
       field.type === 'longtext' ||
       field.type === 'user' ||
-      (field.type === 'relation' && namesOutOfScope(objectKey, field.to))
+      isUntrustedField(obj, key) ||
+      (field.type === 'relation' && (namesHidden(objectKey, field.to) || titleUntrusted(field.to)))
 
     const cleared = after === null || after === ''
 
@@ -121,8 +146,10 @@ function describeChanges(
   for (const { field, added, removed } of links) {
     const def = obj.fields[field]
     const label = fieldLabel(field, def)
+
     // On a timeline everyone reads, records only some may see are counted, not named.
-    const counted = def?.type === 'relations' && namesOutOfScope(objectKey, def.to)
+    const counted =
+      def?.type === 'relations' && (namesHidden(objectKey, def.to) || titleUntrusted(def.to))
 
     const said = (options: readonly records.TitleOption[]) =>
       counted ? String(options.length) : titleList(options)
@@ -139,6 +166,66 @@ function describeChanges(
   return changes
 }
 
+/**
+ * Lines written before a relation's target was kept from someone who reads
+ * the timeline (a role's `deny`, `access.default`, `assistant.deny`, or record
+ * scopes) may name its records: "changed Client to Ada Ltd", "added Tags: VIP".
+ * This rewrites each such line as it would be written now ("updated Client",
+ * "added Tags"), across every record, and says how many lines it changed. Run
+ * as the system (`spools timeline redact`), after changing who is denied what.
+ *
+ * A line is found by the field it is about: by its key, which change lines
+ * carry from this version on, and for older lines by the field's label as it
+ * is now. What it can't fix: an older line written under a label the field no
+ * longer has, and words that aren't a change line's (a note, an email, a line
+ * your own code or an automation wrote that names the record).
+ */
+export const redactHiddenTitles = Effect.fn('service.redactHiddenTitles')(function* () {
+  const store = yield* Store
+  let changed = 0
+
+  for (const [objectKey, obj] of Object.entries(crmConfig().objects)) {
+    for (const [key, field] of Object.entries(obj.fields)) {
+      if (
+        (field.type !== 'relation' && field.type !== 'relations') ||
+        !namesHidden(objectKey, field.to)
+      ) {
+        continue
+      }
+
+      const label = fieldLabel(key, field)
+
+      // What a line said, by its field key and by the label, and what it says now.
+      const rewrites: readonly (readonly [string, string, string])[] =
+        field.type === 'relation'
+          ? [['changed ', `changed ${label} to `, `updated ${label}`]]
+          : [
+              ['added ', `added ${label}: `, `added ${label}`],
+              ['removed ', `removed ${label}: `, `removed ${label}`],
+            ]
+
+      for (const [verb, said, now] of rewrites) {
+        changed += yield* store.update(
+          Activity,
+          { where: { objectKey, kind: 'change', field: key }, filter: startsWith('summary', verb) },
+          { summary: now },
+        )
+
+        changed += yield* store.update(
+          Activity,
+          {
+            where: { objectKey, kind: 'change', field: null },
+            filter: startsWith('summary', said),
+          },
+          { summary: now },
+        )
+      }
+    }
+  }
+
+  return changed
+})
+
 /** How many titles a line on the timeline names before it counts the rest. */
 const TITLES_NAMED = 5
 
@@ -150,12 +237,22 @@ const titleList = (options: readonly records.TitleOption[]): string => {
 
 export const createRecord = Effect.fn('service.createRecord')(function* (
   objectKey: string,
-  values: RecordInput,
+  sent: RecordInput,
   actor: Actor,
   options: { summary?: string; automations?: boolean } = {},
 ) {
   // Before the app's hook: it runs only for a change that can go ahead.
+  const values = sent
   yield* mustWrite(objectKey, undefined, values)
+
+  // A `readonly` field is the server's own (src/crm/rules.ts): whoever a change is put down to
+  // can't set one. Code writing as nobody (`actor: null`) is the server, and so is the app's hook,
+  // whose values are checked after this.
+  const refused = actor === null ? null : readonlyRefusal(objectKey, values)
+
+  if (refused) {
+    return yield* refused
+  }
 
   const next =
     (yield* fromHook('beforeCreate', () => hooks().beforeCreate?.({ objectKey, values, actor }))) ??
@@ -166,22 +263,27 @@ export const createRecord = Effect.fn('service.createRecord')(function* (
   const store = yield* Store
 
   // The record and the line that says who made it: both, or neither.
-  const record = yield* store.transaction(
-    Effect.gen(function* () {
-      const made = yield* records.createRecord(objectKey, next, actor?.id ?? 'website')
+  const record = yield* store
+    .transaction(
+      Effect.gen(function* () {
+        const made = yield* records.createRecord(objectKey, next, actor?.id ?? 'website')
 
-      yield* records.addActivity({
-        objectKey,
-        recordId: made.id,
-        kind: 'system',
-        summary: options.summary ?? `created this ${getObject(objectKey).label.toLowerCase()}`,
-        actor: actorLabel(actor),
-        actorId: actor?.id ?? null,
-      })
+        yield* records.addActivity({
+          objectKey,
+          recordId: made.id,
+          kind: 'system',
+          summary: options.summary ?? `created this ${getObject(objectKey).label.toLowerCase()}`,
+          actor: actorLabel(actor),
+          actorId: actor?.id ?? null,
+        })
 
-      return made
-    }),
-  )
+        return made
+      }),
+    )
+    .pipe(
+      // Two writes that raced past a uniqueness rule: the database kept one, and this one is told which rule.
+      Effect.catchTag('DatabaseError', clashOr(objectKey, records.rowAfter(objectKey, next))),
+    )
 
   yield* fromHook('afterCreate', () => hooks().afterCreate?.({ objectKey, record, actor }))
 
@@ -244,6 +346,13 @@ export const updateRecord = Effect.fn('service.updateRecord')(function* (
 
   yield* mustWrite(objectKey, before, values)
 
+  // As on create: a `readonly` field is the server's own. A value the record already holds is no change.
+  const refused = actor === null ? null : readonlyRefusal(objectKey, values, before)
+
+  if (refused) {
+    return yield* refused
+  }
+
   const next =
     (yield* fromHook('beforeUpdate', () =>
       hooks().beforeUpdate?.({ objectKey, id, values, previous: before, actor }),
@@ -252,43 +361,69 @@ export const updateRecord = Effect.fn('service.updateRecord')(function* (
   yield* mustBeScope(objectKey, next, before)
   const store = yield* Store
 
-  const changed = yield* store.transaction(
-    Effect.gen(function* () {
-      // Held until the change is kept. A value that depends on another field (a stage on its
-      // pipeline) is then checked against what the record really holds, not what it held a moment ago.
-      // The records its relations fields are about to link are held with it, all in one order.
-      if (!(yield* records.holdRecord(objectKey, id, next))) {
-        return null
-      }
+  const changed = yield* store
+    .transaction(
+      Effect.gen(function* () {
+        // Held until the change is kept. A value that depends on another field (a stage on its
+        // pipeline) is then checked against what the record really holds, not what it held a moment ago.
+        // The records its relations fields are about to link are held with it, all in one order.
+        if (!(yield* records.holdRecord(objectKey, id, next))) {
+          return null
+        }
 
-      const previous = yield* records.getRecord(objectKey, id)
-      const made = previous && (yield* records.changeRecord(objectKey, id, next))
+        const previous = yield* records.getRecord(objectKey, id)
 
-      if (!previous || !made) {
-        return null
-      }
+        // A person's change to an audited field adds a line to its trail (src/crm/rules.ts), in the
+        // same write. Checked values only: values that don't check are refused by the change itself.
+        const checked = previous
+          ? yield* Effect.option(records.parseInput(objectKey, next, true))
+          : undefined
 
-      // Re-read so the result includes related records, like `previous` does.
-      const record = yield* records.getRecord(objectKey, id)
+        const trail =
+          previous && actor !== null && checked?._tag === 'Some'
+            ? auditTrail(
+                objectKey,
+                previous,
+                checked.value,
+                actorLabel(actor),
+                new Date(yield* Clock.currentTimeMillis),
+              )
+            : {}
 
-      if (!record) {
-        return null
-      }
+        const made = previous && (yield* records.changeRecord(objectKey, id, { ...next, ...trail }))
 
-      for (const change of describeChanges(objectKey, previous, record, made.links)) {
-        yield* records.addActivity({
-          objectKey,
-          recordId: id,
-          kind: 'change',
-          summary: change.summary,
-          actor: actorLabel(actor),
-          actorId: actor?.id ?? null,
-        })
-      }
+        if (!previous || !made) {
+          return null
+        }
 
-      return { previous, record }
-    }),
-  )
+        // Re-read so the result includes related records, like `previous` does.
+        const record = yield* records.getRecord(objectKey, id)
+
+        if (!record) {
+          return null
+        }
+
+        for (const change of describeChanges(objectKey, previous, record, made.links)) {
+          yield* records.addActivity({
+            objectKey,
+            recordId: id,
+            kind: 'change',
+            summary: change.summary,
+            field: change.field,
+            actor: actorLabel(actor),
+            actorId: actor?.id ?? null,
+          })
+        }
+
+        return { previous, record }
+      }),
+    )
+    .pipe(
+      Effect.catchTag(
+        'DatabaseError',
+        clashOr(objectKey, records.rowAfter(objectKey, next, id), id),
+      ),
+    )
 
   if (!changed) {
     return null
@@ -316,9 +451,20 @@ export const deleteRecord = Effect.fn('service.deleteRecord')(function* (
   }
 
   yield* mustWrite(objectKey, record)
+
+  // The app's say, before anything is removed: a throw refuses the delete.
+  yield* fromHook('beforeDelete', () => hooks().beforeDelete?.({ objectKey, record, actor }))
   const store = yield* Store
+
   // The record, its timeline and its folder's row go together.
-  yield* store.transaction(records.deleteRecord(objectKey, id))
+  const deleted = yield* store.transaction(
+    records.deleteRecord(objectKey, id, actor ? { id: actor.id, name: actorLabel(actor) } : null),
+  )
+
+  if (!deleted) {
+    return false
+  }
+
   yield* fromHook('afterDelete', () => hooks().afterDelete?.({ objectKey, record, actor }))
   yield* fireAutomations('deleted', { objectKey, record, actor })
   return true

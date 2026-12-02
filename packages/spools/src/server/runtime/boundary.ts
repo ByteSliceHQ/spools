@@ -2,6 +2,8 @@ import { getRequest, setResponseHeader, setResponseStatus } from '@tanstack/reac
 import { Cause, Duration, Effect, Exit, type ManagedRuntime, Option } from 'effect'
 
 import { grantNow } from '../../crm/scopes'
+import { idempotencyKey, replayable } from '../idempotency'
+import { asPerson } from '../object-access'
 import {
   accessOf,
   asUser,
@@ -20,6 +22,7 @@ import { bearerMatches } from './bearer'
 import * as config from './config'
 import { cronSecret, reveal } from './config'
 import { Invalid, type StaffError, Unauthorized } from './errors'
+import { isCount } from './rate-limit'
 
 /**
  * Where TanStack Start hands a request to an Effect program, and gets back
@@ -179,8 +182,9 @@ export function crmHandler<I, A, E extends StaffError>(
       signedIn(session?.userId).pipe(
         Effect.tapError(refusedPage(asked)),
         // In a Spool with record scopes the program reaches what this person holds, in the scope they asked to work in.
+        // With role access in the config (docs/roles.md#access), it reaches what their roles let it.
         Effect.flatMap((user) =>
-          asUser(user, wanted(session, asked.headers))(program({ data, user })),
+          asUser(user, wanted(session, asked.headers))(asPerson(user)(program({ data, user }))),
         ),
       ),
     )
@@ -259,7 +263,15 @@ export type RouteInput<P> = { request: Request; params: P; user: CrmUser }
 export function apiRoute<P, E extends StaffError>(
   name: string,
   program: (input: RouteInput<P>) => Program<Response, E>,
-  options: { signedOut?: (error: Unauthorized) => Response } = {},
+  options: {
+    signedOut?: (error: Unauthorized) => Response
+    /**
+     * Run a write sent with an `Idempotency-Key` once per key, and give its
+     * first answer again to repeats (src/server/idempotency.ts). The body is
+     * read first, up to `bodyLimit` bytes (1 MB unless it says).
+     */
+    idempotency?: { keepFor?: Duration.Input; bodyLimit?: number }
+  } = {},
 ): (ctx: { request: Request; params: P }) => Promise<Response> {
   return async ({ request, params }) => {
     const session = await sessionOf(request)
@@ -269,7 +281,21 @@ export function apiRoute<P, E extends StaffError>(
       { headers: request.headers, signal: request.signal, session },
       signedIn(session?.userId).pipe(
         Effect.flatMap((user) =>
-          asUser(user, wanted(session, request.headers))(program({ request, params, user })),
+          asUser(
+            user,
+            wanted(session, request.headers),
+          )(
+            // With role access in the config (docs/roles.md#access), it reaches what their roles let it.
+            asPerson(user)(
+              options.idempotency
+                ? idempotent(
+                    request,
+                    { ...options.idempotency, caller: `staff:${user.id}` },
+                    (read) => program({ request: read, params, user }),
+                  )
+                : program({ request, params, user }),
+            ),
+          ),
         ),
         Effect.catch((error: StaffError) =>
           Effect.succeed(
@@ -303,6 +329,136 @@ export function publicRoute<E extends StaffError>(
       ),
     )
 }
+
+/** A request body larger than a route takes, by default (1 MB). */
+const BODY_LIMIT = 1_000_000
+
+/**
+ * A request's body as text, read a chunk at a time and given up on as soon as
+ * it passes `limit` bytes, whatever its length header said. Null when too large.
+ */
+const readBody = (request: Request, limit: number) =>
+  Effect.tryPromise({
+    try: async (): Promise<string | null> => {
+      const declared = Number(request.headers.get('content-length') ?? '0')
+
+      if (Number.isFinite(declared) && declared > limit) {
+        return null
+      }
+
+      if (!request.body) {
+        return ''
+      }
+
+      const reader = request.body.getReader()
+      const chunks: Uint8Array[] = []
+      let size = 0
+
+      for (;;) {
+        const { done, value } = await reader.read()
+
+        if (done) {
+          break
+        }
+
+        size += value.byteLength
+
+        if (size > limit) {
+          await reader.cancel().catch(() => undefined)
+          return null
+        }
+
+        chunks.push(value)
+      }
+
+      return new TextDecoder().decode(Buffer.concat(chunks))
+    },
+    catch: () => new Invalid({ message: 'The request body could not be read' }),
+  })
+
+/** Whether a request may change something: anything but a read. */
+const isWrite = (request: Request) => request.method !== 'GET' && request.method !== 'HEAD'
+
+/** What a refusal or a failure says to a caller who is not staff: a code, and for `invalid` the words. */
+type Coded = { readonly error: string; readonly message?: string; readonly rule?: string }
+
+/** A JSON answer nothing on the way may keep. */
+const noStore = (body: Coded, status: number, retryAfter?: number) => {
+  const headers = new Headers({ 'Cache-Control': 'no-store' })
+
+  if (retryAfter !== undefined) {
+    headers.set('Retry-After', String(retryAfter))
+  }
+
+  return Response.json(body, { status, headers })
+}
+
+/** How an idempotent write is run: whose it is, how long its answer is kept, how large a body it takes. */
+export type IdempotentOptions = {
+  /**
+   * Whose request this is: a key is theirs alone. It must come from a verified
+   * identity (a session's user id, a verified token's subject), never from the
+   * request itself, or one caller could replay another's answers.
+   */
+  readonly caller: string
+  /** How long the answer is given again (a week unless it says). */
+  readonly keepFor?: Duration.Input | undefined
+  /** The largest body taken, in bytes (1 MB unless it says). Larger is 413 `too_large`. */
+  readonly bodyLimit?: number | undefined
+}
+
+/**
+ * Runs a write once per `Idempotency-Key` for `caller` (src/server/idempotency.ts):
+ * its body is read here, bounded, and the program is handed a request that
+ * carries it again. A read, or a write without a key, simply runs.
+ */
+export const idempotent = <E, R>(
+  request: Request,
+  options: IdempotentOptions,
+  program: (request: Request, body: string) => Effect.Effect<Response, E, R>,
+): Effect.Effect<Response, E | Invalid | StaffError, R | AppServices> =>
+  Effect.gen(function* () {
+    const { caller } = options
+    const limit = options.bodyLimit ?? BODY_LIMIT
+
+    // The route's own setting: `NaN` would read a body of any size. A bug in the route, refused.
+    if (!isCount(limit)) {
+      return yield* Effect.die(new Error('`bodyLimit` must be a whole number of bytes above 0'))
+    }
+
+    if (!isWrite(request)) {
+      return yield* program(request, '')
+    }
+
+    const body = yield* readBody(request, limit)
+
+    if (body === null) {
+      return noStore({ error: 'too_large' }, 413)
+    }
+
+    const again = new Request(request.url, {
+      method: request.method,
+      headers: request.headers,
+      body,
+      signal: request.signal,
+    })
+
+    const read = idempotencyKey(request.headers)
+
+    if (read === 'invalid') {
+      return noStore({ error: 'invalid_idempotency_key' }, 400)
+    }
+
+    // The query is part of what was asked: `?draft=1` and `?draft=0` are two requests.
+    const url = new URL(request.url)
+    const endpoint = `${request.method} ${url.pathname}${url.search}`
+
+    return yield* read === 'none'
+      ? program(again, body)
+      : replayable({ caller, endpoint, key: read.key, body }, program(again, body), {
+          keepFor: options.keepFor,
+        })
+  })
 
 /** Whether a request is from Swirls: `SWIRLS_APP_TOKEN` set (32+ characters) and sent as a bearer token. */
 export const toolAuthorized = (headers: Headers) =>
@@ -371,7 +527,8 @@ export function toolRoute<P, E extends StaffError>(
 const failureResponse = (error: StaffError) =>
   Response.json(
     { ok: false, error: error.message },
-    { status: error._tag === 'Unauthorized' ? 401 : 500 },
+    // A uniqueness rule's refusal is the request's, not the server's: 409, with the rule's words.
+    { status: error._tag === 'Unauthorized' ? 401 : error._tag === 'Conflict' ? 409 : 500 },
   )
 
 /**

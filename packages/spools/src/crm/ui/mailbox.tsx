@@ -5,7 +5,7 @@ import { useEffect, useState } from 'react'
 import { mailboxStatusFn, syncMailboxFn } from '../../server/mailbox.functions'
 import { requestedScopes } from '../mailbox'
 import { useAuth } from './auth'
-import { Button, Dialog, relativeTime } from './kit'
+import { Button, Dialog, RelativeTime } from './kit'
 
 type Status = Awaited<ReturnType<typeof mailboxStatusFn>>['accounts'][number]
 
@@ -87,11 +87,15 @@ export function MailboxDialog({ open, onClose }: { open: boolean; onClose: () =>
             )}
             {a.canRead && (
               <p className="text-c-fg3 mt-2 text-[12px]">
-                {a.syncing
-                  ? 'Reading now…'
-                  : a.lastSyncedAt
-                    ? `Last read ${relativeTime(a.lastSyncedAt)}`
-                    : 'Not read yet'}
+                {a.syncing ? (
+                  'Reading now…'
+                ) : a.lastSyncedAt ? (
+                  <>
+                    Last read <RelativeTime value={a.lastSyncedAt} />
+                  </>
+                ) : (
+                  'Not read yet'
+                )}
               </p>
             )}
             {a.lastError && <p className="mt-2 text-[12px] text-red-600">{a.lastError}</p>}

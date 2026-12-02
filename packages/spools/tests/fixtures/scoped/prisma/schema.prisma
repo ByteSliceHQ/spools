@@ -245,6 +245,8 @@ model Activity {
   occurredAt DateTime? @map("occurred_at")
   /// How it went: a call or meeting outcome, or sent / received / not_sent for an email.
   outcome String?
+  /// For a change: the key of the field it changed, so a line can be found again whatever the field's label becomes.
+  field String?
   /// Identifies the email or calendar event this came from, so syncing it twice logs it once.
   externalId String? @map("external_id")
   /// The record scope this row belongs to: a copy of its record's.
@@ -610,5 +612,55 @@ model MarketingAd {
 
   @@unique([account, externalId])
   @@map("marketing_ads")
+  @@rls
+}
+
+/// A request sent with an `Idempotency-Key`: claimed by the first copy to arrive
+/// (the unique index is the claim), then the answer it got, kept to give again to a
+/// repeat. Not a CRM object: no page, search or assistant reads it.
+model IdempotentRequest {
+  id String @id @onCreate(uuid())
+  createdAt DateTime @default(now()) @onCreate(now()) @map("created_at")
+  updatedAt temporal.UpdatedAt @map("updated_at")
+  /// Whose key it is: "staff:<user id>" for a teammate, "app:<caller>" for an app's own endpoint.
+  caller String
+  /// The method, path and query, e.g. "POST /api/field/jobs/1/log?draft=1".
+  endpoint String
+  /// The `Idempotency-Key` the caller sent.
+  key String
+  /// SHA-256 of the request's body, in hex: the same key with another body is refused.
+  fingerprint String
+  /// The answer's HTTP status; 0 while the first copy is still running.
+  status Int @default(0)
+  /// The answer's body, sealed by the vault. Empty without a vault: no body is kept in the clear.
+  answer String?
+  /// SHA-256 of the answer's body, in hex, when the body itself is not kept.
+  answerDigest String? @map("answer_digest")
+  sealed Boolean @default(false)
+  contentType String? @map("content_type")
+  /// The running request that holds the key: only it renews, answers or lets go of its claim.
+  claim String?
+  /// When the answer stops being given again, and the row may be swept.
+  expiresAt DateTime @map("expires_at")
+
+  @@unique([caller, endpoint, key])
+  @@index([caller, expiresAt])
+  @@map("idempotent_requests")
+  @@rls
+}
+
+/// When something last changed, by key: an object ("jobs") or one record ("jobs:<id>").
+/// Touched after every committed change to a record, its timeline, tasks and notes
+/// (src/server/signals.ts); a page asks whether its keys moved (`changedSince`).
+model ChangeSignal {
+  id String @id @onCreate(uuid())
+  /// An object key, or "<object>:<record id>".
+  key String
+  /// Made anew on every change: a page compares the one it was given.
+  stamp String
+  updatedAt temporal.UpdatedAt @map("updated_at")
+
+  @@unique([key])
+  @@map("change_signals")
   @@rls
 }

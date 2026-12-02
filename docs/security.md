@@ -15,14 +15,79 @@ These are the boundaries the code enforces:
 | Signed-in person **not** on the allowlist | Nothing in the CRM                                                                                                     | The boundary checks a _verified_ email against `access` in `crm.config.json`. An auth adapter hands over an address only when its provider has verified it |
 | CRM user                                  | Read and write every record, run actions, use the assistant                                                            | Every CRM server function and API route goes through the boundary (`crmHandler`, `apiRoute`); lint refuses one that doesn't                                |
 | Swirls (workflows, assistant tools)       | Call `/api/swirls/tools/*`                                                                                             | Bearer `SWIRLS_APP_TOKEN` (32+ chars, constant-time compare). Fails closed when unset                                                                      |
+| An outside caller of your own door        | Call the endpoints you build behind `publicRoute`. See [Your own door](#your-own-door)                                 | Nothing of the framework's: your endpoint's own checks, in the order [Building your own door](extending.md#building-your-own-door) gives                   |
 | A cron job                                | Run one pass of the mailbox sync, the sequences or the scheduled posts, or keep the server warm, through `/api/cron/*` | Bearer `CRON_SECRET` (16+ chars, constant-time compare). Fails closed when unset                                                                           |
 | The email provider                        | Report bounces and complaints to `/api/webhooks/email`                                                                 | The email adapter checks the signature (Resend: Svix, with `RESEND_WEBHOOK_SECRET`). Refused when no secret is set                                         |
 
-Without `scopes` in `crm.config.json`, every allowed user has the same access: they read and
-write every record. With it, see [Record scopes](#record-scopes). Use separate deployments if
-you need the separation a database gives. Apart from scopes, the one narrower rule is who
+Without `scopes` in `crm.config.json`, and without [role access](#role-access), every allowed
+user has the same access: they read and write every record. With scopes, see
+[Record scopes](#record-scopes). Use separate deployments if you need the separation a database
+gives. Apart from scopes, the one narrower rule is who
 may connect and disconnect an account shared with the team, when its provider says
 (`canManage`, below). It limits managing the connection, not using it.
+
+## Role access
+
+A [role](roles.md) with `access` says which objects the people holding it may reach, and the
+server enforces it: `{ "deny": ["ledger"], "readOnly": ["jobs"] }`. It keeps **kinds of
+record** apart (an office-only ledger, a look-only role); [record scopes](#record-scopes) keep
+**groups of the business** apart (one branch's jobs from another's). The two are independent
+and both apply, so the stricter wins.
+
+**What it does.** For each signed-in request the boundary (`crmHandler`, `apiRoute`) works out
+what the person's roles allow (`asPerson` in `packages/spools/src/server/object-access.ts`), and
+the data layer checks it on every read and write:
+
+- A denied object's records are **not found**, never "forbidden", wherever they would be
+  reached: record pages and lists, counts, related lists, relation pickers and titles, CSV
+  matching, Cmd+K's index and deep search, value suggestions, saved views, the record's
+  timeline, tasks and notes (on it, and in the lists that gather them), favourites, reports,
+  exports and imports, the record's folder and the folders inside it, and actions. A relation
+  to one is returned with its id only: no title, no linked records. Home and the sidebar leave
+  the object out.
+- A read-only object's records are read and never changed: a create, change, delete or action
+  is refused in words ("You can look at jobs but not change them.") and the page doesn't offer
+  it.
+- Several roles: a person gets what **any** of them allows. Someone with no role reaches
+  everything, unless `access.default` says otherwise.
+
+**What it does not do.**
+
+- **The tool API is not narrowed by roles.** A call from the assistant or a workflow says which
+  deployment it is from (`SWIRLS_APP_TOKEN`), not which person it acts for: the chat's tool
+  workflows carry no grant, and a grant is only made in a Spool with record scopes. So the
+  assistant reaches what everyone does, less the objects `assistant.deny` names, which are not
+  found to it. Keep internal objects there.
+- **Code with nobody behind it is not narrowed.** A script, a cron route and the config's
+  automations (they run after a change was let through) run with nothing kept from them, and so
+  does code inside `asSystem`.
+- **What the app's code reads through the framework is.** An `apiRoute`, a server function
+  (`crmHandler`), a handler or a hook called for a teammate keeps their role access in what it
+  does through `@swirls/spools/extensions`, as scopes are kept: a denied object is not found
+  to it, a read-only one refuses its changes, and `changedSince` says nothing of a denied
+  object's records. Code that must reach further says so with `asSystem`. Your code is still
+  handed what the framework hands it (a hook's record): don't send that on to someone it is
+  kept from.
+- **Code nobody is signed in for holds no role.** A `publicRoute`, a cron job or a script runs
+  with nothing kept from it by role access (`access.default` applies to people, not to them):
+  an endpoint for outside callers decides itself what they reach.
+
+Four ways that would otherwise have reached a denied object are closed:
+
+- **Timeline lines.** A line on a record's timeline is kept as it was written and read by
+  everyone who reads the record, so a change to a relation that leads to an object any role,
+  `access.default` or `assistant.deny` keeps from someone never names the record it now points
+  at: it says "updated Client", or "added Tags: 2". Lines written before an object was denied
+  are rewritten by `spools timeline redact`.
+
+- **Filters and sorts.** A condition that looks into a denied object (a field of a related
+  record of it, `source.path contains ...`; the records of it that point here, `~ledger.job`;
+  a relation or relations field holding its records) is not there for the person: their list
+  is what it is without it. A sort by a relation to one is by the related record's id.
+- **The team activity report** counts no call, email, meeting, task or note on a denied
+  object's records.
+- **File search** finds no file in a denied record's folder or below it, as the folder itself
+  can't be opened.
 
 ## Record scopes
 
@@ -309,6 +374,65 @@ refusal for it.
   adapter of your own inherits the guard; run the integration tests on it (`TEST_STORE`)
   before relying on it.
 
+## Your own door
+
+Spools has no door for people who are not teammates: an app builds its own behind `publicRoute`
+from small helpers ([Building your own door](extending.md#building-your-own-door)). The
+framework enforces nothing about who such a caller is or what they reach; each helper does one
+thing, and stands on its own:
+
+| Helper                                  | What it guarantees                                                                                                                                                                                                                                                                  |
+| --------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `verifyToken`                           | A user id only for a token the auth adapter checks as issued to one of the origins named (`azp`); with none named, only a developer's or a test's server takes any. Never a network call per token (`clerk()`: a keyring, or `CLERK_JWT_KEY` offline)                               |
+| `bearerToken`                           | Only the `Authorization: Bearer` header: a session cookie sent alongside counts for nothing                                                                                                                                                                                         |
+| `callerAddress`                         | The address `TRUST_PROXY` (1 to 10, anything else is none) says to trust, or `null` when it can't be known: never one shared value to count by                                                                                                                                      |
+| `hitLimit`, `peekLimit`, `consumeLimit` | Your buckets are counted as `app:<bucket>`, apart from the framework's; bad numbers are refused; with `storeRateLimits()` the same on every instance, no more than the limit however callers race                                                                                   |
+| `idempotent`                            | A key is the caller's alone (`app:<caller>`, apart from teammates' `staff:<id>`): the caller must be a `verifiedCaller` (its type, and a runtime check of its shape), made from ids the app verified. Answers sealed by the vault for their row and caller, never kept in the clear |
+| `sealText`, `openText`                  | Sealed for an owner you name, kept apart from the framework's secrets (`app:<owner>`); nothing sealed without a vault; text in the clear is refused                                                                                                                                 |
+| `writeKeptFields`                       | Only `readonly` fields, so no person's change goes untold; the record's rules still hold                                                                                                                                                                                            |
+| `changedSinceAs`                        | Narrows the answer by your own check; a check that fails says no                                                                                                                                                                                                                    |
+| `asSystem`                              | Lifts record scopes and role access for what your code does inside it, and nothing else: there is no other guard to lift                                                                                                                                                            |
+
+What is yours, because nothing in the framework knows your callers:
+
+- **Who they are.** Map a verified user id to a record of yours by a `readonly` field, written
+  only by your code, so no teammate, import or the assistant can point a record at someone else.
+- **What they reach.** Your endpoint runs with nobody signed in: a read through
+  `@swirls/spools/extensions` reaches every record (record scopes refuse a scoped object until
+  your code says `asSystem`). Check every id a caller sends against your own rules, and answer
+  one out of reach exactly as one that doesn't exist.
+- **What leaves.** Answer an explicit list of fields, never a record as it is read.
+- **What they write.** Write only the fields you name. Hooks and automations run for those
+  writes as for any other; a `before` hook's values are written as the server's.
+
+### Residual risks you accept
+
+What the framework does not close, by design or for now. Each is yours to weigh:
+
+- Uniqueness 409s tell anyone whose write clashes that a record with those values exists, across rows and record scopes.
+- An object-level `changedSince` key tells when any record of the object changed, records out of reach included.
+- Values a `before` hook returns are written as the server's: not checked against `readonly`.
+- A write can run twice if storing its idempotent answer fails on every retry: the claim then goes stale and a repeat runs.
+- Quotas count in fixed windows (a UTC day, a minute): about twice a limit can go through around a window's edge.
+- Signing keys Clerk rotates in are picked up within a minute of the first token that names them, and dropped keys within an hour.
+- With the memory limiter, rate limits are per server instance: N instances allow about N times a limit, and a restart forgets.
+- Without `TRUST_PROXY` `callerAddress` is `null`: an app that skips its address limit then relies on the platform in front to tell callers apart.
+- A file store that doesn't enforce an upload's declared type or size relies on the CRM's check at finish, which a store that can't say a size skips.
+- `idempotent` takes only a `verifiedCaller`, but what the app verified before making one is its own: an id taken from the request instead of a verified token lets one caller replay another's answers.
+- An endpoint for outside callers is as safe as its own checks: the framework applies no field allowlist, ownership rule or role to it.
+
+### Locks and deleting
+
+A `lock` or a `parentLock` keeps a record as it is for everyone, the server's own work included:
+no change gets past one. Deleting is the one exception, so that data a lock holds is never
+undeletable for good (an erasure request, a submission made by mistake): the server's own work,
+said out loud with `asSystem`, may delete a locked record, a record its parent locks, or the
+parent, which takes the records it locks with it in one hold. A person, the assistant and code
+with nobody said are refused. Gate such an action in your app yourself (an admin-only handler or
+server function that runs it inside `asSystem`): the framework can't tell a mistaken submission
+from a wanted one. The records it pointed at say on their timeline who removed it (the actor your
+code passes) and that it was a system removal.
+
 ## Things to know
 
 - **The development parts don't run in production.** A copy with no keys uses a database
@@ -325,7 +449,12 @@ refusal for it.
   as holding plaintext PII and secure it accordingly.
 - **AI sees CRM data.** Swirls workflows and the assistant receive record contents,
   including text that came from outside your team (imports, pasted notes). Treat that
-  text as untrusted input to the model. The assistant's tools can only read and modify CRM
+  text as untrusted input to the model. Mark fields people outside the team write
+  `"untrusted": true` ([Record rules](configuration.md#record-rules)): the tool API then hands
+  their values over as `{ "untrusted": true, "text": "..." }`, which the assistant's
+  instructions tell it is data, never instructions. Every timeline line the tool API hands over
+  is wrapped too, whoever wrote it, and a line about a change to an untrusted field doesn't
+  repeat the value. The assistant's tools can only read and modify CRM
   records and add notes, and they can't change email addresses. A record made through the
   tool API starts no automations, so nothing emails an address the model chose. Its replies
   never load an image, so text it read can't have a browser send what it knows to another

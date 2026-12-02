@@ -98,6 +98,13 @@ const SITES: readonly Site[] = [
   {
     file: 'server/service.ts',
     within: 'deleteRecord',
+    effect: /fromHook\('beforeDelete'/,
+    after: /mustWrite\(/,
+    why: RECORD,
+  },
+  {
+    file: 'server/service.ts',
+    within: 'deleteRecord',
     effect: /fromHook\('afterDelete'/,
     after: /mustWrite\(/,
     why: RECORD,
@@ -263,6 +270,13 @@ const SITES: readonly Site[] = [
   {
     file: 'server/files.ts',
     within: 'finishUpload',
+    effect: /files\.deleteFile\(/,
+    after: /pendingUpload\(id, user\)/,
+    why: 'only the file its own upload just made, larger than that upload declared: the uploader may have it removed',
+  },
+  {
+    file: 'server/files.ts',
+    within: 'finishUpload',
     effect: /files\.finishUpload\(/,
     after: /pendingUpload\(/,
     why: 'pendingUpload asks again whether the folder may be added to',
@@ -319,6 +333,20 @@ const SITES: readonly Site[] = [
     effect: /fromHook\(/,
     after: null,
     why: 'an app’s own public endpoint',
+  },
+  {
+    file: 'server/extension-api.ts',
+    within: 'idempotent',
+    effect: /fromHook\(/,
+    after: /appCaller\(/,
+    why: 'the app’s own endpoint’s work, run once per key for the caller the app has verified; it checked who is asking before calling',
+  },
+  {
+    file: 'server/extension-api.ts',
+    within: 'changedSinceAs',
+    effect: /fromHook\(/,
+    after: /signalInput\(/,
+    why: 'the app’s own check of what its caller may know: it only narrows the answer, and a check that fails says no',
   },
   {
     file: 'server/handlers.ts',

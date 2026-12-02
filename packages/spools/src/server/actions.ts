@@ -3,6 +3,7 @@ import { Cause, Effect } from 'effect'
 import type { RunContext, RunResult, RunTargetHandler } from '../crm/extensions'
 import { automationRuns } from '../crm/sequences'
 import { enroll } from './campaigns'
+import { unrestricted } from './object-access'
 import { addActivity, type CrmRecord, valueText } from './records'
 import { Agents } from './runtime/agents'
 import { runServer } from './runtime/app'
@@ -176,29 +177,35 @@ const asText = (record: CrmRecord) =>
  * update: an automation with a `when` runs only when the record comes to hold
  * what it asks. Failures are logged, never passed to the caller.
  */
-export const fireAutomations = Effect.fn('actions.fireAutomations')(function* (
-  event: 'created' | 'updated' | 'deleted',
-  ctx: Omit<RunContext, 'trigger'>,
-  previous?: CrmRecord,
-) {
-  const on = `${ctx.objectKey}.${event}`
-  const now = asText(ctx.record)
-  const before = event === 'updated' && previous ? asText(previous) : undefined
+export const fireAutomations = Effect.fn('actions.fireAutomations')(
+  function* (
+    event: 'created' | 'updated' | 'deleted',
+    ctx: Omit<RunContext, 'trigger'>,
+    previous?: CrmRecord,
+  ) {
+    const on = `${ctx.objectKey}.${event}`
+    const now = asText(ctx.record)
+    const before = event === 'updated' && previous ? asText(previous) : undefined
 
-  const matches = crmConfig().automations.filter(
-    (a) => a.on === on && automationRuns(a.when, now, before),
-  )
+    const matches = crmConfig().automations.filter(
+      (a) => a.on === on && automationRuns(a.when, now, before),
+    )
 
-  yield* Effect.forEach(
-    matches,
-    (a) =>
-      runTarget(a.run, { ...ctx, trigger: on }).pipe(
-        // Being interrupted is not a failure to log: it goes on to the caller.
-        Effect.catchCauseIf(
-          (cause) => !Cause.hasInterruptsOnly(cause),
-          (cause) => Effect.logError(`[automation] ${on} -> ${a.run} failed`, Cause.pretty(cause)),
+    yield* Effect.forEach(
+      matches,
+      (a) =>
+        runTarget(a.run, { ...ctx, trigger: on }).pipe(
+          // Being interrupted is not a failure to log: it goes on to the caller.
+          Effect.catchCauseIf(
+            (cause) => !Cause.hasInterruptsOnly(cause),
+            (cause) =>
+              Effect.logError(`[automation] ${on} -> ${a.run} failed`, Cause.pretty(cause)),
+          ),
         ),
-      ),
-    { concurrency: 'unbounded', discard: true },
-  )
-})
+      { concurrency: 'unbounded', discard: true },
+    )
+  },
+  // Automations are the config's own work, done after a change was let through: what they
+  // read is not narrowed by the role of whoever made the change (object-access.ts).
+  unrestricted,
+)

@@ -143,7 +143,7 @@ describe('spools', () => {
       expect(result.exitCode).toBe(1)
 
       expect(result.stderr).toContain(
-        'Usage: spools <gen | init | stats | harden | scopes | check-client>',
+        'Usage: spools <gen | init | stats | harden | scopes | modules | rules | timeline | check-client>',
       )
 
       expect(result.stdout).toBe('')
@@ -403,6 +403,122 @@ describe('spools gen', () => {
     )
 
     expect(existsSync(join(folder, 'prisma/schema.prisma'))).toBe(false)
+  })
+})
+
+describe('spools gen and spools modules, with a module', () => {
+  /** The app's folder with the example Approvals module listed, approving deals. */
+  const withApprovals = async () => {
+    const folder = await appFolder((config) => {
+      config['modules'] = { approvals: { object: 'deals' } }
+    })
+
+    const file = join(folder, 'src/spool.server.ts')
+    const server = await readFile(file, 'utf8')
+    const module = join(REPO, 'examples/modules/approvals/approvals.server.ts')
+
+    await writeFile(
+      file,
+      server
+        .replace(
+          "import extensions from './app/extensions'",
+          `import extensions from './app/extensions'\nimport { approvals } from '${module}'`,
+        )
+        .replace('  extensions,\n', '  extensions,\n  modules: [approvals],\n'),
+    )
+
+    return folder
+  }
+
+  test("gen writes the module's objects, fields and table, and its settings into the JSON Schema", async () => {
+    const folder = await withApprovals()
+    const result = await spools(folder, ['gen', '--no-emit'])
+    expect(result.exitCode).toBe(0)
+    expect(result.stdout).toContain(' + 1 module tables + ')
+    // Its page and endpoint have no route files yet: gen says so, and still writes.
+    expect(result.stderr).toContain('src/routes/_crm/approvals.tsx is missing')
+
+    const schema = await readFile(join(folder, 'prisma/schema.prisma'), 'utf8')
+    expect(schema).toContain('@@map("approvals_decisions")')
+    expect(schema).toContain('@@map("approval_requests")')
+    expect(schema).toMatch(/model Deal \{[^}]*\n {2}approval String\?/)
+
+    const jsonSchema = z
+      .object({
+        properties: z.object({
+          modules: z.object({
+            properties: z.object({ approvals: z.looseObject({ required: z.array(z.string()) }) }),
+          }),
+        }),
+      })
+      .parse(JSON.parse(await readFile(join(folder, 'crm.config.schema.json'), 'utf8')))
+
+    expect(jsonSchema.properties.modules.properties.approvals.required).toEqual(['object'])
+  })
+
+  test('gen refuses settings the module refuses, naming it', async () => {
+    const folder = await withApprovals()
+    const config = await readConfig(folder)
+    config['modules'] = { approvals: {} }
+    await writeFile(join(folder, 'crm.config.json'), JSON.stringify(config))
+
+    const result = await spools(folder, ['gen', '--no-emit'])
+    expect(result.exitCode).toBe(1)
+    expect(result.stderr).toContain("The Spool's modules and its own config don't fit together")
+    expect(result.stderr).toContain('crm.config.json modules.approvals: ')
+    expect(existsSync(join(folder, 'prisma/schema.prisma'))).toBe(false)
+  })
+
+  test('modules lists what each module adds, and fails until its route files are there', async () => {
+    const folder = await withApprovals()
+    const missing = await spools(folder, ['modules'])
+    expect(missing.exitCode).toBe(1)
+    expect(missing.stdout).toContain('Approvals (approvals)')
+    expect(missing.stdout).toContain('    fields on others: deals.approval')
+    expect(missing.stdout).toContain('    tables: approvals_decisions')
+    expect(missing.stderr).toContain('src/routes/api/approvals.$id.ts is missing')
+
+    // What it prints for each missing file is the file.
+    for (const [file, from] of [
+      ['src/routes/_crm/approvals.tsx', 'approvalsPage'],
+      ['src/routes/api/approvals.$id.ts', 'approvalHandlers'],
+    ] as const) {
+      const printed = missing.stderr.split(`${file}:\n\n`)[1]?.split('\n\n\n')[0] ?? ''
+      expect(printed).toContain(from)
+      await mkdir(dirname(join(folder, file)), { recursive: true })
+      await writeFile(join(folder, file), printed)
+    }
+
+    const mounted = await spools(folder, ['modules'])
+    expect(mounted.exitCode).toBe(0)
+    expect(mounted.stdout).toContain('every route file the modules expect is there (2)')
+  })
+
+  test('rules reads the composed config: a module’s rule on the app’s object is checked', async () => {
+    const folder = await withApprovals()
+    const file = join(folder, 'src/spool.server.ts')
+    const server = await readFile(file, 'utf8')
+
+    // A second module, of the test's own, that adds a uniqueness rule to the app's deals.
+    const ruled = `defineModule({ name: 'ruled', label: 'Ruled', config: { extend: { deals: { unique: [{ name: 'oneDealPerName', fields: ['title'] }] } }, assistant: { deny: ['deals'] } } })`
+
+    await writeFile(
+      file,
+      server
+        .replace(
+          "import extensions from './app/extensions'",
+          `import extensions from './app/extensions'\nimport { defineModule } from '${join(REPO, 'packages/spools/src/crm/modules.ts')}'`,
+        )
+        .replace('  modules: [approvals],\n', `  modules: [approvals, ${ruled}],\n`),
+    )
+
+    const rules = await spools(folder, ['rules'])
+    expect(rules.stdout + rules.stderr).toContain('No records break a uniqueness rule')
+    expect(rules.exitCode).toBe(0)
+
+    const modules = await spools(folder, ['modules'])
+    expect(modules.stdout).toContain('    rules on others: deals.oneDealPerName')
+    expect(modules.stdout).toContain('    kept from the assistant: deals')
   })
 })
 

@@ -7,32 +7,43 @@ import { $ } from 'bun'
  *   - crm.config.schema.json      (JSON Schema for editor autocomplete)
  * then run `prisma contract emit`.
  *
+ * The config is the app's with its modules' parts in it (src/crm/compose.ts),
+ * as src/spool.server.ts defines it.
+ *
  * Usage: spools gen [--no-emit]
  */
 import { z } from 'zod'
 
 import { generatePrisma } from '../crm/codegen'
 import { crmConfigSchema } from '../crm/config-schema'
-import { adaptersOf, spool } from '../server/spool'
+import { ModuleConflict, spool, tableKeepersOf } from '../server/spool'
 import { linkTables } from '../server/store/objects'
 import { allTables } from '../server/store/schema-sql'
+import { routeProblems, routeStatus } from './module-routes'
 
 const root = `${process.cwd()}/`
-const raw = await Bun.file(`${root}crm.config.json`).json()
-const parsed = crmConfigSchema.safeParse(raw)
 
-if (!parsed.success) {
-  console.error('crm.config.json is invalid:\n')
-  console.error(z.prettifyError(parsed.error))
-  process.exit(1)
+// The app's Spool is its config with its modules' parts in it, and says which adapters
+// there are, and so which tables they keep. Defining it checks the config.
+try {
+  await import(`${root}src/spool.server.ts`)
+} catch (error) {
+  if (error instanceof z.ZodError) {
+    console.error('crm.config.json is invalid:\n')
+    console.error(z.prettifyError(error))
+    process.exit(1)
+  }
+
+  if (error instanceof ModuleConflict) {
+    console.error(error.message)
+    process.exit(1)
+  }
+
+  throw error
 }
 
-const config = parsed.data
-
-// The app's Spool says which adapters there are, and so which tables they keep.
-await import(`${root}src/spool.server.ts`)
-const adapters = adaptersOf(spool())
-const tables = allTables(config, adapters)
+const { config, installed } = spool()
+const tables = allTables(config, tableKeepersOf(spool()))
 
 for (const what of ['model', 'name'] as const) {
   const clash = tables.find((t, i) => tables.findIndex((other) => other[what] === t[what]) !== i)
@@ -51,17 +62,37 @@ for (const what of ['model', 'name'] as const) {
   }
 }
 
-const { schema, warnings } = generatePrisma(config, adapters)
+const { schema, warnings } = generatePrisma(config, tableKeepersOf(spool()))
 await Bun.write(`${root}prisma/schema.prisma`, schema)
 
 const jsonSchema = z.toJSONSchema(crmConfigSchema, { io: 'input', unrepresentable: 'any' })
+
+// Each module's settings, under its name, so an editor checks them too.
+if (installed.length > 0) {
+  jsonSchema.properties = {
+    ...jsonSchema.properties,
+    modules: {
+      type: 'object',
+      description: "Settings of the Spool's modules, by module name. See docs/modules.md.",
+      properties: Object.fromEntries(
+        installed.map((module) => [
+          module.name,
+          module.settings ? module.settings.jsonSchema() : { not: {} },
+        ]),
+      ),
+      additionalProperties: false,
+    },
+  }
+}
+
 await Bun.write(`${root}crm.config.schema.json`, `${JSON.stringify(jsonSchema, null, 2)}\n`)
 
 const objects = Object.keys(config.objects).length
 const links = linkTables(config).length
+const own = installed.reduce((count, module) => count + module.tables.length, 0)
 
 console.log(
-  `✓ prisma/schema.prisma (${objects} objects + ${links > 0 ? `${links} links tables + ` : ''}${tables.length - objects - links} system tables)`,
+  `✓ prisma/schema.prisma (${objects} objects + ${links > 0 ? `${links} links tables + ` : ''}${own > 0 ? `${own} module tables + ` : ''}${tables.length - objects - links - own} system tables)`,
 )
 
 console.log('✓ crm.config.schema.json')
@@ -78,6 +109,11 @@ const problems = validateRunTargets()
 if (problems.length > 0) {
   console.error(`\ncrm.config.json has unresolved run targets:\n  ${problems.join('\n  ')}`)
   process.exit(1)
+}
+
+// A module's pages and endpoints need a route file in the app each: say which are not there yet.
+for (const problem of routeProblems(routeStatus(root, installed))) {
+  console.warn(`⚠ ${problem} (spools modules says what to put in it)`)
 }
 
 if (!process.argv.includes('--no-emit')) {

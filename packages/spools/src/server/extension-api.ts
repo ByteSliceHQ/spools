@@ -1,15 +1,30 @@
 import { Effect, Predicate } from 'effect'
+import { z } from 'zod'
 
+import type { ModuleTable } from '../crm/modules'
 import { SYSTEM_ACCESS } from '../crm/scopes'
 import type { RunContext, RunResult } from './actions'
 import * as actions from './actions'
+import * as appLimits from './app-limits'
+import * as appVault from './app-vault'
+import * as callers from './callers'
 import * as files from './files'
 import * as integrations from './integrations'
+import * as kept from './kept'
+import type { CrmValue, RecordInput } from './records'
 import * as records from './records'
 import { carriedPerson, carrying, CurrentRecord } from './runtime/access'
 import { type AppServices, filesProblems, runServer } from './runtime/app'
-import { Invalid } from './runtime/errors'
+import * as boundary from './runtime/boundary'
+import type { IdempotentOptions } from './runtime/boundary'
+import { fromHook, Invalid, type ScopeRefused } from './runtime/errors'
+import type { Hit, Limit } from './runtime/rate-limit'
+import { isVerifiedCaller, type VerifiedCaller } from './runtime/verified-caller'
 import * as service from './service'
+import * as signals from './signals'
+import { spool } from './spool'
+import type { Query, Which } from './store/query'
+import { Store } from './store/store'
 import { Users } from './users'
 import * as workspace from './workspace'
 
@@ -30,8 +45,9 @@ export { runServer } from './runtime/app'
 export type { CrmUser } from './users'
 
 /**
- * Runs your code as the server itself, in a Spool with record scopes: every
- * scope, read and write. For a script (a seed, an import, a migration) and for
+ * Runs your code as the server itself: every scope, read and write, in a
+ * Spool with record scopes, and every object, whatever the roles of the
+ * teammate it was called for. For a script (a seed, an import, a migration) and for
  * the rare hook that must reach beyond whoever caused it. Inside a hook your
  * code already works with the access of the person who caused it; anywhere
  * else nothing is assumed, and a scoped record is refused until the code says
@@ -41,7 +57,7 @@ export type { CrmUser } from './users'
  */
 export const asSystem = <A>(work: () => Promise<A>): Promise<A> =>
   // The system is bound to no record: saying so lifts a grant's one record with its scope.
-  carrying(SYSTEM_ACCESS, work, carriedPerson(), null)
+  carrying(SYSTEM_ACCESS, work, carriedPerson(), null, null, true)
 
 /**
  * What a function here is about, for work that is bound to one record. A
@@ -75,7 +91,7 @@ const bound = <A, E>(
   name: string,
   about: About,
   program: Effect.Effect<A, E, AppServices>,
-): Effect.Effect<A, E | Invalid, AppServices> =>
+): Effect.Effect<A, E | Invalid | ScopeRefused, AppServices> =>
   Effect.gen(function* () {
     const record = yield* CurrentRecord
 
@@ -285,3 +301,323 @@ export const deleteTask = promised(
 
 export const listNotes = promised('listNotes', () => workspace.listNotes, named)
 export const createNote = promised('createNote', () => workspace.createNote, named)
+
+// ── A module's private tables ───────────────────────────────────────────────
+
+/**
+ * A module's own table, when this Spool uses the module: the table itself, or
+ * a refusal that names the module. A table of another kind (a system table, an
+ * object's) isn't a module's and doesn't type-check here.
+ */
+const installedTable = <Row, Insert>(table: ModuleTable<string, Row, Insert>) => {
+  const using = spool().installed.some(
+    (module) =>
+      module.name === table.module && module.tables.some((own) => own.name === table.name),
+  )
+
+  return using
+    ? Effect.succeed(table)
+    : Effect.fail(
+        new Invalid({
+          message: `The table "${table.name}" is module "${table.module}"'s, which this Spool doesn't use (or which doesn't list it in "tables").`,
+        }),
+      )
+}
+
+/**
+ * A module's private tables (`moduleTable` in `@swirls/spools/module`), as
+ * promises: what a module's hooks, handlers and pages read and write them with.
+ * They go through the store, so they work on every database, with no SQL. The
+ * tables are no record's and have no scope: in a Spool with record scopes they
+ * are shared, as an adapter's tables are, and under a grant made for one
+ * record they are as reachable as a connection's token (`About` above: they
+ * hold no record).
+ *
+ *   await moduleTables.insert(Decisions, { requestId, decision: 'approved', decidedBy: actor?.id ?? null })
+ *   const made = await moduleTables.find(Decisions, { where: { requestId }, order: [{ by: 'createdAt', dir: 'desc' }] })
+ */
+export const moduleTables = {
+  /** The rows that match, in order. */
+  find: <Row, Insert, S extends keyof Row = keyof Row>(
+    table: ModuleTable<string, Row, Insert>,
+    query?: Query<Row, S>,
+  ) =>
+    runServer(
+      bound(
+        'moduleTables.find',
+        'free',
+        Effect.flatMap(installedTable(table), (own) =>
+          Store.use((store) => store.find(own, query)),
+        ),
+      ),
+    ),
+  /** The first row that matches, or null. */
+  first: <Row, Insert, S extends keyof Row = keyof Row>(
+    table: ModuleTable<string, Row, Insert>,
+    query: Query<Row, S>,
+  ) =>
+    runServer(
+      bound(
+        'moduleTables.first',
+        'free',
+        Effect.flatMap(installedTable(table), (own) =>
+          Store.use((store) => store.first(own, query)),
+        ),
+      ),
+    ),
+  /** How many rows match. */
+  count: <Row, Insert>(table: ModuleTable<string, Row, Insert>, which?: Which<Row>) =>
+    runServer(
+      bound(
+        'moduleTables.count',
+        'free',
+        Effect.flatMap(installedTable(table), (own) =>
+          Store.use((store) => store.count(own, which)),
+        ),
+      ),
+    ),
+  /** Add a row, and get it back as stored. */
+  insert: <Row, Insert>(table: ModuleTable<string, Row, Insert>, values: Insert) =>
+    runServer(
+      bound(
+        'moduleTables.insert',
+        'free',
+        Effect.flatMap(installedTable(table), (own) =>
+          Store.use((store) => store.insert(own, values)),
+        ),
+      ),
+    ),
+  /** Change every row that matches, in one step, and say how many there were. */
+  update: <Row, Insert>(
+    table: ModuleTable<string, Row, Insert>,
+    which: Which<Row>,
+    changes: Partial<Insert>,
+  ) =>
+    runServer(
+      bound(
+        'moduleTables.update',
+        'free',
+        Effect.flatMap(installedTable(table), (own) =>
+          Store.use((store) => store.update(own, which, changes)),
+        ),
+      ),
+    ),
+  /** Delete every row that matches, and say how many there were. */
+  remove: <Row, Insert>(table: ModuleTable<string, Row, Insert>, which: Which<Row>) =>
+    runServer(
+      bound(
+        'moduleTables.remove',
+        'free',
+        Effect.flatMap(installedTable(table), (own) =>
+          Store.use((store) => store.remove(own, which)),
+        ),
+      ),
+    ),
+}
+
+// ── Your own door: callers outside the team (docs/extending.md#building-your-own-door) ──
+
+export { bearerToken, trustedHops } from './callers'
+export { isVerifiedCaller, verifiedCaller } from './runtime/verified-caller'
+export type { VerifiedCaller } from './runtime/verified-caller'
+export type { IdempotentOptions } from './runtime/boundary'
+
+/**
+ * The user id a sign-in token was issued to, checked by the auth adapter
+ * (locally: no network call per token), or null. `authorizedParties` are the
+ * origins of the front ends whose tokens are taken; with none, only a
+ * developer's or a test's server takes any.
+ */
+export const verifyToken = (
+  token: string,
+  options: { authorizedParties: readonly string[] },
+): Promise<string | null> =>
+  runServer(bound('verifyToken', 'free', callers.verifyToken(token, options)))
+
+/**
+ * The address a request came from, trusting as many proxies as `TRUST_PROXY`
+ * says, or null when it can't be known: never count a limit by null.
+ */
+export const callerAddress = (headers: Headers): Promise<string | null> =>
+  runServer(bound('callerAddress', 'free', callers.callerAddress(headers)))
+
+/**
+ * Runs `work` once per `Idempotency-Key` header for `caller`, and gives its
+ * first answer below 500 again to every repeat of the same request (docs/
+ * extending.md#idempotent-requests). The body is read first, up to
+ * `bodyLimit` bytes, and `work` is handed a request that carries it again,
+ * and the body as text. `caller` is made with `verifiedCaller` from identities
+ * the app has verified (a user id from `verifyToken`): never anything the
+ * request says of itself. It is kept apart from the framework's own callers
+ * (as `app:<caller>`).
+ */
+export const idempotent = (
+  request: Request,
+  options: Omit<IdempotentOptions, 'caller'> & { readonly caller: VerifiedCaller },
+  work: (request: Request, body: string) => Promise<Response>,
+): Promise<Response> =>
+  runServer(
+    bound(
+      'idempotent',
+      'free',
+      Effect.flatMap(appCaller(options.caller), (caller) =>
+        boundary.idempotent(request, { ...options, caller }, (again, body) =>
+          fromHook('idempotent', () => work(again, body)),
+        ),
+      ),
+    ),
+  )
+
+/** An app's caller, apart from the framework's: only one `verifiedCaller` made, checked at runtime too. */
+const appCaller = (caller: string) =>
+  isVerifiedCaller(caller)
+    ? Effect.succeed(`app:${caller}`)
+    : Effect.fail(
+        new Invalid({
+          message: 'Say whose request this is with verifiedCaller(namespace, ...verifiedIds).',
+        }),
+      )
+
+// ── Rate limits for an app's own code (src/server/app-limits.ts) ───────────
+
+export type { Hit, Limit } from './runtime/rate-limit'
+
+/**
+ * Counts one for `key` in your own `bucket` when it is under `limit`
+ * (`{ max, windowMs }`). `{ allowed: false, retryAfter }` (seconds) when it
+ * isn't. Counted apart from the framework's limits, by the Spool's
+ * `RateLimiter`.
+ */
+export const hitLimit = (bucket: string, key: string, limit: Limit): Promise<Hit> =>
+  runServer(bound('hitLimit', 'free', appLimits.hitLimit(bucket, key, limit)))
+
+/**
+ * Seconds until `key` is under `limit` in your own `bucket` (0: now), counting
+ * nothing: refuse an over-limit caller before doing any work.
+ */
+export const peekLimit = (bucket: string, key: string, limit: Limit): Promise<number> =>
+  runServer(bound('peekLimit', 'free', appLimits.peekLimit(bucket, key, limit)))
+
+/**
+ * Counts `amount` against `key` in your own `bucket`, in the fixed window of
+ * `limit.windowMs` now is in, when all of it fits under `limit.max`; nothing
+ * when it doesn't.
+ */
+export const consumeLimit = (
+  bucket: string,
+  key: string,
+  amount: number,
+  limit: Limit,
+): Promise<Hit> =>
+  runServer(bound('consumeLimit', 'free', appLimits.consumeLimit(bucket, key, amount, limit)))
+
+// ── Kept fields (src/server/kept.ts) ───────────────────────────────────────
+
+/**
+ * Writes fields the server keeps on a record for itself (only fields the
+ * config marks `readonly`): no timeline line, hooks or automations, as the
+ * server. With `when`, only if the record still holds those values once held.
+ * The record as written, or null when it is gone or `when` no longer holds.
+ */
+export const writeKeptFields = (
+  objectKey: string,
+  recordId: string,
+  values: RecordInput,
+  options?: { when?: Record<string, CrmValue> },
+) =>
+  runServer(
+    bound(
+      'writeKeptFields',
+      { objectKey, recordId },
+      kept.writeKeptFields(objectKey, recordId, values, options),
+    ),
+  )
+
+// ── The vault, for an app's own secrets (src/server/app-vault.ts) ──────────
+
+/**
+ * Seal text for `owner` (a name for where it is kept, such as
+ * `propertyRecords:<id>:gateCode`) before storing it. Refused without a vault:
+ * nothing is ever stored in the clear.
+ */
+export const sealText = (text: string, owner: string): Promise<string> =>
+  runServer(bound('sealText', 'free', appVault.sealText(text, owner)))
+
+/** The text `sealText` sealed for the same `owner`. Text in the clear, or sealed for another owner, is refused. */
+export const openText = (sealed: string, owner: string): Promise<string> =>
+  runServer(bound('openText', 'free', appVault.openText(sealed, owner)))
+
+/** Why the vault can't seal, or null when it can. */
+export const vaultProblem = (): Promise<string | null> =>
+  runServer(bound('vaultProblem', 'free', appVault.vaultProblem))
+
+// ── Change signals (src/server/signals.ts) ──────────────────────────────────
+
+export type { ChangedSince } from './signals'
+
+export type { SignalKey } from './signals'
+
+/** What says yes to a check of the app's: `true`, and nothing else. */
+const onlyTrue = z.literal(true)
+
+/** The keys checked and refused in one place, for both forms. */
+const signalInput = (keys: readonly string[], token: string | undefined) => {
+  const input = signals.changedSinceInput.safeParse({ keys, token })
+
+  return input.success
+    ? Effect.succeed(input.data)
+    : Effect.fail(
+        new Invalid({
+          message:
+            'changedSince takes up to ten keys, each an object key or "<object>:<record id>"',
+        }),
+      )
+}
+
+/**
+ * Which of these keys changed since `token` (what the last call answered, for
+ * the same keys in the same order), and the token to send next time: for a
+ * front end of the app's own that refreshes live. A key is an object's
+ * (`"jobs"`) or a record's (`"jobs:<id>"`), up to ten. It answers for whoever
+ * the code runs for: for a teammate, a key of an object their roles keep from
+ * them or a record out of their scope says nothing (as if it never changed).
+ * With nobody said it is the server's, and says what changed: for a caller of
+ * your own endpoint, use `changedSinceAs` with your own check.
+ */
+export const changedSince = (
+  keys: readonly string[],
+  token?: string,
+): Promise<signals.ChangedSince> =>
+  runServer(
+    bound(
+      'changedSince',
+      'free',
+      Effect.flatMap(signalInput(keys, token), signals.changedSinceFor),
+    ),
+  )
+
+/**
+ * `changedSince` for a caller your own code has already decided about:
+ * `mayRead` says, key by key, whether they may know of it, and a key it
+ * refuses says nothing, as if it never changed.
+ */
+export const changedSinceAs = (
+  keys: readonly string[],
+  token: string | undefined,
+  mayRead: (key: signals.SignalKey) => boolean | Promise<boolean>,
+): Promise<signals.ChangedSince> =>
+  runServer(
+    bound(
+      'changedSinceAs',
+      'free',
+      Effect.flatMap(signalInput(keys, token), (input) =>
+        signals.changedSinceAs(input, (key) =>
+          fromHook('changedSinceAs', () => mayRead(key)).pipe(
+            // Only `true` says yes, whatever the app's JavaScript hands back; a check that fails says no.
+            Effect.map((said) => onlyTrue.safeParse(said).success),
+            Effect.orElseSucceed(() => false),
+          ),
+        ),
+      ),
+    ),
+  )

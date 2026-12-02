@@ -1,6 +1,13 @@
 import { Effect, Predicate, Schema } from 'effect'
 
-import { carrying, CurrentAccess, CurrentPerson, CurrentRecord } from './access'
+import {
+  carrying,
+  CurrentAccess,
+  CurrentObjectAccess,
+  CurrentPerson,
+  CurrentRecord,
+  SystemWork,
+} from './access'
 
 /**
  * The failures staff can see. Each one's `message` is written for the person
@@ -61,6 +68,21 @@ export class DatabaseError extends Schema.TaggedError<DatabaseError>()('Database
  * row) doesn't take a refusal for one.
  */
 export class ScopeRefused extends Schema.TaggedError<ScopeRefused>()('ScopeRefused', {
+  message: Schema.String,
+}) {}
+
+// ── Record rules (src/crm/rules.ts) ─────────────────────────────────────────
+
+/**
+ * A record would break one of its object's uniqueness rules (`unique` in
+ * crm.config.json): another record already has those values. `rule` is the
+ * rule's name and `message` what staff read: the config's own words when it
+ * gives them. Never the database's: a clash the database caught in a race is
+ * said the same way (src/server/records.ts).
+ */
+export class Conflict extends Schema.TaggedError<Conflict>()('Conflict', {
+  objectKey: Schema.String,
+  rule: Schema.String,
   message: Schema.String,
 }) {}
 
@@ -150,10 +172,11 @@ export const fromHook = <A>(
   // done with the access of whoever called it, about the one record a grant bound that access
   // to, and nothing more (access.ts).
   Effect.flatMap(
-    Effect.all([CurrentAccess, CurrentPerson, CurrentRecord]),
-    ([access, person, record]) =>
+    Effect.all([CurrentAccess, CurrentPerson, CurrentRecord, CurrentObjectAccess, SystemWork]),
+    ([access, person, record, objects, system]) =>
       Effect.tryPromise({
-        try: async (): Promise<Awaited<A>> => await carrying(access, call, person, record),
+        try: async (): Promise<Awaited<A>> =>
+          await carrying(access, call, person, record, objects, system),
         catch: (cause) => new ExtensionError({ hook, cause }),
       }),
   )
@@ -173,6 +196,7 @@ export type StaffError =
   | NotConfigured
   | DatabaseError
   | ScopeRefused
+  | Conflict
   | AuthError
   | Timeout
   | ExtensionError

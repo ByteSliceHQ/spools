@@ -5,9 +5,10 @@ import { z } from 'zod'
 
 import { LIBRARY_LABEL, MAX_UPLOAD_BYTES, safeName } from '../crm/files'
 import { EVERY_SCOPE, type ScopeAccess } from '../crm/scopes'
+import { hiddenObjects, mustSee } from './object-access'
 import { addActivity, getRecord, valueText } from './records'
 import { CurrentAccess } from './runtime/access'
-import { FilesError, fromHook, type StaffError } from './runtime/errors'
+import { FilesError, fromHook, NotFound, type StaffError } from './runtime/errors'
 import { type FileChange, FileStore, type FolderChange, type StoredFolder } from './runtime/files'
 import { asSystem, hungScope, mustWrite, recordScope, scopesOn } from './scopes'
 import { crmConfig, getObject, objectTable, spool } from './spool'
@@ -416,6 +417,18 @@ const fileInReach = Effect.fn('files.fileInReach')(function* (
   }
 
   yield* folderInReach(folderId, mode)
+  return yield* mustBeInFolder(id, folderId)
+})
+
+/**
+ * Fails as a missing file would unless the file is directly in `folderId`,
+ * whatever the Spool's scopes: asked of the folder's listing, and of the file
+ * itself when the listing stops before the end.
+ */
+export const mustBeInFolder = Effect.fn('files.mustBeInFolder')(function* (
+  id: string,
+  folderId: string | null,
+) {
   const files = yield* FileStore
   const inside = yield* files.list(folderId)
 
@@ -458,6 +471,32 @@ const describeRecord = Effect.fn('files.describeRecord')(function* (ref: RecordR
   }
 })
 
+/**
+ * Whether a folder is a record's folder, or inside one, whose object role
+ * access keeps from whoever asks (object-access.ts). The record folders are
+ * found by the folder and the folders on the way to it. False at once when
+ * nothing is kept from them.
+ */
+const inHiddenRecordFolder = Effect.fn('files.inHiddenRecordFolder')(function* (
+  folderId: string | null,
+) {
+  const hidden = yield* hiddenObjects
+
+  if (hidden.length === 0 || folderId === null) {
+    return false
+  }
+
+  const db = yield* Store
+  const ids = [folderId, ...(yield* trailTo(folderId)).map((crumb) => crumb.id)]
+
+  const theirs = yield* db.find(RecordFolder, {
+    filter: oneOf('folderId', ids),
+    select: ['objectKey'],
+  })
+
+  return theirs.some((row) => hidden.includes(row.objectKey))
+})
+
 /** What is in a folder (`null` for the store's top level): its folders, then its files, by name. */
 export const listFolder = Effect.fn('files.listFolder')(function* (folderId: string | null) {
   const files = yield* FileStore
@@ -466,6 +505,11 @@ export const listFolder = Effect.fn('files.listFolder')(function* (folderId: str
 
   // Before the library is made: a caller who is given nothing makes nothing in the store.
   yield* folderInReach(folderId, 'read')
+
+  // A record's folder, and every folder inside it, is not there for whoever may not see its object.
+  if (yield* inHiddenRecordFolder(folderId)) {
+    return yield* new NotFound({ what: 'Folder' })
+  }
 
   if (folderId === null) {
     yield* ensureLibrary()
@@ -584,6 +628,13 @@ export const searchFiles = Effect.fn('files.searchFiles')(function* (q: string) 
         Effect.catchTag('FilesError', () => Effect.succeed(false)),
       ),
     )
+  }
+
+  // Nor are the files of a record whose object whoever asks may not see, in its folder or below it.
+  for (const [folderId, reaches] of reachable) {
+    if (reaches && (yield* inHiddenRecordFolder(folderId))) {
+      reachable.set(folderId, false)
+    }
   }
 
   const reached = found.files.filter((f) => reachable.get(f.folderId) === true)
@@ -859,6 +910,7 @@ export const recordFolder = Effect.fn('files.recordFolder')(function* (
   objectKey: string,
   recordId: string,
 ): Effect.fn.Return<{ folderId: string; path: string }, StaffError, FileStore | Store> {
+  yield* mustSee(objectKey)
   const obj = yield* filesObject(objectKey)
 
   // Before the file store is asked for anything: a record out of reach has no folder to make.
@@ -978,6 +1030,8 @@ export type UploadInput = {
   sha256: string
   /** The record whose Files tab this is added from, for its timeline. */
   record?: RecordRef | null
+  /** The type the uploader declared, passed to the file store (`FileStore.startUpload`). */
+  contentType?: string | undefined
 }
 
 export type UploadTicket = {
@@ -1053,6 +1107,7 @@ export const startUpload = Effect.fn('files.startUpload')(function* (
     sizeBytes: input.sizeBytes,
     sha256: input.sha256,
     addedBy: user.name,
+    contentType: input.contentType,
   })
 
   yield* db.insert(FileUpload, {
@@ -1149,6 +1204,17 @@ export const finishUpload = Effect.fn('files.finishUpload')(function* (
 
   if (outcome.state === 'refused') {
     return yield* outcome.error
+  }
+
+  // A file larger than its upload declared is not kept: what is counted against a quota, and
+  // checked against a route's `maxBytes`, is what was declared.
+  if (Predicate.isNumber(outcome.sizeBytes) && outcome.sizeBytes > row.sizeBytes) {
+    yield* Effect.ignore(files.deleteFile(outcome.fileId))
+
+    return yield* new FilesError({
+      message: 'That file is larger than its upload said, so it was not kept. Add it again.',
+      code: 'upload_size_mismatch',
+    })
   }
 
   if (row.objectKey && row.recordId) {

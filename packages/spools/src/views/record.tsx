@@ -25,9 +25,11 @@ import { FileBrowser } from '../crm/ui/files'
 import { fieldTypeIcons } from '../crm/ui/icons'
 import { InlineField } from '../crm/ui/inline-field'
 import { Avatar, Button, Count, cx, IconButton, MenuItem, MenuLabel, Popover } from '../crm/ui/kit'
+import { useLiveRefresh } from '../crm/ui/live'
 import { NewRecordDialog } from '../crm/ui/new-record-dialog'
 import { rememberOpened } from '../crm/ui/search'
 import { TopBar } from '../crm/ui/shell'
+import { RecordPanels } from '../crm/ui/slots'
 import { useCrmConfig, useCrmObject } from '../crm/ui/use-crm'
 import {
   ActivityList,
@@ -104,6 +106,9 @@ export function RecordPage(): ReactNode {
   const { obj, titleFieldOf } = useCrmObject(object)
   const config = useCrmConfig()
   const router = useRouter()
+  // A change to this record, its timeline, tasks and notes, or to a record that says it is about
+  // this one (`signals.also`), reloads the page (`live` in the config).
+  useLiveRefresh([`${object}:${id}`])
   const navigate = useNavigate()
   const list = useListContext(object, id)
   // Whoever can't change this record is shown it without the controls that would.
@@ -459,6 +464,8 @@ export function RecordPage(): ReactNode {
               </dl>
             )}
           </div>
+
+          <RecordPanels objectKey={object} record={record} config={config} />
         </aside>
 
         <section className="flex min-w-0 flex-1 flex-col">

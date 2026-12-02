@@ -18,7 +18,14 @@ import {
   SYSTEM_ACCESS,
 } from '../crm/scopes'
 import type { RecordInput } from './records'
-import { type BoundRecord, CurrentAccess, CurrentPerson, CurrentRecord } from './runtime/access'
+import {
+  type BoundRecord,
+  CurrentAccess,
+  CurrentObjectAccess,
+  CurrentPerson,
+  CurrentRecord,
+  SystemWork,
+} from './runtime/access'
 import * as config from './runtime/config'
 import {
   type AuthError,
@@ -378,8 +385,19 @@ export const withAccess =
  * nobody is signed in for (finding the sequence emails that are due, a
  * backfill, a seed script). Each use is a place where scopes don't apply, so
  * there should be few, and each should say why.
+ *
+ * And it lifts role access (object-access.ts): nothing is kept from the
+ * server's own work, whichever teammate's request it runs in. The promise
+ * `asSystem` of `@swirls/spools/extensions` does the same.
  */
-export const asSystem = withAccess(SYSTEM_ACCESS)
+export const asSystem = <A, E, R>(program: Effect.Effect<A, E, R>): Effect.Effect<A, E, R> =>
+  withAccess(SYSTEM_ACCESS)(
+    program.pipe(
+      Effect.provideService(CurrentObjectAccess, null),
+      // Said out loud: what alone may delete a locked record (records.ts `deleteRecord`).
+      Effect.provideService(SystemWork, true),
+    ),
+  )
 
 /** What a person may reach, working in `wanted`: from what `Scopes` says they hold and the config's roles. */
 export const accessOf = Effect.fn('scopes.accessOf')(function* (

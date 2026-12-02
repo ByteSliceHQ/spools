@@ -38,6 +38,11 @@ a new version number.
 | `src/api/**`                                        | The handlers behind `/api/*`                                                                                                                   |
 | `src/cli/**`                                        | The `spools` command                                                                                                                           |
 
+Feature sets that plug in from outside the app are [modules](modules.md): `modules` in
+`defineSpool` lists them, and `src/spool.ui.ts` their browser halves. Each brings config,
+code, private tables, settings, panels and pages, and is put together with the app's when
+the Spool is defined (`src/crm/compose.ts`): in order, refusing anything two of them define.
+
 If you need something the extension points don't cover, open an issue: the aim is
 that nobody has to patch the framework.
 
@@ -90,6 +95,11 @@ one of your own files.
   check a bearer token.
 - **Your code stays plain TypeScript.** Hooks and handlers in
   `src/app/extensions.ts` return promises, and the browser never loads Effect.
+- **Modules are put together before anything runs.** `defineSpool` merges each
+  module's part of the config into the app's and checks the whole against the
+  contract, composes their hooks (modules in order, then the app) and refuses
+  clashes. Everything after (`service.ts`, the registries, the store, `spools gen`)
+  sees one config and one set of extensions, as with no modules.
 
 All of the framework's server code is written with Effect. The few files that stay
 plain TypeScript (the Spool itself, the start-up code, the pure SQL compiler) are
@@ -182,23 +192,27 @@ table of its own (`contacts_tags`), with one row per pair of records. With
 field of their own, the rows that hang off a record carry a copy of it in `scope`, and a link
 belongs to the scope of each scoped record it joins. These system tables are always present (`server/store/tables.ts`), and an adapter may add its own:
 
-| Table                | Holds                                                                                                                      |
-| -------------------- | -------------------------------------------------------------------------------------------------------------------------- |
-| `activities`         | The timeline for any record. Full-text indexed (`activities_search`) for search                                            |
-| `tasks`              | To-dos with a due date and assignee, optionally linked to a record                                                         |
-| `notes`              | Titled notes, optionally linked to a record. Full-text indexed (`notes_search`) for search                                 |
-| `saved_views`        | Views created in the app, and in-app changes to config views                                                               |
-| `favorites`          | Each user's starred records                                                                                                |
-| `email_suppressions` | Addresses that bounced, complained or unsubscribed                                                                         |
-| `mailbox_sync`       | How far the mail and calendar sync has read each of a teammate's mailboxes. No credentials                                 |
-| `record_folders`     | Which folder in the file store is a record's own. The folders and files themselves are in the store                        |
-| `file_uploads`       | A file on its way into the store, until the store confirms it                                                              |
-| `integrations`       | Accounts connected on the Integrations page, a teammate's own or shared, their OAuth tokens sealed by the vault first      |
-| `sequence_runs`      | Each record's place in an email [sequence](campaigns.md): which email is next and when it is due                           |
-| `guide_progress`     | Which [guides](guides.md) each person has finished or dismissed, so each is offered once                                   |
-| `marketing_sites`    | What the last check of the business's website found, and what the assistant learned from it. See [Marketing](marketing.md) |
-| `marketing_posts`    | Social posts: drafts, the ones waiting for their time, and what went out                                                   |
-| `marketing_ads`      | Each ad campaign's results as last read from its network                                                                   |
+| Table                 | Holds                                                                                                                                    |
+| --------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
+| `activities`          | The timeline for any record. Full-text indexed (`activities_search`) for search                                                          |
+| `tasks`               | To-dos with a due date and assignee, optionally linked to a record                                                                       |
+| `notes`               | Titled notes, optionally linked to a record. Full-text indexed (`notes_search`) for search                                               |
+| `saved_views`         | Views created in the app, and in-app changes to config views                                                                             |
+| `favorites`           | Each user's starred records                                                                                                              |
+| `email_suppressions`  | Addresses that bounced, complained or unsubscribed                                                                                       |
+| `mailbox_sync`        | How far the mail and calendar sync has read each of a teammate's mailboxes. No credentials                                               |
+| `record_folders`      | Which folder in the file store is a record's own. The folders and files themselves are in the store                                      |
+| `file_uploads`        | A file on its way into the store, until the store confirms it                                                                            |
+| `integrations`        | Accounts connected on the Integrations page, a teammate's own or shared, their OAuth tokens sealed by the vault first                    |
+| `sequence_runs`       | Each record's place in an email [sequence](campaigns.md): which email is next and when it is due                                         |
+| `guide_progress`      | Which [guides](guides.md) each person has finished or dismissed, so each is offered once                                                 |
+| `marketing_sites`     | What the last check of the business's website found, and what the assistant learned from it. See [Marketing](marketing.md)               |
+| `marketing_posts`     | Social posts: drafts, the ones waiting for their time, and what went out                                                                 |
+| `marketing_ads`       | Each ad campaign's results as last read from its network                                                                                 |
+| `idempotent_requests` | Writes sent with an `Idempotency-Key`: who claimed each, and the answer to give again. See [Extending](extending.md#idempotent-requests) |
+
+A [module](modules.md#private-tables) may keep tables of its own, named after it
+(`approvals_decisions`). Like an adapter's, they are not CRM objects.
 
 All tables have row-level security enabled with no policies. The app connects as a
 privileged role, which bypasses RLS. Supabase's Data API roles get nothing.

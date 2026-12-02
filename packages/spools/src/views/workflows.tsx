@@ -3,7 +3,7 @@ import { ArrowRight, Mail, MousePointerClick, Workflow, Zap } from 'lucide-react
 import type { ReactNode } from 'react'
 
 import { fieldLabel } from '../crm/naming'
-import { Avatar, Count, cx, relativeTime } from '../crm/ui/kit'
+import { Avatar, Count, cx, RelativeTime } from '../crm/ui/kit'
 import { TopBar } from '../crm/ui/shell'
 import { useCrmConfig } from '../crm/ui/use-crm'
 
@@ -190,7 +190,7 @@ export function Workflows(): ReactNode {
                   <span className="font-medium">{r.recordTitle ?? 'Deleted record'}</span>{' '}
                   <span className="text-c-fg2">{r.summary}</span>
                 </span>
-                <time className="text-c-fg3 shrink-0 text-xs">{relativeTime(r.createdAt)}</time>
+                <RelativeTime className="text-c-fg3 shrink-0 text-xs" value={r.createdAt} />
               </Link>
             ))}
           </Panel>

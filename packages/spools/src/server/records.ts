@@ -1,4 +1,4 @@
-import { Effect } from 'effect'
+import { Effect, Predicate as Is } from 'effect'
 import { z } from 'zod'
 
 import type { CrmObject } from '../crm/config-schema'
@@ -13,17 +13,33 @@ import {
   ACTIVITY_KINDS,
   CONTACT_KINDS,
   cleanSort,
+  type Condition,
   type Filters,
   fieldOf,
+  resolveTarget,
   type Sort,
   SYSTEM_COLUMNS,
 } from '../crm/filters'
 import { countKey, idsKey, inverseOf, LINKS_READ } from '../crm/links'
 import { fieldLabel } from '../crm/naming'
 import { reconcileDependents, touchesDependents } from '../crm/options'
+import { conditionsHold, isLocked, valueKey } from '../crm/rules'
 import { compileFilters, containsText } from './filter-query'
+import { hiddenObjects, mustEdit, mustSee } from './object-access'
+import {
+  changeRefusal,
+  clashOr,
+  frozenLinks,
+  frozenMessage,
+  mustBeUnique,
+  type Readable,
+  rowOf,
+  rulesNeedPrevious,
+} from './record-rules'
+import { SystemWork } from './runtime/access'
 import { Invalid } from './runtime/errors'
 import { asSystem } from './scopes'
+import { touchHanging, touchRecord } from './signals'
 import { crmConfig, getObject, objectTable } from './spool'
 import { holdAll, type Wanted } from './store/hold'
 import {
@@ -40,6 +56,7 @@ import {
   asc,
   desc,
   eq,
+  not,
   type Order,
   oneOf,
   or,
@@ -118,12 +135,20 @@ function related(
   obj: CrmObject,
   relations: Relations = 'full',
   only?: string[],
+  /** Objects kept from whoever asks (object-access.ts): a relation to one brings back nothing but its id. */
+  hidden: readonly string[] = [],
 ): Query<CrmRecord>['include'] {
   if (relations === 'none') {
     return {}
   }
 
-  const keys = relationFields(obj).filter((key) => !only || only.includes(key))
+  const keys = relationFields(obj).filter((key) => {
+    const field = obj.fields[key]
+    return (
+      (!only || only.includes(key)) && !(field?.type === 'relation' && hidden.includes(field.to))
+    )
+  })
+
   return Object.fromEntries(
     keys.map((key) => {
       const field = obj.fields[key]
@@ -272,15 +297,63 @@ function whereColumns(
   return Effect.succeed(columns)
 }
 
+/**
+ * Whether a condition looks into an object kept from whoever asks
+ * (object-access.ts): a field of a related record of it (`source.path`), the
+ * records of it that point here (`~ledger.job`), or a relation or relations
+ * field that holds its records. Such a condition would say whether a record
+ * kept from them exists, or what it holds.
+ */
+function reachesHidden(
+  objectKey: string,
+  condition: Condition,
+  hidden: readonly string[],
+): boolean {
+  const target = resolveTarget(crmConfig().objects, objectKey, condition.field)
+
+  if (!target) {
+    return false
+  }
+
+  if (hidden.includes(target.objectKey)) {
+    return true
+  }
+
+  // "Has …" conditions look at the other object's records, through their own fields.
+  if ((condition.where ?? []).some((inner) => reachesHidden(target.objectKey, inner, hidden))) {
+    return true
+  }
+
+  const field = target.kind === 'field' ? target.field : undefined
+  return (field?.type === 'relation' || field?.type === 'relations') && hidden.includes(field.to)
+}
+
+/**
+ * Filters without the conditions that look into an object kept from whoever
+ * asks: for them there is no such condition, as there is no such object.
+ * Taking one out of a group widens that group, over records they may read.
+ */
+const withoutHidden = (
+  objectKey: string,
+  filters: Filters | undefined,
+  hidden: readonly string[],
+): Filters | undefined =>
+  filters && hidden.length > 0
+    ? filters.map((group) =>
+        group.filter((condition) => !reachesHidden(objectKey, condition, hidden)),
+      )
+    : filters
+
 /** A query's conditions and text search, as one condition. Shared by listing and counting. */
 function matches(
   objectKey: string,
   { q, filters, viewerId }: Pick<ListQuery, 'q' | 'filters' | 'viewerId'>,
+  hidden: readonly string[] = [],
 ): Predicate | undefined {
   const obj = getObject(objectKey)
 
   const parts = [
-    compileFilters(objectKey, filters, { userId: viewerId }),
+    compileFilters(objectKey, withoutHidden(objectKey, filters, hidden), { userId: viewerId }),
     matchingText(obj, searchableFields(obj), q),
   ].filter((p): p is Predicate => p !== undefined)
 
@@ -327,11 +400,20 @@ export const listRecords = Effect.fn('records.listRecords')(function* ({
   links,
   fields,
 }: ListQuery) {
+  yield* mustSee(objectKey)
   const obj = getObject(objectKey)
   const columns = yield* whereColumns(obj, where)
+  const hidden = yield* hiddenObjects
 
   const order = cleanSort(crmConfig().objects, objectKey, sort).map(({ field, dir }): Order => {
     const def = fieldOf(obj, field)
+
+    // A relation to records kept from whoever asks sorts by their ids, which say nothing: by their
+    // titles the order would spell them out.
+    if (def?.type === 'relation' && hidden.includes(def.to)) {
+      return { by: `${field}Id`, dir, nulls: 'last' }
+    }
+
     // Empty values go last whichever way the column is sorted. A relation sorts by its record's title.
     return {
       by: def?.type === 'relation' ? [field, getObject(def.to).titleField] : field,
@@ -357,31 +439,35 @@ export const listRecords = Effect.fn('records.listRecords')(function* ({
 
   const rows = yield* store.find(objectTable(objectKey), {
     where: columns,
-    filter: matches(objectKey, { q, filters, viewerId }),
+    filter: matches(objectKey, { q, filters, viewerId }, hidden),
     // Without a list of fields, every column comes back. A scoped object's records always say
     // their scope: the page shows a record's edit controls by it (`writeReach`).
     select: own && [
       ...new Set(['id', 'createdAt', 'updatedAt', ...scopeColumn(objectKey), ...system, ...own]),
     ],
-    include: related(obj, relations, wanted),
+    include: related(obj, relations, wanted, hidden),
     // The id settles ties, so paging never shows a record twice or skips one.
     order: [...order, asc('id')],
     limit: Math.min(limit, 500),
     offset,
   })
 
-  return relations === 'none' ? rows : yield* withLinks(objectKey, rows, { only: wanted, links })
+  const found =
+    relations === 'none' ? rows : yield* withLinks(objectKey, rows, { only: wanted, links })
+
+  return found
 })
 
 /** How many records match a query (ignores paging). */
 export const countMatching = Effect.fn('records.countMatching')(function* (
   query: Pick<ListQuery, 'objectKey' | 'q' | 'where' | 'filters' | 'viewerId'>,
 ) {
+  yield* mustSee(query.objectKey)
   const where = yield* whereColumns(getObject(query.objectKey), query.where)
   const store = yield* Store
   return yield* store.count(objectTable(query.objectKey), {
     where,
-    filter: matches(query.objectKey, query),
+    filter: matches(query.objectKey, query, yield* hiddenObjects),
   })
 })
 
@@ -396,9 +482,16 @@ export const relatedRecords = Effect.fn('records.relatedRecords')(function* (
   id: string,
   limit = 25,
 ) {
+  yield* mustSee(objectKey)
+  const hidden = yield* hiddenObjects
   const pointers: { objectKey: string; field: string; many: boolean }[] = []
 
   for (const [otherKey, other] of Object.entries(crmConfig().objects)) {
+    // Records of an object kept from whoever asks are not listed, nor counted.
+    if (hidden.includes(otherKey)) {
+      continue
+    }
+
     for (const [field, def] of Object.entries(other.fields)) {
       if (def.type === 'relation' && def.to === objectKey) {
         pointers.push({ objectKey: otherKey, field, many: false })
@@ -445,6 +538,12 @@ export const recordTitlesOf = Effect.fn('records.recordTitlesOf')(function* (
   const obj = getObject(objectKey)
   const store = yield* Store
   const titles = new Map<string, string>()
+
+  // A record kept from whoever asks has no title for them: never one that leaks through a relation.
+  if ((yield* hiddenObjects).includes(objectKey)) {
+    return titles
+  }
+
   const unique = [...new Set(ids)]
   const chunks: string[][] = []
 
@@ -473,11 +572,12 @@ export const recordTitlesOf = Effect.fn('records.recordTitlesOf')(function* (
 })
 
 export const getRecord = Effect.fn('records.getRecord')(function* (objectKey: string, id: string) {
+  yield* mustSee(objectKey)
   const store = yield* Store
 
   const record = yield* store.first(objectTable(objectKey), {
     where: { id },
-    include: related(getObject(objectKey)),
+    include: related(getObject(objectKey), 'full', undefined, yield* hiddenObjects),
   })
 
   return record ? yield* withItsLinks(objectKey, record) : null
@@ -538,7 +638,9 @@ const withLinks = Effect.fn('records.withLinks')(function* (
   rows: CrmRecord[],
   options: { only?: readonly string[] | undefined; links?: number | undefined } = {},
 ) {
-  const fields = linkFields(objectKey, options.only)
+  const hidden = yield* hiddenObjects
+  // Links to records kept from whoever asks are not read: the field is left off each row.
+  const fields = linkFields(objectKey, options.only).filter(({ side }) => !hidden.includes(side.to))
 
   if (rows.length === 0 || fields.length === 0) {
     return rows
@@ -627,6 +729,7 @@ export const linkedAmong = Effect.fn('records.linkedAmong')(function* (
   fieldKey: string,
   ids: readonly string[],
 ) {
+  yield* mustSee(objectKey)
   const [field] = linkFields(objectKey, [fieldKey])
 
   if (!field || ids.length === 0) {
@@ -684,6 +787,8 @@ const writeLinks = Effect.fn('records.writeLinks')(function* (
   id: string,
   { key, label, side }: LinkField,
   change: LinksChange,
+  /** Why this field's links may not change (record-rules.ts `frozenLinks`), when they may not. */
+  frozen?: string,
 ) {
   const store = yield* Store
   const { table } = side.link
@@ -719,6 +824,10 @@ const writeLinks = Effect.fn('records.writeLinks')(function* (
 
     add = wanted.filter((other) => !held.has(other))
     remove = change.remove.filter((other) => held.has(other))
+  }
+
+  if (frozen !== undefined && add.length + remove.length > 0) {
+    return yield* new Invalid({ message: frozen })
   }
 
   // Looked up in the related object's own table: an id that names none of its records is refused here.
@@ -830,19 +939,42 @@ function withDependents(
   obj: CrmObject,
   input: RecordValues,
   previous?: CrmRecord,
+  readable: Readable = null,
 ): Effect.Effect<RecordValues, Invalid> {
   // Values are only compared and copied there, so a stored record and checked input mix.
   const { values, issues } = reconcileDependents<unknown>(obj.fields, input, previous)
+
+  // Whoever can't read a field is not told what it holds, nor its name.
+  const worded = issues.map((issue) => {
+    const field = obj.fields[issue.field]
+    const control = field?.type === 'select' ? field.dependsOn : undefined
+    const hidden = readable !== null && control !== undefined && !readable.has(control)
+
+    return {
+      path: [issue.field],
+      message: hidden
+        ? `That ${fieldLabel(issue.field, field).toLowerCase()} can't be set here`
+        : issue.message,
+    }
+  })
+
   return issues.length > 0
-    ? Effect.fail(
-        new Invalid({
-          message: issuesMessage(issues.map((i) => ({ path: [i.field], message: i.message }))),
-        }),
-      )
+    ? Effect.fail(new Invalid({ message: issuesMessage(worded) }))
     : Effect.succeed(values)
 }
 
+/** Create a record. */
 export const createRecord = Effect.fn('records.createRecord')(function* (
+  objectKey: string,
+  data: RecordInput,
+  actorId: string,
+) {
+  // A teammate's role access (object-access.ts).
+  yield* mustEdit(objectKey)
+  return yield* createChecked(objectKey, data, actorId)
+})
+
+const createChecked = Effect.fn('records.createChecked')(function* (
   objectKey: string,
   data: RecordInput,
   actorId: string,
@@ -867,14 +999,35 @@ export const createRecord = Effect.fn('records.createRecord')(function* (
   }
 
   const { values: columns, changes } = splitLinks(objectKey, input)
-  const values = yield* withDependents(obj, columns)
+  const values = yield* withDependents(obj, columns, undefined, null)
   const store = yield* Store
 
-  const insert = store.insert(objectTable(objectKey), { ...values, createdBy: actorId })
+  // The object's uniqueness rules (src/crm/rules.ts), said first in staff's words. Two writes that
+  // race past this are told apart by the database's unique index, and said the same way.
+  yield* mustBeUnique(objectKey, rowOf(values))
+
+  const insert = store
+    .insert(objectTable(objectKey), { ...values, createdBy: actorId })
+    .pipe(Effect.catchTag('DatabaseError', clashOr(objectKey, Effect.succeed(rowOf(values)))))
+
   const linked = changes.filter(({ change }) => !('set' in change) || change.set.length > 0)
+  const parentKey = obj.parentLock ? valueKey(obj, obj.parentLock.on) : null
+
+  // Held by its parent's state (`parentLock`): asked with the parent held, in the insert's transaction.
+  if (parentKey !== null && linked.length === 0) {
+    const made = yield* store.transaction(
+      Effect.andThen(mustParentAllow(objectKey, [values[parentKey]], 'add'), insert),
+    )
+
+    yield* touchRecord(objectKey, made.id, made)
+    return yield* withItsLinks(objectKey, made)
+  }
 
   if (linked.length === 0) {
-    return yield* withItsLinks(objectKey, yield* insert)
+    const made = yield* insert
+    // Pages showing it, its object or what `signals.also` names hear of it once it is kept.
+    yield* touchRecord(objectKey, made.id, made)
+    return yield* withItsLinks(objectKey, made)
   }
 
   // The record and its links: all of it is kept, or none.
@@ -885,12 +1038,18 @@ export const createRecord = Effect.fn('records.createRecord')(function* (
       // would wait for a change that holds the same records the other way round, and that
       // change for this.
       yield* holdRecords(namedBy(objectKey, input))
+
+      if (parentKey !== null) {
+        yield* mustParentAllow(objectKey, [values[parentKey]], 'add')
+      }
+
       const made = yield* insert
 
       for (const { field, change } of linked) {
         yield* writeLinks(objectKey, made.id, field, change)
       }
 
+      yield* touchRecord(objectKey, made.id, made)
       return made
     }),
   )
@@ -908,6 +1067,15 @@ export const changeRecord = Effect.fn('records.changeRecord')(function* (
   id: string,
   data: RecordInput,
 ) {
+  yield* mustEdit(objectKey)
+  return yield* changeChecked(objectKey, id, data)
+})
+
+const changeChecked = Effect.fn('records.changeChecked')(function* (
+  objectKey: string,
+  id: string,
+  data: RecordInput,
+) {
   const obj = getObject(objectKey)
   const table = objectTable(objectKey)
   const store = yield* Store
@@ -915,24 +1083,61 @@ export const changeRecord = Effect.fn('records.changeRecord')(function* (
   let input = parsed.values
   const replaced = parsed.changes.filter(({ change }) => 'set' in change)
 
+  const ruled = rulesNeedPrevious(obj)
+  // A record whose relations tell other pages of its changes (`signals.also`) is read first, so the
+  // record a relation pointed at before the change hears of it too.
+  const signalled = (obj.signals?.also ?? []).length > 0
+
   const change = Effect.gen(function* () {
     // Refused before anything is held or written.
     for (const { field } of replaced) {
       yield* replaceable(id, field)
     }
 
-    if (touchesDependents(obj.fields, Object.keys(input))) {
-      const previous = yield* store.first(table, { where: { id } })
+    const dependents = touchesDependents(obj.fields, Object.keys(input))
+    const reads = ruled || dependents || signalled
+    const previous = reads ? yield* store.first(table, { where: { id } }) : null
 
-      if (!previous) {
-        return null
-      }
-
-      input = yield* withDependents(obj, input, previous)
+    if (reads && !previous) {
+      return null
     }
 
+    const readable: Readable = null
+
+    if (previous && dependents) {
+      input = yield* withDependents(obj, input, previous, readable)
+    }
+
+    // Held by its parent's state (`parentLock`): the parent it is on, and one it is moved to, asked held.
+    if (previous && obj.parentLock) {
+      const key = valueKey(obj, obj.parentLock.on)
+      yield* mustParentAllow(objectKey, [previous[key], input[key]], 'change')
+    }
+
+    // The object's record rules (src/crm/rules.ts): what may change, and what must stay unique.
+    if (previous && ruled) {
+      const refused = changeRefusal(objectKey, previous, input, readable)
+
+      if (refused) {
+        return yield* refused
+      }
+
+      yield* mustBeUnique(objectKey, { ...previous, ...rowOf(input) }, id)
+    }
+
+    const written = rowOf(input)
+
+    const now = Effect.map(
+      store.first(table, { where: { id } }),
+      (row) => row && { ...row, ...written },
+    )
+
     // A change to its links is a change to the record: `updatedAt` moves either way.
-    if ((yield* store.update(table, { where: { id } }, input)) === 0) {
+    const updated = yield* store
+      .update(table, { where: { id } }, input)
+      .pipe(Effect.catchTag('DatabaseError', clashOr(objectKey, now, id)))
+
+    if (updated === 0) {
       return null
     }
 
@@ -947,9 +1152,11 @@ export const changeRecord = Effect.fn('records.changeRecord')(function* (
     )
 
     const links: LinksChanged[] = []
+    const frozen = ruled ? frozenLinks(objectKey, previous) : new Set<string>()
 
     for (const { field, change: wanted } of parsed.changes) {
-      links.push(yield* writeLinks(objectKey, id, field, wanted))
+      const refusal = frozen.has(field.key) ? frozenMessage(objectKey, field.key) : undefined
+      links.push(yield* writeLinks(objectKey, id, field, wanted, refusal))
     }
 
     const [record] = yield* withLinks(
@@ -957,11 +1164,41 @@ export const changeRecord = Effect.fn('records.changeRecord')(function* (
       yield* store.find(table, { where: { id }, limit: 1 }),
     )
 
+    yield* touchRecord(objectKey, id, previous, record)
     return record ? { record, links } : null
   })
 
-  // The columns and the links: all of the change is kept, or none.
-  return yield* parsed.changes.length > 0 ? store.transaction(change) : change
+  // The columns and the links: all of the change is kept, or none. A record held by its parent's
+  // state is changed inside the transaction that holds the parent.
+  return yield* parsed.changes.length > 0 || obj.parentLock ? store.transaction(change) : change
+})
+
+/**
+ * The row a write would leave, for saying which uniqueness rule a write the
+ * database refused broke (`clashOr` in record-rules.ts): the values checked
+ * against the object, over the record as it is now when it is a change. Null
+ * when the values don't check, or the record is gone.
+ */
+export const rowAfter = Effect.fn('records.rowAfter')(function* (
+  objectKey: string,
+  data: RecordInput,
+  id?: string,
+) {
+  const parsed = yield* Effect.option(parseInput(objectKey, data, id !== undefined))
+
+  if (parsed._tag === 'None') {
+    return null
+  }
+
+  const written = rowOf(splitLinks(objectKey, parsed.value).values)
+
+  if (id === undefined) {
+    return written
+  }
+
+  const store = yield* Store
+  const now = yield* store.first(objectTable(objectKey), { where: { id } })
+  return now && { ...now, ...written }
 })
 
 export const updateRecord = Effect.fn('records.updateRecord')(function* (
@@ -1056,6 +1293,61 @@ export const holdRecord = Effect.fn('records.holdRecord')(function* (
 })
 
 /**
+ * Refuses adding, changing or deleting a record of an object with a
+ * `parentLock` when a parent it points at (or is being moved to or from)
+ * meets the lock's `when`. Each parent is held first, so a change to the
+ * parent (which holds it) and this happen one after the other: a closeout
+ * submitted while one of its answers is being edited either sees the edit
+ * done, or the edit sees it submitted. Call it inside the write's transaction.
+ * The parent is the server's to read: whoever writes is told no more of it
+ * than the lock's own words.
+ */
+export const mustParentAllow = Effect.fn('records.mustParentAllow')(function* (
+  objectKey: string,
+  parents: readonly unknown[],
+  what: 'add' | 'change' | 'delete',
+) {
+  const obj = getObject(objectKey)
+  const rule = obj.parentLock
+  const on = rule ? obj.fields[rule.on] : undefined
+
+  if (!rule || on?.type !== 'relation') {
+    return undefined
+  }
+
+  const ids = [...new Set(parents.filter((id): id is string => Is.isString(id) && id !== ''))]
+
+  if (ids.length === 0) {
+    return undefined
+  }
+
+  const parentObject = getObject(on.to)
+  const table = objectTable(on.to)
+  const store = yield* Store
+
+  const locked = yield* asSystem(
+    Effect.gen(function* () {
+      yield* holdRecords(ids.map((id) => ({ table, id })))
+      const rows = yield* store.find(table, { filter: oneOf('id', ids) })
+      return rows.some((row) => conditionsHold(parentObject, rule.when, row))
+    }),
+  )
+
+  if (!locked) {
+    return undefined
+  }
+
+  const parent = parentObject.label.toLowerCase()
+  const verb = what === 'add' ? 'added to' : what === 'change' ? 'changed' : 'deleted'
+
+  return yield* new Invalid({
+    message:
+      rule.message ??
+      `This ${obj.label.toLowerCase()} can't be ${verb} now: its ${parent} is locked.`,
+  })
+})
+
+/**
  * The objects whose records must have one of this object's: each has a
  * relation to it that is `required`, which the database keeps with ON DELETE
  * RESTRICT. By the label staff know the object by, and the column that holds the key.
@@ -1119,6 +1411,104 @@ const mustNotBeNeeded = Effect.fn('records.mustNotBeNeeded')(function* (
   return undefined
 })
 
+/** Who a delete is put down to, for the line on the records it pointed at. */
+type DeletedBy = { readonly id: string; readonly name: string | null } | null
+
+/**
+ * The records of other objects held by this one's state (`parentLock`) and
+ * pointing at it: removed with it when the server's own work deletes it, as
+ * nothing else may remove them while it holds them.
+ */
+const lockedChildren = Effect.fn('records.lockedChildren')(function* (
+  objectKey: string,
+  parent: CrmRecord,
+) {
+  const store = yield* Store
+  const found: { objectKey: string; id: string }[] = []
+
+  for (const [key, child] of Object.entries(crmConfig().objects)) {
+    const rule = child.parentLock
+    const on = rule ? child.fields[rule.on] : undefined
+
+    if (!rule || on?.type !== 'relation' || on.to !== objectKey) {
+      continue
+    }
+
+    if (!conditionsHold(getObject(objectKey), rule.when, parent)) {
+      continue
+    }
+
+    const rows = yield* asSystem(
+      store.find(objectTable(key), {
+        where: { [valueKey(child, rule.on)]: parent.id },
+        select: ['id'],
+      }),
+    )
+
+    found.push(...rows.map((row) => ({ objectKey: key, id: row.id })))
+  }
+
+  return found
+})
+
+/** Removes one held record with its links, its timeline and its folder's row. */
+const removeHeld = Effect.fn('records.removeHeld')(function* (objectKey: string, id: string) {
+  const store = yield* Store
+  const also = getObject(objectKey).signals?.also ?? []
+
+  // What its `signals.also` relations point at hears it went, once it has.
+  const gone =
+    also.length > 0 ? yield* store.first(objectTable(objectKey), { where: { id } }) : null
+
+  yield* touchRecord(objectKey, id, gone)
+
+  // Held while it is asked whether other records need it, so none is pointed at it meanwhile.
+  yield* mustNotBeNeeded(objectKey, id)
+  // Its links, on every links table it has an end in. (The foreign keys would delete them too.)
+  yield* removeLinks(objectKey, id)
+  yield* store.remove(objectTable(objectKey), { where: { id } })
+  // Activities aren't foreign-keyed (they span every object), so clear them explicitly.
+  yield* store.remove(Activity, { where: { objectKey, recordId: id } })
+
+  // Forget which folder was the record's. The folder and its files stay in the file store
+  // (see files.ts). In a Spool with record scopes the row is kept: it is what says whose the
+  // folder is, and without it the folder and its files would be everyone's.
+  if (!crmConfig().scopes) {
+    yield* store.remove(RecordFolder, { where: { objectKey, recordId: id } })
+  }
+})
+
+/**
+ * A line on each surviving record a locked record pointed at: who removed it,
+ * and that it was the server's own work, since its own timeline goes with it.
+ */
+const noteSystemRemoval = Effect.fn('records.noteSystemRemoval')(function* (
+  objectKey: string,
+  row: CrmRecord,
+  by: DeletedBy,
+  removed: ReadonlySet<string>,
+) {
+  const obj = getObject(objectKey)
+  const title = valueText(row[obj.titleField] ?? 'Untitled')
+
+  for (const [key, field] of Object.entries(obj.fields)) {
+    const target = field.type === 'relation' ? row[`${key}Id`] : undefined
+
+    if (field.type !== 'relation' || !Is.isString(target) || removed.has(`${field.to}:${target}`)) {
+      continue
+    }
+
+    yield* addActivity({
+      objectKey: field.to,
+      recordId: target,
+      kind: 'system',
+      summary: `deleted a locked ${obj.label.toLowerCase()} (a system removal): ${title}`,
+      actor: by?.name ?? 'The server',
+      actorId: by?.id ?? null,
+    })
+  }
+})
+
 /**
  * Delete a record, with its links, its timeline and the row that says which
  * folder was its own: all of it, or none. The record is held before anything
@@ -1126,34 +1516,109 @@ const mustNotBeNeeded = Effect.fn('records.mustNotBeNeeded')(function* (
  * leave a change from the other side of one of them (which holds the record,
  * then wants the link) and this (which has the link, then wants the record)
  * each waiting for the other.
+ *
+ * A record its `lock` holds, or its parent's (`parentLock`, asked with the
+ * parent held), is deleted only by the server's own work (`asSystem`): a
+ * person, the assistant and code with nobody said are refused, and so is
+ * their delete of a record whose state locks others. The server's delete of
+ * such a parent takes with it, in the same hold, the records its state locks; the surviving records they pointed at say on their timeline who
+ * removed them (`by`) and that it was a system removal. False when the record
+ * was not deleted.
  */
 export const deleteRecord = Effect.fn('records.deleteRecord')(function* (
   objectKey: string,
   id: string,
+  by: DeletedBy = null,
 ) {
+  yield* mustEdit(objectKey)
   const store = yield* Store
+  const obj = getObject(objectKey)
+  const system = yield* SystemWork
 
   // All of it, or none: with record scopes the guard may refuse the record's delete once its
   // links are gone (a link out of the deleter's reach is left, and counted).
-  yield* store.transaction(
+  return yield* store.transaction(
     Effect.gen(function* () {
-      yield* holdRecords([{ table: objectTable(objectKey), id }])
-      // Held while it is asked whether other records need it, so none is pointed at it meanwhile.
-      yield* mustNotBeNeeded(objectKey, id)
-      // Its links, on every links table it has an end in. (The foreign keys would delete them too.)
-      yield* removeLinks(objectKey, id)
-      yield* store.remove(objectTable(objectKey), { where: { id } })
-      // Activities aren't foreign-keyed (they span every object), so clear them explicitly.
-      yield* store.remove(Activity, { where: { objectKey, recordId: id } })
+      const before = yield* store.first(objectTable(objectKey), { where: { id } })
+      const children = before ? yield* lockedChildren(objectKey, before) : []
 
-      // Forget which folder was the record's. The folder and its files stay in the file store
-      // (see files.ts). In a Spool with record scopes the row is kept: it is what says whose the
-      // folder is, and without it the folder and its files would be everyone's.
-      if (!crmConfig().scopes) {
-        yield* store.remove(RecordFolder, { where: { objectKey, recordId: id } })
+      // The record and the records it locks, in one hold, in the one order everything holds rows in.
+      yield* holdRecords([
+        { table: objectTable(objectKey), id },
+        ...children.map((child) => ({ table: objectTable(child.objectKey), id: child.id })),
+      ])
+
+      const ruled = obj.lock !== undefined || obj.parentLock !== undefined
+      const held = ruled ? yield* store.first(objectTable(objectKey), { where: { id } }) : null
+      const lockedHere = held !== null && isLocked(obj, held)
+
+      // Held by its parent's state (`parentLock`): asked with the parent held too, unless the
+      // server's own work deletes it.
+      if (held && obj.parentLock && !system) {
+        yield* mustParentAllow(objectKey, [held[valueKey(obj, obj.parentLock.on)]], 'delete')
       }
+
+      if (lockedHere && !system) {
+        return yield* new Invalid({
+          message: `This ${obj.label.toLowerCase()} is locked, so it can't be deleted here.`,
+        })
+      }
+
+      // Records its state locks would be left pointing at nothing, unlocked: only the server's own
+      // work deletes it, and them with it.
+      const [locking] = children
+
+      if (locking && !system) {
+        return yield* new Invalid({
+          message: `This ${obj.label.toLowerCase()} holds ${getObject(locking.objectKey).labelPlural.toLowerCase()} that it locks, so it can't be deleted here.`,
+        })
+      }
+
+      const removed = new Set([
+        `${objectKey}:${id}`,
+        ...children.map((child) => `${child.objectKey}:${child.id}`),
+      ])
+
+      for (const child of children) {
+        const row = yield* store.first(objectTable(child.objectKey), { where: { id: child.id } })
+        yield* removeHeld(child.objectKey, child.id)
+
+        if (row) {
+          yield* noteSystemRemoval(child.objectKey, row, by, removed)
+        }
+      }
+
+      yield* removeHeld(objectKey, id)
+
+      const parentLocked =
+        held !== null &&
+        obj.parentLock !== undefined &&
+        system &&
+        (yield* parentHolds(objectKey, held))
+
+      if (system && held && (lockedHere || parentLocked)) {
+        yield* noteSystemRemoval(objectKey, held, by, removed)
+      }
+
+      return true
     }),
   )
+})
+
+/** Whether a record's parent meets its `parentLock` now: the record is held by its parent's state. */
+const parentHolds = Effect.fn('records.parentHolds')(function* (objectKey: string, row: CrmRecord) {
+  const obj = getObject(objectKey)
+  const rule = obj.parentLock
+  const on = rule ? obj.fields[rule.on] : undefined
+  const parentId = rule ? row[valueKey(obj, rule.on)] : undefined
+
+  if (!rule || on?.type !== 'relation' || !Is.isString(parentId)) {
+    return false
+  }
+
+  const store = yield* Store
+  const parent = yield* asSystem(store.first(objectTable(on.to), { where: { id: parentId } }))
+  return parent !== null && conditionsHold(getObject(on.to), rule.when, parent)
 })
 
 export type TitleOption = { id: string; title: string }
@@ -1173,6 +1638,7 @@ export const searchTitles = Effect.fn('records.searchTitles')(function* (
   q = '',
   limit = TITLE_PAGE,
 ) {
+  yield* mustSee(objectKey)
   const obj = getObject(objectKey)
   const title = obj.fields[obj.titleField]
   const fields = new Set(searchableFields(obj))
@@ -1210,6 +1676,7 @@ export const matchTitles = Effect.fn('records.matchTitles')(function* (
   values: string[],
   page = 1000,
 ) {
+  yield* mustSee(objectKey)
   const obj = getObject(objectKey)
   const store = yield* Store
   const ids = new Set(values)
@@ -1241,8 +1708,10 @@ export const matchTitles = Effect.fn('records.matchTitles')(function* (
 export const countRecords = Effect.fn('records.countRecords')(function* () {
   const store = yield* Store
 
+  const hidden = yield* hiddenObjects
+
   const entries = yield* Effect.forEach(
-    Object.keys(crmConfig().objects),
+    Object.keys(crmConfig().objects).filter((key) => !hidden.includes(key)),
     (key) => Effect.map(store.count(objectTable(key)), (n) => [key, n] as const),
     { concurrency: 'unbounded' },
   )
@@ -1267,11 +1736,15 @@ export type ActivityInput = {
   outcome?: string | null
   /** Where a synced activity came from (an email's Message-ID, a calendar event). */
   externalId?: string | null
+  /** For a change: the key of the field it changed. */
+  field?: string | null
 }
 
 export const addActivity = Effect.fn('records.addActivity')(function* (a: ActivityInput) {
   const store = yield* Store
   const activity = yield* store.insert(Activity, a)
+  // A record's timeline changed: pages showing it hear of it once the line is kept.
+  yield* touchHanging(a.objectKey, a.recordId)
 
   if (ACTIVITY_KINDS.some((kind) => kind === a.kind)) {
     yield* refreshStats(a.objectKey, a.recordId)
@@ -1401,6 +1874,7 @@ export const listActivities = Effect.fn('records.listActivities')(function* (
   objectKey: string,
   recordId: string,
 ) {
+  yield* mustSee(objectKey)
   const store = yield* Store
   return yield* store.find(Activity, {
     where: { objectKey, recordId },
@@ -1411,5 +1885,12 @@ export const listActivities = Effect.fn('records.listActivities')(function* (
 
 export const recentActivities = Effect.fn('records.recentActivities')(function* (limit = 20) {
   const store = yield* Store
-  return yield* store.find(Activity, { order: [desc('createdAt')], limit })
+  const hidden = yield* hiddenObjects
+
+  const order = [desc('createdAt')]
+
+  // The timelines of records kept from whoever asks are left out.
+  return yield* hidden.length > 0
+    ? store.find(Activity, { filter: not(oneOf('objectKey', hidden)), order, limit })
+    : store.find(Activity, { order, limit })
 })

@@ -34,20 +34,22 @@ an adapter can't do without stops a production server from starting.
 
 ## What ships
 
-| Port     | Import                             | Needs                                                                      |
-| -------- | ---------------------------------- | -------------------------------------------------------------------------- |
-| Auth     | `@swirls/spools/auth/clerk`        | `CLERK_PUBLISHABLE_KEY`, `CLERK_SECRET_KEY`, `@clerk/tanstack-react-start` |
-|          | `@swirls/spools/auth/better-auth`  | `BETTER_AUTH_SECRET`, `APP_URL`, `better-auth`. See [Signing in](auth.md)  |
-|          | `@swirls/spools/auth/dev`          | Nothing. Refuses to run in production                                      |
-| Database | `@swirls/spools/database/postgres` | `DATABASE_URL`, `@effect/sql-pg`. See [Database](database.md)              |
-|          | `@swirls/spools/database/pglite`   | Nothing but `@effect/sql-pglite`                                           |
-|          | `@swirls/spools/database/prisma`   | `DATABASE_URL`, `@prisma/orm-postgres`                                     |
-| Files    | `@swirls/spools/files/drive`       | A `Blobs`: `localBlobs()` or `s3Blobs()`. See [Files](files.md)            |
-|          | `@swirls/spools/files/flashdrive`  | `FLASHDRIVE_API_KEY`, `FLASHDRIVE_DRIVE_ID`                                |
-| Email    | `@swirls/spools/email/resend`      | `RESEND_API_KEY`, `EMAIL_FROM`, `resend`                                   |
-| Vault    | `@swirls/spools/vault/cipherstash` | The `CS_*` variables, `@cipherstash/stack`                                 |
-|          | `@swirls/spools/vault/aes`         | `VAULT_KEY` (`openssl rand -base64 32`)                                    |
-| Agents   | `@swirls/spools/agents/swirls`     | `SWIRLS_PROJECT_ID`. See [Swirls](swirls.md)                               |
+| Port        | Import                              | Needs                                                                      |
+| ----------- | ----------------------------------- | -------------------------------------------------------------------------- |
+| Auth        | `@swirls/spools/auth/clerk`         | `CLERK_PUBLISHABLE_KEY`, `CLERK_SECRET_KEY`, `@clerk/tanstack-react-start` |
+|             | `@swirls/spools/auth/better-auth`   | `BETTER_AUTH_SECRET`, `APP_URL`, `better-auth`. See [Signing in](auth.md)  |
+|             | `@swirls/spools/auth/dev`           | Nothing. Refuses to run in production                                      |
+| Database    | `@swirls/spools/database/postgres`  | `DATABASE_URL`, `@effect/sql-pg`. See [Database](database.md)              |
+|             | `@swirls/spools/database/pglite`    | Nothing but `@effect/sql-pglite`                                           |
+|             | `@swirls/spools/database/prisma`    | `DATABASE_URL`, `@prisma/orm-postgres`                                     |
+| Files       | `@swirls/spools/files/drive`        | A `Blobs`: `localBlobs()` or `s3Blobs()`. See [Files](files.md)            |
+|             | `@swirls/spools/files/flashdrive`   | `FLASHDRIVE_API_KEY`, `FLASHDRIVE_DRIVE_ID`                                |
+| Email       | `@swirls/spools/email/resend`       | `RESEND_API_KEY`, `EMAIL_FROM`, `resend`                                   |
+| Vault       | `@swirls/spools/vault/cipherstash`  | The `CS_*` variables, `@cipherstash/stack`                                 |
+|             | `@swirls/spools/vault/aes`          | `VAULT_KEY` (`openssl rand -base64 32`)                                    |
+| Agents      | `@swirls/spools/agents/swirls`      | `SWIRLS_PROJECT_ID`. See [Swirls](swirls.md)                               |
+| Rate limits | `@swirls/spools/rate-limits/memory` | Nothing. The default: counts per server instance                           |
+|             | `@swirls/spools/rate-limits/store`  | The `rate_limit_slots` table. Counts the same on every instance            |
 
 The packages named here are optional peer dependencies: install the ones your
 adapters use.
@@ -64,12 +66,73 @@ Three things to know before changing one on a Spool with data in it:
   the auth provider's. A new provider means new ids: owners and "created by" will not
   match until they are mapped over.
 - **Vault.** A vault can only open what it sealed. Change it and people reconnect their
-  accounts on the Integrations page.
+  accounts on the Integrations page, and what your app sealed with `sealText` must be sealed
+  again.
+
+### Your app's own secrets
+
+The vault also seals text your app stores (a gate code, a site's alarm number), through
+`@swirls/spools/extensions`:
+
+```ts
+import { openText, sealText, vaultProblem } from '@swirls/spools/extensions'
+
+const owner = `propertyRecords:${record.id}:gateCode`
+const sealed = await sealText(gateCode, owner) // store `sealed`, never `gateCode`
+const back = await openText(sealed, owner)
+```
+
+- **Owner.** Name where the value is kept (1 to 500 characters): it is sealed with the text, and
+  opening it for any other owner is refused, so a value copied onto another row doesn't open
+  there. An app's owners are kept apart from the framework's (sealed as `app:<owner>`): no app
+  value opens as a teammate's tokens or a kept answer, nor the other way round.
+- **Never in the clear.** Without a vault `sealText` fails, and `vaultProblem()` says why.
+  `openText` takes only what `sealText` sealed for that owner: text stored in the clear, or a value
+  sealed for another owner, is refused.
 - **Files.** Each record remembers which store its folder is in, so it gets a new,
   empty folder in the new store. Nothing is copied.
 
 Changing the database adapter between `postgres` and `prisma` is safe: they read and
 write the same tables.
+
+### Rate limits
+
+Your own endpoints count requests through the `RateLimiter` port
+(`packages/spools/src/server/runtime/rate-limit.ts`, and `hitLimit`/`consumeLimit` in
+`@swirls/spools/extensions`, [Extending](extending.md#rate-limits)): `hit` counts one when a key is under its
+limit in a sliding window, `wait` says how long until it would be, `record` counts one
+regardless (a failed sign-in check), and `consume` counts an amount against a quota in a fixed
+window (a UTC day, a minute on the minute): all of it when it fits, nothing when it doesn't, in
+one step. `rateLimits` in
+`defineSpool` chooses where:
+
+- `memoryRateLimits()` (the default) keeps counts in this server's memory. Each instance has its
+  own, so N instances allow up to N times each limit, and a restart forgets. A bucket keeps at
+  most 10,000 keys: past that the key idle longest is dropped, and its count with it. So memory
+  stays bounded under a flood of new keys (addresses, made-up tokens), and a key dropped that
+  way starts again from nothing: someone who can send from more than 10,000 addresses a minute
+  can outrun the failed-check limit on one instance. Use `storeRateLimits()` where that matters.
+- `storeRateLimits()` keeps them in the Spool's database: each key has as many slots as its
+  limit, each taken by an update that checks and changes in one step, so no instance can let
+  more through than the limit. It is a write or two a request (the `rateLimits` policy: three
+  seconds, never retried), and relies on the instances' clocks agreeing. A bucket holds at most
+  `rowsPerBucket` slots inside its window (200,000 unless `storeRateLimits({ rowsPerBucket })`
+  says): past that a hit that needs a new slot is refused and a failure is not counted, so a
+  flood of new keys can't grow the table without bound. Slots that have left the window are
+  removed by a new slot's hit, at most once a second per bucket on each instance, so a burst of
+  new keys doesn't queue behind the same delete. A quota (`consume`) is one row per key and
+  window, changed by an update that names the count it read, and is not held to the cap.
+
+Tests use `RateLimiter.layerTest` (`@swirls/spools/testing`). A limiter of your own (Redis, a
+KV store) is an adapter like any other.
+
+### Token checks
+
+An auth adapter may check tokens your own front end forwards (`verifyToken` in
+`@swirls/spools/extensions`): give it `tokens`, a layer of the `Tokens` port
+(`verify(token, { authorizedParties })`, a user id or null, never a failure). Its cost must be
+bounded whatever a stranger sends: check locally, never call out per token. See
+[Building your own door](extending.md#building-your-own-door).
 
 ## Write your own
 

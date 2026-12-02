@@ -17,6 +17,10 @@ export default defineExtensions({
 
 The full contract, with types, is [`packages/spools/src/crm/extensions.ts`](../packages/spools/src/crm/extensions.ts).
 
+A feature set others could use too (its objects, its code, its own tables, panels and pages)
+is better written as a [module](modules.md): a package any Spool lists in `modules`, whose
+hooks run before yours and whose clashes with yours are refused instead of silently won.
+
 ## Handlers: run your own code from a button or automation
 
 ```ts
@@ -55,7 +59,8 @@ hooks: {
 ```
 
 Available hooks: `beforeCreate`, `afterCreate`, `beforeUpdate`, `afterUpdate`,
-`afterDelete`. `beforeUpdate` and `afterUpdate` receive the `previous` record.
+`beforeDelete` (throw to refuse the delete: nothing is removed) and `afterDelete`. With [modules](modules.md#hooks-compose), each module's hooks run first, in
+the order they are listed, and yours last. `beforeUpdate` and `afterUpdate` receive the `previous` record.
 Values returned from a `before*` hook are still validated against the config.
 A [`relations`](configuration.md#many-related-records) field arrives in `values`
 as `<field>Ids` (a list, or `{ add, remove }`), and on `record` and `previous`
@@ -148,6 +153,34 @@ Three things follow from "whoever caused it":
   server's modules for code written with Effect. A program built from them and run with
   `runServer` inside a hook works with the caller's whole access, grant or not: the binding
   to one record is what the functions above do.
+
+### Kept fields: values the server keeps for itself
+
+A count of open visits on a job, the time a notice last went out: values no person writes, which
+your code keeps up to date. Mark the field `readonly` in the config and write it with
+`writeKeptFields` from `@swirls/spools/extensions`:
+
+```ts
+import { writeKeptFields } from '@swirls/spools/extensions'
+
+await writeKeptFields('projects', jobId, { openVisits: count })
+
+// Claim a notice once: written only if nobody claimed it since `seenAt` was read.
+const claimed = await writeKeptFields(
+  'projects',
+  jobId,
+  { fieldNoticeAt: now },
+  { when: { fieldNoticeAt: seenAt } },
+)
+```
+
+It writes no timeline line and runs no hook or automation, as the server (role access and record
+scopes don't refuse it). That is safe because it writes **only `readonly` fields**, which no
+person writes, so no person's change goes untold; any other field is refused. The record's
+rules still hold (values are checked; `unique`, `lock` and `appendOnly` apply: add a kept field
+to a lock's `except` to keep it counting on a locked record), the record is held for the write,
+and `when` makes it a compare-and-set. It returns the record, or `null` when the record is gone
+or `when` no longer holds.
 
 ## Scopes: who holds what
 
@@ -390,9 +423,202 @@ export const Route = createFileRoute('/api/stock/$sku')({
 | `publicHandler` | A server function that answers anyone. Nothing staff-only belongs here                       |
 | `publicRoute`   | An endpoint that answers anyone, such as a webhook. Check its signature before anything else |
 
+`apiRoute` also runs a write sent with an `Idempotency-Key` once with `{ idempotency: {} }`
+([Idempotent requests](#idempotent-requests)). For people who are not teammates, build your own
+door behind `publicRoute` ([Building your own door](#building-your-own-door)).
+
 Each checks who is asking before your code runs, hands it the person, stops when the browser goes
 away, and shows the page the message of an error you throw. A new Spool's `bun run lint` refuses a
 server function or endpoint that goes without one.
+
+## Building your own door
+
+Spools has no built-in door for people who are not teammates (installation crews, clients,
+vendors). Your app builds its own endpoints for them behind `publicRoute`, from small pieces in
+`@swirls/spools/extensions`, and decides itself who may do what. Nothing a teammate's request
+gets (role access, record scopes, the access list) applies to such an endpoint: inside it your
+code runs with nobody said, so everything it may reach, and everything it hands back, is yours to
+check. Do the checks in this order, each before anything costs more:
+
+1. **Origins.** Answer browsers only from your front end's origins (CORS is yours), and name
+   those origins for the token check below.
+2. **The caller's address**, limited before anything else is looked at: `callerAddress(headers)`
+   reads `X-Forwarded-For` as far as `TRUST_PROXY` (1 to 10 proxies) says, and is `null` when the
+   address can't be known (`TRUST_PROXY` unset or mistyped). Never count a limit under `null` or
+   any one shared value: it would be one counter for every caller. Skip the address limit and
+   say so in production (and limit at the platform in front, a WAF or the host's firewall), or
+   refuse. `peekLimit(bucket, key, limit)` says how long a key must wait without counting a hit,
+   so an over-limit address is refused before any work.
+3. **The token.** `bearerToken(headers)`, then `verifyToken(token, { authorizedParties })`: the
+   user id it was issued to, by the auth adapter's own check (with `clerk()`, locally against
+   keys it holds, and offline with `CLERK_JWT_KEY`), or null. Name your front end's origins:
+   with none, only a developer's or a test's server takes any token, so a teammate's token from
+   the CRM itself never opens your door. `devAuth({ outsiders: [{ id, name, email, token }] })`
+   hands out tokens in development.
+4. **A limit per user**: `hitLimit(bucket, userId, { max, windowMs })`, `peekLimit` to look
+   without counting, and `consumeLimit` for a quota counted in amounts (uploads, megabytes). Your buckets are counted apart from the
+   framework's (as `app:<bucket>`).
+5. **Who they are in your records**: a record of an object of yours whose field holds their user
+   id, read with `asSystem`. Make that field `readonly` (written only by your code, with
+   `writeKeptFields`), so no teammate's form, import or the assistant can point a record at
+   someone else.
+6. **An explicit field allowlist**, both ways: write only the fields you name, and answer only
+   the fields you name. Never hand a record back as `listRecords` gives it.
+7. **Ownership**: every record id the caller sends (in the path or the body, a relation's
+   included) must be one they may reach by your rules. Answer one that isn't exactly as one that
+   doesn't exist.
+8. **Idempotency** for writes an offline front end retries: `idempotent(request, { caller:
+   verifiedCaller('crew', userId) }, work)`. `idempotent` takes only a caller `verifiedCaller`
+   made from ids you have verified, never anything the request says.
+
+```ts
+// src/routes/api/crew/notes.ts: crew members leave notes on the jobs they look after.
+import { createFileRoute } from '@tanstack/react-router'
+
+import {
+  asSystem,
+  bearerToken,
+  callerAddress,
+  createRecord,
+  hitLimit,
+  idempotent,
+  listRecords,
+  peekLimit,
+  verifiedCaller,
+  verifyToken,
+} from '@swirls/spools/extensions'
+import { publicRoute } from '@swirls/spools/handlers'
+
+const ORIGINS = (process.env.CREW_APP_ORIGINS ?? '').split(',')
+const minute = (max: number) => ({ max, windowMs: 60_000 })
+const answer = (error: string, status: number) => Response.json({ error }, { status })
+
+if (process.env.NODE_ENV === 'production' && !process.env.TRUST_PROXY) {
+  console.warn('[crew] TRUST_PROXY is unset: callers are not limited by address here')
+}
+
+export const Route = createFileRoute('/api/crew/notes')({
+  server: {
+    handlers: {
+      POST: publicRoute('crew.notes', async (request) => {
+        // Null when the address can't be known: that limit is then skipped, never shared.
+        const address = await callerAddress(request.headers)
+        if (address !== null) {
+          if ((await peekLimit('crew:address', address, minute(60))) > 0)
+            return answer('rate_limited', 429)
+          await hitLimit('crew:address', address, minute(60))
+        }
+
+        const token = bearerToken(request.headers)
+        const userId = token && (await verifyToken(token, { authorizedParties: ORIGINS }))
+        if (!userId) return answer('unauthorized', 401)
+        if (!(await hitLimit('crew:user', userId, minute(120))).allowed)
+          return answer('rate_limited', 429)
+
+        // Who they are: the crew record whose readonly `login` is their user id.
+        const [crew] = await asSystem(() =>
+          listRecords({ objectKey: 'crews', where: { login: userId, active: true }, limit: 2 }),
+        )
+        if (!crew) return answer('forbidden', 403)
+
+        return idempotent(
+          request,
+          { caller: verifiedCaller('crew', userId) },
+          async (_request, body) => {
+            const sent = JSON.parse(body) as { job?: unknown; text?: unknown }
+            const job = await asSystem(() =>
+              listRecords({
+                objectKey: 'jobs',
+                where: { id: String(sent.job), crew: crew.id },
+                limit: 1,
+              }),
+            )
+            if (job.length === 0) return answer('not_found', 404)
+
+            const note = await asSystem(() =>
+              createRecord(
+                'jobNotes',
+                { text: String(sent.text), jobId: String(sent.job), crewId: crew.id },
+                null,
+              ),
+            )
+            return Response.json({ id: note.id, text: note.text }, { status: 201 })
+          },
+        )
+      }),
+    },
+  },
+})
+```
+
+Other pieces your door may want: `changedSinceAs(keys, token, mayRead)` tells a live front end
+what changed among the keys your own check lets the caller know of; `sealText`/`openText` keep a
+secret of theirs sealed for its record ([Adapters](adapters.md#your-apps-own-secrets)); file
+uploads go through the generic `startUpload`/`finishUpload` of `@swirls/spools/server/files`
+with the declared content type ([Files](files.md)).
+
+### Idempotent requests
+
+A write (anything but `GET` and `HEAD`) sent with an `Idempotency-Key` header (8 to 128 letters,
+digits, `-` or `_`) runs once per caller, endpoint and key, with `idempotent(request, { caller,
+keepFor?, bodyLimit? }, work)` in your own endpoint, or `apiRoute(name, answer, { idempotency:
+{} })` for teammates (whose caller is their user id). The endpoint is the method, path and query
+(`?draft=1` and `?draft=0` are two requests). `work` is handed a request that carries the body
+again, and the body as text; the body is read first, up to `bodyLimit` bytes (1 MB unless it
+says; larger is 413 `too_large`).
+
+- **The caller** is made with `verifiedCaller(namespace, ...verifiedIds)` from identities you
+  have verified (a user id from `verifyToken`, a record of yours found for it), never anything
+  the request says of itself, or one caller could replay another's answers. It refuses an empty
+  part, or one holding `:` or a space, and its type (`VerifiedCaller`) is the only one
+  `idempotent` takes; a string shaped otherwise is refused at runtime too. Your callers are kept
+  apart from the framework's (`app:<caller>`; teammates are `staff:<id>`).
+- A key changes nothing about what your code reaches: it runs exactly as it would without one.
+- The first answer below 500 is kept and given again to every repeat, with
+  `Idempotent-Replayed: true`: same status, and, when the Spool has a [vault](adapters.md), the
+  same body and type.
+- With a vault, every answer that isn't a stream is kept, however busy the server is: one built
+  in memory (`Response.json`, a string, bytes, a blob) or one that declares its
+  `Content-Length`, read whole up to 256 KB with no clock to lose to. Not kept: a body larger
+  than 256 KB, an event stream (`text/event-stream`), one sent `Transfer-Encoding: chunked`, and
+  a body your code makes as it goes (a `ReadableStream`) that declares no length. Give such a
+  body a `Content-Length` to have it kept.
+- Without a vault no answer's body is kept, nor one of those: a repeat is the first answer's
+  status with `Idempotent-Body: withheld`, `Content-Type: application/json` and the body
+  `{ "replayed": true, "body": "withheld" }` (none for 204, 205 and 304), and
+  `Idempotent-Body-SHA256` (the hex SHA-256 of the body it had) when it was read whole. An
+  answer is never kept in the clear. **What a front end does with one:** take the status as the
+  outcome of its write (it was made, once), and read what it needs back; never parse the
+  withheld body as the first answer.
+- Once your code has answered, nothing fails the request: keeping the answer is tried again
+  if the database stumbles, and an answer that can't be kept is logged and still sent. Only
+  if the database refuses every try is the key left to go stale, when a repeat would run again.
+- The same key with another body is 409 `key_reused`.
+- A copy that arrives while the first is still running is 409 `in_progress` with
+  `Retry-After: 2`, on this server or any other.
+- A request that fails (500 or worse, a throw, the caller going away) lets its key go, so a
+  retry runs. A running request renews its claim every ten seconds, however long it takes; a
+  claim left by a server that stopped counts as gone a minute after it was last renewed. Only the
+  request holding a claim renews it, answers it or lets it go.
+- Answers are kept a week (`keepFor`), sealed by the vault for their own row and caller, so one
+  moved to another row opens for nobody. Expired answers are swept as the caller sends more.
+
+The claim is an insert into `idempotent_requests`, whose unique index lets one copy in, and
+taking over a stale claim is one conditional update. So it holds across servers on Postgres and
+on PGlite, and nothing is read and then written.
+
+### Rate limits
+
+`hitLimit(bucket, key, { max, windowMs })` counts one for `key` when it is under the limit, in a
+sliding window, and answers `{ allowed: true }` or `{ allowed: false, retryAfter }` (seconds).
+`peekLimit(bucket, key, { max, windowMs })` says how many seconds `key` must wait (0: now) and
+counts nothing.
+`consumeLimit(bucket, key, amount, { max, windowMs })` is a quota counted in amounts in a fixed
+window (a day from midnight UTC, a minute on the minute), taken whole or not at all. Both count
+on the Spool's `RateLimiter`: in this server's memory unless `defineSpool` says
+`rateLimits: storeRateLimits()`, which counts in the database, the same on every instance
+([Adapters](adapters.md#rate-limits)). A bucket or key is 1 to 200 characters, and an amount,
+`max` or `windowMs` that isn't a whole number above 0 is refused.
 
 ## Theme the CRM
 

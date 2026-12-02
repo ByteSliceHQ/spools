@@ -15,7 +15,13 @@ import type { OpenedFile, UploadTarget } from '../../../server/runtime/files'
 type Call<A> = Effect.Effect<A, FilesError>
 
 /** What an upload's bytes must be, as the browser described them before sending any. */
-export type Expected = { readonly sizeBytes: number /** In hex. */; readonly sha256: string }
+export type Expected = {
+  readonly sizeBytes: number
+  /** In hex. */
+  readonly sha256: string
+  /** The type the uploader declared, if any. */
+  readonly contentType?: string | undefined
+}
 
 export type Blobs = {
   /** What the environment switches on, for the boot report. */

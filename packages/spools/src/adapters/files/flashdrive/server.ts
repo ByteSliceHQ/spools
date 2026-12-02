@@ -16,6 +16,7 @@ import {
   once,
   StoreDeletion,
   StoreDocument,
+  StoreDocumentSize,
   StoreEnsured,
   StoreFile,
   StoreFolder,
@@ -446,7 +447,25 @@ const layer = Layer.effect(
           return { state: 'refused' as const, error }
         }
 
-        return { state: 'kept' as const, fileId }
+        // How large what it kept is: the CRM refuses a file larger than the upload said. An
+        // accepted upload is stored with its size (`source_bytes` on the document), so a failed
+        // read is the store's bad moment, not a store that can't say: the upload stays open and
+        // can be finished again (asking `/complete` again is safe, by its idempotency key).
+        // Only a document that answers with no size is `null`: the store can't say.
+        const kept = yield* api
+          .request(`${yield* api.base}/documents/${fileId}`, StoreDocumentSize)
+          .pipe(
+            Effect.mapError(
+              () =>
+                new FilesError({
+                  message:
+                    "The file store kept the file but couldn't say how large it is yet. Try finishing again.",
+                  code: 'upload_size_unavailable',
+                }),
+            ),
+          )
+
+        return { state: 'kept' as const, fileId, sizeBytes: kept.source_bytes ?? null }
       }),
     })
   }),

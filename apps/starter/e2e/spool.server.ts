@@ -9,6 +9,7 @@ import { flashdrive } from '@swirls/spools/files/flashdrive'
 import { aes } from '@swirls/spools/vault/aes'
 import { cipherstash } from '@swirls/spools/vault/cipherstash'
 
+import { approvals } from '../../../examples/modules/approvals/approvals.server'
 import crm from '../crm.config.json' with { type: 'json' }
 import contract from '../prisma/schema.json' with { type: 'json' }
 import { stubAgents } from './assistant-stub'
@@ -57,12 +58,17 @@ const session: typeof dev.session = async (request) => {
  * makes their tables itself. Without it (`bun run demo`, `bun run dev:e2e`)
  * the config is the starter's, as its database and its Prisma contract are.
  * With `E2E_SCOPES=1` record scopes are laid over whichever of the two it is
- * (e2e/scoped.ts).
+ * (e2e/scoped.ts). With `E2E_MODULES=1` the Spool uses the example Approvals
+ * module (examples/modules/approvals), set to approve deals: its browser half
+ * is in every build (e2e/spool.ui.ts), and shows only where its objects are.
  */
 const base = process.env['E2E_TAGS'] === 'on' ? withTags(crm) : crm
+const MODULES = process.env['E2E_MODULES'] === '1'
+const withModules = MODULES ? { ...base, modules: { approvals: { object: 'deals' } } } : base
 
 export default defineSpool({
-  crm: SCOPED ? scoped(base) : base,
+  crm: SCOPED ? scoped(withModules) : withModules,
+  modules: MODULES ? [approvals] : [],
   extensions,
   database: databaseUrl(process.env) ? prisma({ contract }) : pglite(),
   files: flashdrive(),

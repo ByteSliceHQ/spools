@@ -29,6 +29,7 @@ export const crmLayout = {
       guides: session.guides,
       scopes: session.scopes,
       roles: session.roles,
+      access: session.access,
     }
   },
   head: ({ match }: { match: { context: { config: PublicCrmConfig | null } } }) => ({
@@ -38,7 +39,7 @@ export const crmLayout = {
 }
 
 function CrmLayout(): ReactNode {
-  const { user, config, users, favorites, dueTasks, guides, scopes, roles } =
+  const { user, config, users, favorites, dueTasks, guides, scopes, roles, access } =
     route.useRouteContext()
 
   const { SignOut } = useAuth()
@@ -56,12 +57,16 @@ function CrmLayout(): ReactNode {
         guides,
         scopes,
         roles,
+        access,
       })
     }
-  }, [user, config, users, favorites, dueTasks, guides, scopes, roles])
+  }, [user, config, users, favorites, dueTasks, guides, scopes, roles, access])
 
   // Which edit controls this person is shown. The server decides what they can do.
-  const reach = useMemo(() => pageReach(scopes, config ?? { objects: {} }), [scopes, config])
+  const reach = useMemo(
+    () => pageReach(scopes, config ?? { objects: {} }, access, config?.objects),
+    [scopes, config, access],
+  )
 
   if (!user || !config) {
     return (
@@ -94,6 +99,7 @@ function CrmLayout(): ReactNode {
         guides={guides}
         scopes={scopes}
         roles={roles}
+        access={access}
       >
         <CrmUsersContext value={users}>
           <Outlet />

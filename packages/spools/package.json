@@ -34,6 +34,7 @@
   "exports": {
     ".": "./src/index.ts",
     "./extensions": "./src/extensions.ts",
+    "./module": "./src/module.ts",
     "./handlers": "./src/server/handlers.ts",
     "./adapter": "./src/adapter.ts",
     "./server": "./src/server/entry.ts",
@@ -58,6 +59,7 @@
     "./email/*": "./src/adapters/email/*/server.ts",
     "./vault/*": "./src/adapters/vault/*/server.ts",
     "./agents/*": "./src/adapters/agents/*/server.ts",
+    "./rate-limits/*": "./src/adapters/rate-limits/*/server.ts",
     "./package.json": "./package.json"
   },
   "publishConfig": {

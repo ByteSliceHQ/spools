@@ -7,9 +7,10 @@ import { OPEN_PIPELINE_LIMIT, ownerFields, winRate } from '../crm/home'
 import { fieldLabel } from '../crm/naming'
 import { hiddenObjects, roleHome } from '../crm/roles'
 import { ObjectIcon } from '../crm/ui/icons'
-import { Button, Count, cx, dotColor, IconButton, relativeTime } from '../crm/ui/kit'
+import { Button, Count, cx, dotColor, IconButton, RelativeTime } from '../crm/ui/kit'
 import { NewRecordDialog } from '../crm/ui/new-record-dialog'
 import { objectIndex, TopBar } from '../crm/ui/shell'
+import { HomePanels } from '../crm/ui/slots'
 import { useCrmConfig } from '../crm/ui/use-crm'
 import { TaskDialog, TaskRow } from '../crm/ui/workspace'
 import { useWriteReach } from '../crm/ui/write-reach'
@@ -156,7 +157,7 @@ export function Home(): ReactNode {
   const { counts, activities, tasks, pipeline } = route.useLoaderData()
   const config = useCrmConfig()
   const navigate = useNavigate()
-  const { user, roles } = useRouteContext({ from: '/_crm' })
+  const { user, roles, access } = useRouteContext({ from: '/_crm' })
   const [prompt, setPrompt] = useState('')
   const [addingTask, setAddingTask] = useState(false)
   const [creating, setCreating] = useState(false)
@@ -167,7 +168,7 @@ export function Home(): ReactNode {
   // What this person's roles make of Home: whether the New button is theirs, and which owner field they fill.
   const mine = roleHome(config, roles?.held ?? [])
   // The tiles follow the sidebar: what this person's roles leave out of one is left out of the other.
-  const hidden = hiddenObjects(config, roles?.held ?? [])
+  const hidden = [...hiddenObjects(config, roles?.held ?? []), ...(access?.hidden ?? [])]
   const shown = Object.entries(config.objects).filter(([key]) => !hidden.includes(key))
   const selling = config.home?.pipeline
 
@@ -263,6 +264,8 @@ export function Home(): ReactNode {
             </div>
           )}
 
+          <HomePanels config={config} hidden={hidden} />
+
           <section className="mt-8" data-guide="home-tasks">
             <header className="mb-1 flex h-7 items-center gap-1.5">
               <h2 className="text-c-fg2 font-medium">Tasks</h2>
@@ -311,7 +314,7 @@ export function Home(): ReactNode {
                     <span className="font-medium">{a.actor ?? 'System'}</span>{' '}
                     <span className="text-c-fg2">{a.summary}</span>
                   </span>
-                  <time className="text-c-fg3 shrink-0 text-xs">{relativeTime(a.createdAt)}</time>
+                  <RelativeTime className="text-c-fg3 shrink-0 text-xs" value={a.createdAt} />
                 </Link>
               ))}
             </div>

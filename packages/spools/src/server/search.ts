@@ -13,6 +13,7 @@ import {
   snippet,
   terms,
 } from '../crm/search'
+import { hiddenObjects, mustSee, outsideHidden, seen } from './object-access'
 import { type CrmRecord, matchingText, relatedField, searchableFields, valueText } from './records'
 import { CurrentAccess } from './runtime/access'
 import { scopesOn } from './scopes'
@@ -91,6 +92,7 @@ const indexObject = Effect.fn('search.indexObject')(function* (
   const own = summary.flatMap((k) => (obj.fields[k]?.type === 'relation' ? [`${k}Id`] : [k]))
   const store = yield* Store
   const table = objectTable(objectKey)
+  const hidden = yield* hiddenObjects
 
   const [rows, total] = yield* Effect.all(
     [
@@ -99,7 +101,10 @@ const indexObject = Effect.fn('search.indexObject')(function* (
         include: Object.fromEntries(
           summary.flatMap((key) => {
             const field = obj.fields[key]
-            return field?.type === 'relation' ? [[key, [getObject(field.to).titleField]]] : []
+            // A related record kept from whoever asks lends no title to the summary.
+            return field?.type === 'relation' && !hidden.includes(field.to)
+              ? [[key, [getObject(field.to).titleField]]]
+              : []
           }),
         ),
         filter: since && gt('updatedAt', since),
@@ -137,7 +142,10 @@ const indexObject = Effect.fn('search.indexObject')(function* (
 export const quickIndex = Effect.fn('search.quickIndex')(function* (since?: Date, userId?: string) {
   // A moment earlier than the read: a change that lands while it runs is picked up next time.
   const at = new Date(Date.now() - 2000).toISOString()
-  const keys = Object.keys(crmConfig().objects)
+  // Objects kept from whoever asks are not in their index, nor are notes on their records.
+  const visible = yield* seen
+  const keys = Object.keys(crmConfig().objects).filter(visible)
+  const outside = yield* outsideHidden()
   const store = yield* Store
 
   const [objects, notes, noteCount, saved] = yield* Effect.all(
@@ -149,11 +157,14 @@ export const quickIndex = Effect.fn('search.quickIndex')(function* (since?: Date
       ),
       store.find(Note, {
         select: ['id', 'title', 'objectKey', 'recordId'],
-        filter: since && gt('updatedAt', since),
+        filter:
+          since && outside
+            ? and(gt('updatedAt', since), outside)
+            : ((since && gt('updatedAt', since)) ?? outside),
         order: [desc('updatedAt')],
         limit: INDEX_LIMIT,
       }),
-      store.count(Note),
+      outside ? store.count(Note, { filter: outside }) : store.count(Note),
       store.find(SavedView, { where: { key: null }, limit: 500 }),
     ],
     { concurrency: 'unbounded' },
@@ -166,7 +177,10 @@ export const quickIndex = Effect.fn('search.quickIndex')(function* (since?: Date
     at,
     views: saved
       .filter(
-        (v) => Object.hasOwn(crmConfig().objects, v.objectKey) && mine(v.settings, v.createdBy),
+        (v) =>
+          Object.hasOwn(crmConfig().objects, v.objectKey) &&
+          visible(v.objectKey) &&
+          mine(v.settings, v.createdBy),
       )
       .map((v) => ({ id: v.id, label: v.label, objectKey: v.objectKey })),
     objects: Object.fromEntries(objects),
@@ -265,12 +279,17 @@ export const deepSearch = Effect.fn('search.deepSearch')(function* (q: string) {
   }
 
   const store = yield* Store
+  const visible = yield* seen
 
-  const [recordGroups, notes, activities, tasks] = yield* Effect.all(
+  const [recordGroups, found, contacts, todo] = yield* Effect.all(
     [
-      Effect.forEach(Object.keys(crmConfig().objects), (key) => searchRecords(key, search), {
-        concurrency: 'unbounded',
-      }),
+      Effect.forEach(
+        Object.keys(crmConfig().objects).filter(visible),
+        (key) => searchRecords(key, search),
+        {
+          concurrency: 'unbounded',
+        },
+      ),
       store.find(Note, {
         select: ['id', 'title', 'body', 'objectKey', 'recordId', 'updatedAt'],
         filter: searchText(search),
@@ -304,6 +323,10 @@ export const deepSearch = Effect.fn('search.deepSearch')(function* (q: string) {
     { concurrency: 'unbounded' },
   )
 
+  // What hangs off a record kept from whoever asks is not found either.
+  const notes = found.filter((n) => visible(n.objectKey))
+  const activities = contacts.filter((a) => visible(a.objectKey))
+  const tasks = todo.filter((t) => visible(t.objectKey))
   const titles = yield* recordTitles([...notes, ...activities, ...tasks])
 
   const on = (ref: { objectKey: string | null; recordId: string | null }) => ({
@@ -379,6 +402,7 @@ export const suggestValues = Effect.fn('search.suggestValues')(function* (
   objectKey: string,
   q: string,
 ) {
+  yield* mustSee(objectKey)
   const obj = getObject(objectKey)
   const typed = fold(q.trim())
 

@@ -162,12 +162,21 @@ export function s3Blobs(options: S3Options = {}): Blobs {
   return {
     features: [feature],
     problems: Effect.map(settings, (s) => s.problems),
-    target: (key) =>
-      Effect.map(signed(key, { method: 'PUT', expiresIn: UPLOAD_SECONDS }), (url) => ({
-        transport: 'direct',
-        url,
-        headers: { 'content-type': 'application/octet-stream' },
-      })),
+    // A declared type is what the browser is told to send. Bun signs only the host of a
+    // presigned URL, so the bucket does not refuse a PUT of another type (docs/files.md).
+    target: (key, expected) =>
+      Effect.map(
+        signed(key, {
+          method: 'PUT',
+          expiresIn: UPLOAD_SECONDS,
+          type: expected.contentType,
+        }),
+        (url) => ({
+          transport: 'direct',
+          url,
+          headers: { 'content-type': expected.contentType ?? 'application/octet-stream' },
+        }),
+      ),
     stat: (key) =>
       call('stat', key, (bucket) => bucket.stat(key)).pipe(
         Effect.map((found): { sizeBytes: number } | null => ({ sizeBytes: found.size })),

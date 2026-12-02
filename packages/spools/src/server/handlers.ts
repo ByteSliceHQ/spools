@@ -2,7 +2,7 @@ import type { Duration } from 'effect'
 
 import * as boundary from './runtime/boundary'
 import type { RouteInput } from './runtime/boundary'
-import { fromHook, type Unauthorized } from './runtime/errors'
+import { fromHook } from './runtime/errors'
 import type { CrmUser } from './users'
 
 /**
@@ -41,11 +41,11 @@ export const publicHandler = <I, A>(
   answer: (input: { data: I }) => A | PromiseLike<A>,
 ) => boundary.publicHandler(name, (input: { data: I }) => fromHook(name, () => answer(input)))
 
-/** An endpoint for signed-in teammates. */
+/** An endpoint for signed-in teammates. With `idempotency`, a write sent with an `Idempotency-Key` runs once. */
 export const apiRoute = <P>(
   name: string,
   answer: (input: RouteInput<P>) => Response | PromiseLike<Response>,
-  options?: { signedOut?: (error: Unauthorized) => Response },
+  options?: Parameters<typeof boundary.apiRoute>[2],
 ) => boundary.apiRoute(name, (input: RouteInput<P>) => fromHook(name, () => answer(input)), options)
 
 /**

@@ -14,7 +14,7 @@ import {
   tagSnippets,
   type TagStatus,
 } from '../crm/marketing'
-import { Button, cx, inputClass, relativeTime } from '../crm/ui/kit'
+import { Button, cx, inputClass, RelativeTime } from '../crm/ui/kit'
 import { TopBar } from '../crm/ui/shell'
 import { useWriteReach } from '../crm/ui/write-reach'
 import {
@@ -204,7 +204,13 @@ function Website({ data, tags }: { data: Data; tags: TagRow[] }) {
             {site.website}
           </a>
           <p className="text-c-fg3 text-[12px]">
-            {site.scannedAt ? `Checked ${relativeTime(site.scannedAt)}` : 'Not checked yet'}
+            {site.scannedAt ? (
+              <>
+                Checked <RelativeTime value={site.scannedAt} />
+              </>
+            ) : (
+              'Not checked yet'
+            )}
           </p>
         </div>
         {canChange && (
@@ -282,11 +288,15 @@ function Website({ data, tags }: { data: Data; tags: TagRow[] }) {
               </Button>
             )}
             <span className="text-c-fg3 text-[12px]">
-              {!engine
-                ? 'Needs the agent engine: set SWIRLS_PROJECT_ID'
-                : site.profiledAt
-                  ? `Read ${relativeTime(site.profiledAt)}`
-                  : ''}
+              {!engine ? (
+                'Needs the agent engine: set SWIRLS_PROJECT_ID'
+              ) : site.profiledAt ? (
+                <>
+                  Read <RelativeTime value={site.profiledAt} />
+                </>
+              ) : (
+                ''
+              )}
             </span>
           </div>
         </div>
@@ -440,11 +450,18 @@ function PostCard({
           {POST_WORDS[post.status]}
         </span>
         <span className="text-c-fg3 text-[12px]">
-          {post.status === 'scheduled' && post.scheduledAt
-            ? `for ${new Date(post.scheduledAt).toLocaleString()}`
-            : post.status === 'published' && post.publishedAt
-              ? relativeTime(post.publishedAt)
-              : `written ${relativeTime(post.createdAt)}${post.createdByName ? ` by ${post.createdByName}` : ''}`}
+          {post.status === 'scheduled' && post.scheduledAt ? (
+            <>
+              for <RelativeTime value={post.scheduledAt} />
+            </>
+          ) : post.status === 'published' && post.publishedAt ? (
+            <RelativeTime value={post.publishedAt} />
+          ) : (
+            <>
+              written <RelativeTime value={post.createdAt} />
+              {post.createdByName ? ` by ${post.createdByName}` : ''}
+            </>
+          )}
         </span>
         {post.externalUrl && (
           <a
@@ -651,7 +668,7 @@ function AdAccount({ label, network, rows }: { label: string; network: string; r
         <span className="text-c-fg3 text-[12px]">{network}</span>
         {first && (
           <span className="text-c-fg3 ml-auto text-[12px]">
-            Last {first.periodDays} days, read {relativeTime(first.syncedAt)}
+            Last {first.periodDays} days, read <RelativeTime value={first.syncedAt} />
           </span>
         )}
       </h3>

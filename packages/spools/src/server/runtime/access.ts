@@ -40,6 +40,34 @@ export const CurrentRecord = Context.Reference<BoundRecord | null>('spools/acces
 })
 
 /**
+ * What a person may not do, object by object (role access, docs/roles.md#access):
+ * the objects they never reach (`hidden`: their records are "not found") and
+ * the ones they only read (src/crm/roles.ts `objectAccess`). Null when nothing
+ * is kept from them. Enforced by src/server/object-access.ts; defined here, with
+ * the rest of what a program is running for, so it is carried into the app's
+ * code the same way.
+ */
+export type ObjectAccess = {
+  readonly hidden: readonly string[]
+  readonly readOnly: readonly string[]
+}
+
+/** What the program running may not reach, object by object. Null: nothing is kept from it. */
+export const CurrentObjectAccess = Context.Reference<ObjectAccess | null>('spools/object-access', {
+  defaultValue: () => null,
+})
+
+/**
+ * Whether the program running is the server's own work, said out loud with
+ * `asSystem` (either form): what alone may delete a record a `lock` or a
+ * `parentLock` holds (src/server/records.ts). A grant, a cron job or code with
+ * nobody signed in is not, unless it says `asSystem`.
+ */
+export const SystemWork = Context.Reference<boolean>('spools/access/system-work', {
+  defaultValue: () => false,
+})
+
+/**
  * An app's own code (a hook, a handler, a run target) is plain promises: it
  * calls back in through `@swirls/spools/extensions`, which starts a new program
  * that knows nothing of the one that called the hook. So the access is carried
@@ -54,6 +82,10 @@ type Carried = {
   readonly access: ScopeAccess | null
   readonly person: string | null
   readonly record: BoundRecord | null
+  /** What the teammate the app's code was called for may not reach (role access). */
+  readonly objects?: ObjectAccess | null
+  /** Whether it was called from the server's own work (`SystemWork`). */
+  readonly system?: boolean
 }
 
 declare global {
@@ -72,17 +104,26 @@ export const carriedPerson = (): string | null => carrier().getStore()?.person ?
 /** The one record the app's code this is running in was called for under a grant, or null when it is bound to none. */
 export const carriedRecord = (): BoundRecord | null => carrier().getStore()?.record ?? null
 
+/** What the teammate the app's code this is running in was called for may not reach, or null. */
+export const carriedObjectAccess = (): ObjectAccess | null => carrier().getStore()?.objects ?? null
+
 /**
- * Calls the app's code with the caller's access, the person it is working for
- * and the record it is bound to, in reach of what it calls back into. Without
- * `person` or `record`, whoever and whatever was already carried still is.
+ * Calls the app's code with the caller's access, the person it is working for,
+ * the record it is bound to and the role access it is called for, in reach
+ * of what it calls back into. Without `person`, `record` or `objects`,
+ * whoever and whatever was already carried still is.
  */
 export const carrying = <A>(
   access: ScopeAccess | null,
   call: () => A,
   person: string | null = carriedPerson(),
   record: BoundRecord | null = carriedRecord(),
-): A => carrier().run({ access, person, record }, call)
+  objects: ObjectAccess | null = carriedObjectAccess(),
+  system: boolean = carriedSystemWork(),
+): A => carrier().run({ access, person, record, objects, system }, call)
+
+/** Whether the app's code this is running in was called from the server's own work. */
+export const carriedSystemWork = (): boolean => carrier().getStore()?.system ?? false
 
 /** The access of whoever called the app's code this is running in, or null. */
 export const carriedAccess = (): ScopeAccess | null => carrier().getStore()?.access ?? null

@@ -4,7 +4,7 @@ import { type ReactNode, useState } from 'react'
 
 import { requestedScopes } from '../crm/mailbox'
 import { useAuth } from '../crm/ui/auth'
-import { Button, cx, inputClass, relativeTime } from '../crm/ui/kit'
+import { Button, cx, inputClass, RelativeTime } from '../crm/ui/kit'
 import { Grant } from '../crm/ui/mailbox'
 import { TopBar } from '../crm/ui/shell'
 import { disconnectIntegrationFn, type listIntegrationsFn } from '../server/integrations.functions'
@@ -132,11 +132,15 @@ function MailboxCard({ mailbox, canConnect }: { mailbox: Mailbox; canConnect: bo
           )}
           {mailbox.canRead && (
             <p className="text-c-fg3 mt-2 text-[12px]">
-              {mailbox.syncing
-                ? 'Reading now…'
-                : mailbox.lastSyncedAt
-                  ? `Last read ${relativeTime(mailbox.lastSyncedAt)}`
-                  : 'Not read yet'}
+              {mailbox.syncing ? (
+                'Reading now…'
+              ) : mailbox.lastSyncedAt ? (
+                <>
+                  Last read <RelativeTime value={mailbox.lastSyncedAt} />
+                </>
+              ) : (
+                'Not read yet'
+              )}
             </p>
           )}
           {mailbox.lastError && (
@@ -191,7 +195,9 @@ function ConnectionCard({
                 <TriangleAlert className="size-3.5" /> Needs reconnecting
               </span>
             )}
-            <span className="text-c-fg3">since {relativeTime(connection.connectedAt)}</span>
+            <span className="text-c-fg3">
+              since <RelativeTime value={connection.connectedAt} />
+            </span>
           </p>
           {note && <p className="text-c-fg2 mt-1">{note}</p>}
           {connection.lastError && <p className="text-c-danger mt-1">{connection.lastError}</p>}
@@ -213,7 +219,7 @@ function ConnectionCard({
 
 /** A connection that belongs to the team or to one group of it: everyone sees it, and those who manage it can replace or remove it. */
 function SharedCard({ connection, reconnect }: { connection: Shared; reconnect: boolean }) {
-  const when = relativeTime(connection.connectedAt)
+  const when = <RelativeTime value={connection.connectedAt} />
   return (
     <li className="border-c-line bg-c-raised rounded-xl border p-4">
       <div className="flex items-start gap-3">
@@ -235,9 +241,13 @@ function SharedCard({ connection, reconnect }: { connection: Shared; reconnect: 
               </span>
             )}
             <span className="text-c-fg3">
-              {connection.connectedBy
-                ? `Connected by ${connection.connectedBy} ${when}`
-                : `Connected ${when}`}
+              {connection.connectedBy ? (
+                <>
+                  Connected by {connection.connectedBy} {when}
+                </>
+              ) : (
+                <>Connected {when}</>
+              )}
             </span>
           </p>
           {connection.lastError && <p className="text-c-danger mt-1">{connection.lastError}</p>}

@@ -1,5 +1,5 @@
 import { Check } from 'lucide-react'
-import { type ReactNode, type RefObject, useEffect, useRef } from 'react'
+import { type ReactNode, type RefObject, useEffect, useRef, useState } from 'react'
 
 /** Small UI primitives shared by the CRM screens. */
 
@@ -364,6 +364,48 @@ export function relativeTime(value: Date | string): string {
   }
 
   return 'just now'
+}
+
+/**
+ * A moment as the server and the browser's first render both write it, so a
+ * page hydrates without a mismatch: the day and time in UTC, "2026-12-01 09:30 UTC".
+ * Nothing in it depends on the clock or the locale.
+ */
+export const fixedTime = (value: Date | string): string =>
+  `${new Date(value).toISOString().slice(0, 16).replace('T', ' ')} UTC`
+
+/** Whether the component has mounted in the browser: false on the server and on the first render there. */
+function useMounted(): boolean {
+  const [mounted, setMounted] = useState(false)
+
+  useEffect(() => {
+    setMounted(true)
+  }, [])
+
+  return mounted
+}
+
+/**
+ * A moment as "3 minutes ago" (`relativeTime`), in a `<time dateTime>`.
+ * Relative words depend on the clock and the locale, which differ between the
+ * server that drew the page and the browser that takes it over, and React
+ * would rebuild the tree over the difference. So the server and the browser's
+ * first render write the fixed form (`fixedTime`), and the words take its
+ * place once the component has mounted, with the local time as the title.
+ */
+export function RelativeTime({ value, className }: { value: Date | string; className?: string }) {
+  const mounted = useMounted()
+  const at = new Date(value)
+
+  return (
+    <time
+      className={className}
+      dateTime={at.toISOString()}
+      title={mounted ? at.toLocaleString() : undefined}
+    >
+      {mounted ? relativeTime(at) : fixedTime(at)}
+    </time>
+  )
 }
 
 export const inputClass =
