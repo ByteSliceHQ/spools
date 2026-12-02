@@ -77,20 +77,28 @@ operator or value, and its × to remove it.
 
 ### Operators
 
-| Field type                                  | Operators                                                                                                                 |
-| ------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------- |
-| `text`, `longtext`, `email`, `phone`, `url` | contains, does not contain, is, is not, starts with, ends with, is empty, is not empty                                    |
-| `number`, `currency`                        | =, ≠, >, ≥, <, ≤, is between, is empty, is not empty                                                                      |
-| `date`, `datetime`, Created, Updated        | is, is before, is after, is between, in the last N days, in the next N days, more than N days ago, is empty, is not empty |
-| `select`, `relation`, `user`, Created by    | is any of, is none of, is empty, is not empty                                                                             |
-| `relations`                                 | has any of, has all of, has none of, is empty, is not empty                                                               |
-| `boolean`                                   | is yes, is no                                                                                                             |
+| Field type                                                  | Operators                                                                                                                 |
+| ----------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------- |
+| `text`, `longtext`, `email`, `phone`, `url`                 | contains, does not contain, is, is not, starts with, ends with, is empty, is not empty                                    |
+| `number`, `currency`                                        | =, ≠, >, ≥, <, ≤, is between, is empty, is not empty                                                                      |
+| `date`, `datetime`, Created, Updated                        | is, is before, is after, is between, in the last N days, in the next N days, more than N days ago, is empty, is not empty |
+| `datetime`, Created, Updated, Last activity, Last contacted | as well: in the last N minutes, more than N minutes ago                                                                   |
+| `select`, `relation`, `user`, Created by                    | is any of, is none of, is empty, is not empty                                                                             |
+| `relations`                                                 | has any of, has all of, has none of, is empty, is not empty                                                               |
+| `boolean`                                                   | is yes, is no                                                                                                             |
 
 "Is", "is before" and "is after" take a date or a period: today, yesterday,
 tomorrow, or this, last or next week, month, quarter or year. A period is kept
 as written and worked out each time the list loads, in the time zone set by
 [`app.timezone`](configuration.md#top-level), so a view of "closing this month"
 is always this month. Weeks start on Monday.
+
+The filters counted in days work in whole days of that time zone: "in the last 1 day" is
+today and yesterday. A field that holds a date and a time can also be asked to the minute,
+from the moment the list loads: _Last activity in the last 30 minutes_, _Created more than
+120 minutes ago_. Up to 525,600 minutes, which is a year. "In the last" has no upper end: a
+time still to come matches it too. A `date` field holds no time, so it has only the filters in
+days.
 
 Text is matched whatever its case. "Is not", "does not contain" and "is none
 of" include records where the field is empty. For a teammate field, **Me**
@@ -234,6 +242,7 @@ lists matches when any one list does.
 | `between`                                                          | number, currency, date, datetime | `[low, high]`                                                                                                                                 |
 | `on`, `before`, `after`                                            | date, datetime                   | `"YYYY-MM-DD"` or a period: `today`, `yesterday`, `tomorrow`, `thisWeek`, `lastWeek`, `nextWeek`, and the same for `Month`, `Quarter`, `Year` |
 | `inLast`, `inNext`, `olderThan`                                    | date, datetime                   | a number of days                                                                                                                              |
+| `newerThanMinutes`, `olderThanMinutes`                             | datetime                         | a number of minutes, up to 525600: in the last N minutes, more than N minutes ago                                                             |
 | `anyOf`, `allOf`, `noneOf`                                         | relations                        | a list of record ids (`allOf`: up to 10)                                                                                                      |
 | `in`, `notIn`                                                      | select, relation, user           | a list of option values, record ids or user ids (`"@me"` for the viewer)                                                                      |
 | `yes`, `no`                                                        | boolean                          | none                                                                                                                                          |

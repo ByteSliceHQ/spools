@@ -36,13 +36,17 @@ Every new Spool has an `AGENTS.md` that tells the agent where each kind of chang
 
 Most changes are a few lines in one of these places.
 
-| The request                                   | Where it goes                                                     |
-| --------------------------------------------- | ----------------------------------------------------------------- |
-| Track something, show it, or move it along    | `crm.config.json`: objects, fields, pipelines, views              |
-| Email people on a schedule                    | `campaigns` in `crm.config.json`                                  |
-| When something happens, do something          | `automations` in the config, or a hook in `src/app/extensions.ts` |
-| A page or an endpoint nobody else needs       | A file in `src/routes`                                            |
-| Use a different sign-in, database, or service | `src/spool.server.ts`                                             |
+| The request                                   | Where it goes                                                                                                               |
+| --------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------- |
+| Track something, show it, or move it along    | `crm.config.json`: objects, fields, pipelines, views                                                                        |
+| Never two of these, never changed once sent   | [Record rules](configuration.md#record-rules) in `crm.config.json`: `unique`, `lock`, `appendOnly`, `immutable`, `readonly` |
+| This role must not see that, or only read it  | `access` on a [role](roles.md#access) in `crm.config.json`                                                                  |
+| Email people on a schedule                    | `campaigns` in `crm.config.json`                                                                                            |
+| When something happens, do something          | `automations` in the config, or a hook in `src/app/extensions.ts`                                                           |
+| A page or an endpoint nobody else needs       | A file in `src/routes`                                                                                                      |
+| An endpoint for people who are not teammates  | A file in `src/routes/api` behind `publicRoute`, built as [your own door](extending.md#building-your-own-door)              |
+| A feature set to use in more than one Spool   | A [module](modules.md), listed in `src/spool.server.ts` and `src/spool.ui.ts`                                               |
+| Use a different sign-in, database, or service | `src/spool.server.ts`                                                                                                       |
 
 The framework is a package, so your agent never edits it and you never merge it.
 
@@ -57,13 +61,21 @@ what to change.
   `crm.config.schema.json` gives the agent the same checks as it types.
 - **Who is asking.** Lint refuses a server function or an endpoint that doesn't check the session
   first ([handlers](extending.md#pages-and-endpoints-of-your-own)).
+- **The rules.** A write that breaks a record rule is refused by the server whoever wrote the
+  code. Code reaches past a role's access or a record scope only by saying so with `asSystem`,
+  which is one word to look for in a review. `bun run db:rules` lists records that already break a `unique` rule before the
+  database is given it.
+- **The modules.** Two parts that define the same object, field, handler or route are refused
+  when the server starts and by `bun run crm:gen`, naming both. `bunx spools modules` lists the
+  route files a module still needs.
 - **Types.** Records, hooks and routes are typed from the config and the route tree.
 - **The browser bundle.** `bun run build` fails if Effect, which server code runs on, reached it.
 - **The keys.** A production server refuses to start without the keys for its sign-in and database,
   or with the development sign-in on.
 
-Spools comes with one access check for every request, row-level security on every table, tokens
-sealed before they are stored, and a time limit on every read from an outside service. Read
+Spools comes with one access check for every request, role access and record rules kept in the
+data layer, row-level security on every table, tokens sealed before they are stored, and a time
+limit on every read from an outside service. Read
 [Architecture](architecture.md) and [Security](security.md) for how.
 
 ## What to ask for
@@ -74,6 +86,8 @@ sealed before they are stored, and a time limit on every read from an outside se
 - "Import this CSV of our contacts. Keep the owner and the last contacted date."
 - "Add a page that shows stock levels from our warehouse API next to the open orders."
 - "Use Better Auth instead of Clerk, and keep files in our S3 bucket."
+- "Designers can read jobs but not change them, and never see the ledger."
+- "One open visit per person per job, and nothing changes on a closeout once it is submitted."
 
 ## Moving from another CRM
 

@@ -25,7 +25,7 @@ bun run db:push   # with DATABASE_URL set: apply the schema to that database
 | `scopes`           | no       | Keep groups of the business (branches, regions, teams) to their own records. See [Scopes](#scopes).                                                                                                                 |
 | `files`            | no       | The shared library on the Files page: `{ "label": "Company files", "folders": ["Templates"] }`. The library exists without it. See [Files](files.md#the-library).                                                   |
 | `home`             | no       | What Home shows each person beside its built-in sections: a button that adds a record, and their own pipeline. See [Home](#home).                                                                                   |
-| `roles`            | no       | What people do in the business, and so what Home and the sidebar show each of them. Set on the Team page by `access.admins`. See [Roles](roles.md).                                                                 |
+| `roles`            | no       | What people do in the business: what Home and the sidebar show each of them, and with `access`, which objects they may reach. Set on the Team page by `access.admins`. See [Roles](roles.md).                       |
 | `automations`      | no       | Run something when records change. See [Automations](#automations).                                                                                                                                                 |
 | `app.sendingHours` | no       | The hours a sequence's later emails may go out in, on the clock of `app.timezone`: `{ "from": "08:00", "to": "18:00" }`, weekdays only unless `"weekdaysOnly": false`. See [Campaigns](campaigns.md#sending-hours). |
 | `campaigns`        | no       | Durable email sequences. See [Campaigns](#campaigns).                                                                                                                                                               |
@@ -58,7 +58,8 @@ someone with no role reaches everything, as before roles.
 
 ## Scopes
 
-Without this key every allowed user reads and writes every record. With it, each record of
+Without this key, and without [role access](roles.md#access), every allowed user reads and
+writes every record. With it, each record of
 the objects you name belongs to one scope, and a person only sees and changes the scopes
 they hold.
 
@@ -146,11 +147,12 @@ database). `companies` becomes the `Company` model and the `companies` table.
 | `actions`              | no       | Buttons on the record page. See [Actions](#actions).                                                                                                                                                                                                                                                   |
 | `unique`               | no       | Sets of fields no two records may share, optionally among the records a condition picks out. See [Record rules](#record-rules).                                                                                                                                                                        |
 | `lock`                 | no       | `{ "when": <condition>, "except": [fields] }`: once a record meets the condition, nothing but the excepted fields changes. See [Record rules](#record-rules).                                                                                                                                          |
+| `parentLock`           | no       | `{ "on": <relation field>, "when": <condition> }`: once the record the relation points at meets the condition, records pointing at it are not added, changed or deleted. See [Record rules](#record-rules).                                                                                            |
 | `appendOnly`           | no       | `true`: records are added and deleted, never changed. See [Record rules](#record-rules).                                                                                                                                                                                                               |
 | `signals`              | no       | `{ "also": [relation fields] }`: a change to a record also refreshes the pages of the records these relations point at. See [Live updates](#live-updates).                                                                                                                                             |
 | `files`                | no       | Give each of this object's records a folder in the file store and a Files tab. `{ "folders": ["Drawings", "Proposal"] }` names folders made inside each record's folder; `"under": "<relation field>"` nests a record's folder inside the related record's. See [Files](files.md#a-folder-per-record). |
 
-Reserved object keys: `assistant`, `settings`, `new`, `tasks`, `notes`, `reports`, `workflows`, `integrations`, `files`, `api`, `crm`, `unsubscribe`. Every object also gets
+Reserved object keys: `assistant`, `settings`, `new`, `tasks`, `notes`, `reports`, `workflows`, `integrations`, `marketing`, `team`, `files`, `api`, `crm`, `unsubscribe`. An object also can't take the path of a page one of the Spool's [modules](modules.md#pages-and-endpoints) has. Every object also gets
 system fields `id`, `createdAt`, `updatedAt` and `createdBy`, which you can use in
 views but not redefine.
 
@@ -465,8 +467,11 @@ A list or board refreshes when any record of its object changes; a record page w
 record, its timeline, tasks or notes change. `signals.also` on an object names relation fields
 whose records hear of its changes too: with `"signals": { "also": ["job"] }` on visits, a job's
 page refreshes when one of its visits changes. The marks are kept in the `change_signals`
-table, and code of your own can read them with `changedSince(keys, token)` from
-`@swirls/spools/server/signals` (a key is an object key, or `<object>:<record id>`).
+table ([Database](database.md#change-signals)). Code of your own reads them with
+`changedSince(keys, token)` from `@swirls/spools/extensions`, which answers for whoever the
+code runs for, or `changedSinceAs(keys, token, mayRead)` with a check of your own for a caller
+who is not a teammate. A key is an object key, or `<object>:<record id>`, and a call takes up
+to ten.
 
 ## Views
 

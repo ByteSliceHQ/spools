@@ -82,4 +82,12 @@ records, run `bun run db:rules`. Make every `audit.note` field `readonly`. After
 to a role, to everyone without one or to the assistant, run `bunx spools timeline redact` once.
 Hooks and an `apiRoute`'s or a handler's own code now keep the role access of the teammate they
 run for: wrap what must reach further in `asSystem`. A rate limiter of your own implements
-`consume`. A Spool with no `modules` and none of the new keys behaves as before.
+`consume`. To show modules' panels and sidebar links, add `export const ui = defineSpoolUi({
+modules: [] })` to `src/spool.ui.ts` and put `<SpoolUiProvider ui={ui}>` around the document in
+`src/routes/__root.tsx` (both from `@swirls/spools/ui/slots`); without them the slots are empty.
+`modules` in `crm.config.json` is now the modules' settings: settings for a module
+`src/spool.server.ts` doesn't list are refused. A workflow of your own that reads a record's
+timeline through the tool API gets each line's `summary`, `body` and `actor` as
+`{ untrusted, text }`; copy the two lines about wrapped values from the starter's
+`swirls/assistant.swirls`. Otherwise a Spool with no `modules` and none of the new keys behaves
+as before. The whole list is in docs/upgrading.md.

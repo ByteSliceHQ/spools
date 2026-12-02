@@ -2,27 +2,28 @@
 
 Each deployment of a Spool serves one business. This page says who can do what in one, and
 what to know before putting customer data in it. A business whose groups (branches, regions,
-teams) must each see only their own records turns on [record scopes](#record-scopes). To report a vulnerability, see the
+teams) must each see only their own records turns on [record scopes](#record-scopes), and one
+whose roles must each reach only some kinds of record gives them [role access](#role-access). To report a vulnerability, see the
 [security policy](../SECURITY.md).
 
 ## Trust model
 
 These are the boundaries the code enforces:
 
-| Who                                       | Can do                                                                                                                 | Enforced by                                                                                                                                                |
-| ----------------------------------------- | ---------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Anyone                                    | See the sign-in page, unsubscribe with a valid signed link                                                             | The only public routes; the unsubscribe token is signed with `APP_SECRET`                                                                                  |
-| Signed-in person **not** on the allowlist | Nothing in the CRM                                                                                                     | The boundary checks a _verified_ email against `access` in `crm.config.json`. An auth adapter hands over an address only when its provider has verified it |
-| CRM user                                  | Read and write every record, run actions, use the assistant                                                            | Every CRM server function and API route goes through the boundary (`crmHandler`, `apiRoute`); lint refuses one that doesn't                                |
-| Swirls (workflows, assistant tools)       | Call `/api/swirls/tools/*`                                                                                             | Bearer `SWIRLS_APP_TOKEN` (32+ chars, constant-time compare). Fails closed when unset                                                                      |
-| An outside caller of your own door        | Call the endpoints you build behind `publicRoute`. See [Your own door](#your-own-door)                                 | Nothing of the framework's: your endpoint's own checks, in the order [Building your own door](extending.md#building-your-own-door) gives                   |
-| A cron job                                | Run one pass of the mailbox sync, the sequences or the scheduled posts, or keep the server warm, through `/api/cron/*` | Bearer `CRON_SECRET` (16+ chars, constant-time compare). Fails closed when unset                                                                           |
-| The email provider                        | Report bounces and complaints to `/api/webhooks/email`                                                                 | The email adapter checks the signature (Resend: Svix, with `RESEND_WEBHOOK_SECRET`). Refused when no secret is set                                         |
+| Who                                       | Can do                                                                                                                                       | Enforced by                                                                                                                                                |
+| ----------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Anyone                                    | See the sign-in page, unsubscribe with a valid signed link                                                                                   | The only public routes; the unsubscribe token is signed with `APP_SECRET`                                                                                  |
+| Signed-in person **not** on the allowlist | Nothing in the CRM                                                                                                                           | The boundary checks a _verified_ email against `access` in `crm.config.json`. An auth adapter hands over an address only when its provider has verified it |
+| CRM user                                  | Read and write every record, run actions, use the assistant, unless [role access](#role-access) or [record scopes](#record-scopes) narrow it | Every CRM server function and API route goes through the boundary (`crmHandler`, `apiRoute`); lint refuses one that doesn't                                |
+| Swirls (workflows, assistant tools)       | Call `/api/swirls/tools/*`                                                                                                                   | Bearer `SWIRLS_APP_TOKEN` (32+ chars, constant-time compare). Fails closed when unset                                                                      |
+| An outside caller of your own door        | Call the endpoints you build behind `publicRoute`. See [Your own door](#your-own-door)                                                       | Nothing of the framework's: your endpoint's own checks, in the order [Building your own door](extending.md#building-your-own-door) gives                   |
+| A cron job                                | Run one pass of the mailbox sync, the sequences or the scheduled posts, or keep the server warm, through `/api/cron/*`                       | Bearer `CRON_SECRET` (16+ chars, constant-time compare). Fails closed when unset                                                                           |
+| The email provider                        | Report bounces and complaints to `/api/webhooks/email`                                                                                       | The email adapter checks the signature (Resend: Svix, with `RESEND_WEBHOOK_SECRET`). Refused when no secret is set                                         |
 
 Without `scopes` in `crm.config.json`, and without [role access](#role-access), every allowed
 user has the same access: they read and write every record. With scopes, see
 [Record scopes](#record-scopes). Use separate deployments if you need the separation a database
-gives. Apart from scopes, the one narrower rule is who
+gives. Apart from scopes and role access, the one narrower rule is who
 may connect and disconnect an account shared with the team, when its provider says
 (`canManage`, below). It limits managing the connection, not using it.
 
@@ -529,9 +530,11 @@ code passes) and that it was a system removal.
   vendor's form. See [docs/marketing.md](marketing.md).
 - **Files.** The file store's keys stay on the server; a browser is only ever given a
   transfer URL for the one file it is sending, or a five-minute link to the one file it
-  is opening, after the CRM session is checked. Anyone who may use the CRM can open,
-  rename, move and delete any file, and anyone with access to the store can read all of
-  it: folders are not permission boundaries. With FlashDrive the key reaches every drive
+  is opening, after the CRM session is checked. Without record scopes or role access,
+  anyone who may use the CRM can open, rename, move and delete any file. With them, a
+  record's folder and what is under it is reached only by those who reach the record, and
+  the shared library and the team's own folders stay everyone's. Anyone with access to the
+  store itself can read all of it: its folders are not permission boundaries. With FlashDrive the key reaches every drive
   in its workspace. Files the server hands out itself are never run by the browser as a
   page of the CRM. See
   [docs/files.md](files.md).

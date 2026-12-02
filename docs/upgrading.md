@@ -51,30 +51,164 @@ back up first and nothing to delete.
 - New pages and endpoints are new route files. The changelog gives them to you to copy;
   until you do, the feature is off.
 
-## Record rules, role access and live updates (0.7)
+## Modules, record rules, role access and your own door (0.7)
 
-The update adds one system table, `change_signals`, and nothing else to the database of a
-config that uses none of the new keys: `bun run crm:gen`, then `bun run db:push`, or
-`bun run db:plan -- --name change-signals` and `bun run db:migrate`. PGlite adds it as it
-starts. Everything works as before until the config says otherwise.
+A Spool with no `modules` and none of the new config keys works as before, apart from what
+[changes without any new key](#what-changes-without-any-new-key). Everything else is off until
+the config or `src/spool.server.ts` says otherwise.
 
-- **Uniqueness rules** (`unique` on an object) are new unique indexes. Run `spools rules`
-  (`bun run db:rules`) after adding one and before migrating: Postgres refuses to make the index
-  over records that already break the rule. See [Database](database.md#uniqueness-rules).
-- **Code that relied on hand-written constraints** (a migration of your own adding a unique or
-  exclusion constraint, and code that read the database's refusal) can move to `unique` in the
-  config: the refusal becomes a `Conflict` with your message, on every store. Drop your own
-  constraint in the same migration, or keep it: PGlite and Prisma leave a constraint they
-  didn't make alone.
+### The database
+
+| Table or column       | When                                            | Holds                                                                                     |
+| --------------------- | ----------------------------------------------- | ----------------------------------------------------------------------------------------- |
+| `change_signals`      | Always                                          | A "last changed" mark for each object and record ([Database](database.md#change-signals)) |
+| `idempotent_requests` | Always                                          | Writes sent with an `Idempotency-Key` ([Extending](extending.md#idempotent-requests))     |
+| `activities.field`    | Always                                          | For a change line, the key of the field it changed. Empty on lines written before         |
+| `rate_limit_slots`    | Only with `rateLimits: storeRateLimits()`       | Rate limits counted in the database ([Adapters](adapters.md#rate-limits))                 |
+| `<module>_<table>`    | Only with a module that keeps tables of its own | A module's private tables ([Modules](modules.md#private-tables))                          |
+| A unique index        | Only for each `unique` rule in the config       | The rule, partial when it has `where` ([Database](database.md#uniqueness-rules))          |
+
+Nothing is renamed or dropped, so no plan needs to be told it may delete anything.
+
+```sh
+bun update @swirls/spools
+bun run crm:gen
+bun run db:push                                   # a database you push to
+bun run db:plan -- --name modules-and-rules       # or one you migrate:
+bun run db:migrate                                # commit the migration, then apply it
+bun run check
+```
+
+PGlite adds the tables and the column as the server starts.
+
+### What changes without any new key
+
+- **`modules` in `crm.config.json` is now the modules' settings.** Before, a key the config's
+  schema didn't know was ignored. Now settings under `modules.<name>` for a module that
+  `src/spool.server.ts` doesn't list are refused when the server starts and by
+  `bun run crm:gen`, and so are settings for a module that takes none. If your config has a
+  `modules` key of its own, rename it.
+- **The tool API wraps every timeline line.** The summary, body and author of each line that
+  `get` hands a workflow or the assistant are now `{ "untrusted": true, "text": "..." }`, not
+  a string, whoever wrote the line. A workflow of yours that reads a record's timeline reads
+  `.text`. Copy the two lines about wrapped values from the starter's
+  [`swirls/assistant.swirls`](../apps/starter/swirls/assistant.swirls) into your assistant's
+  instructions, then `swirls deploy`. See [Swirls](swirls.md#the-assistant).
+- **New scripts.** A new Spool has `"db:rules": "spools rules"` in `package.json`. Add it, or
+  run `bunx spools rules`.
+- **Fixes.** The Prisma adapter names each column of an included record once. Times on a
+  record's page are drawn the same on the server and in the browser. A search still loading
+  no longer replaces a filter chosen after it.
+
+### Modules
+
+Listing a module is three edits ([Use a module](modules.md#use-a-module)): `modules` in
+`src/spool.server.ts`, its settings in `crm.config.json`, and its browser half. A Spool made
+before this version has no place for the browser half yet. Add it once:
+
+```ts
+// src/spool.ui.ts
+import { defineSpoolUi } from '@swirls/spools/ui/slots'
+
+export const ui = defineSpoolUi({ modules: [] })
+```
+
+```tsx
+// src/routes/__root.tsx
+import { SpoolUiProvider } from '@swirls/spools/ui/slots'
+
+import { authClients, ui } from '../spool.ui'
+
+;<AuthClientProvider clients={authClients} id={brand?.auth}>
+  <SpoolUiProvider ui={ui}>
+    <html lang="en">...</html>
+  </SpoolUiProvider>
+</AuthClientProvider>
+```
+
+Without the provider nothing breaks: the slots are empty, so a module's panels and sidebar
+links are not shown, while its objects, hooks and tables still work. Then run
+`bunx spools modules`, which lists the route files your modules expect and exits 1 until each
+is there.
+
+### Record rules
+
+- **Uniqueness rules** (`unique` on an object) are unique indexes. Run `bun run db:rules`
+  (`spools rules`) after adding one and before `db:push` or `db:plan`: Postgres refuses to
+  make the index over records that already break the rule. See
+  [Database](database.md#uniqueness-rules).
+- **A clash is a `Conflict`**, with the rule's name and your message, on every store. Code
+  that relied on a constraint of your own (a migration adding a unique or exclusion
+  constraint, and code that read the database's refusal) can move to `unique` in the config.
+  Drop your own constraint in the same migration, or keep it: PGlite and Prisma leave a
+  constraint they didn't make alone.
 - **Hooks that guarded fields** (refusing a change to a field once written, keeping a field to
   the server, writing a correction trail) can become `immutable`, `lock`, `readonly` and `audit`
   ([Record rules](configuration.md#record-rules)). A `readonly` field is refused from a person's
-  write before your `before` hook runs; your hook, and code writing with `actor: null`, may
-  still set it.
-- **Role access** (`access` on a role, `access.default`) narrows what people reach. Without
-  either nobody's reach changes, and roles still only shape Home and the sidebar.
-- **Live updates** are off until `"live": { "seconds": 20 }` is in the config. Pages call one new
-  server function (`changedSinceFn`), which needs no route file.
+  write before your `before` hook runs. Your hook, and code writing with `actor: null`, may
+  still set it. An `audit.note` field must itself be `readonly`.
+- **A locked record is deleted only by the server's own work.** A person, the assistant and
+  code with nobody said are refused the delete of a record its `lock` holds, of a record its
+  parent locks (`parentLock`), and of a parent that locks others. Code that must remove one (an
+  erasure request, a submission made by mistake) does it inside `asSystem`, behind a check of
+  your own for who may ask. See [Security](security.md#locks-and-deleting).
+- **`beforeDelete`** is a new hook: throw in it to refuse a delete.
+
+### Role access
+
+`access` on a role, `access.default` and `assistant.deny` narrow what people and the
+assistant reach ([Roles](roles.md#access)). Without any of them nobody's reach changes, and
+roles still decide only what Home and the sidebar show. Once the config has one:
+
+- **Your own code runs with the role access of the teammate it runs for.** A hook, a handler,
+  a run target, a `crmHandler` or an `apiRoute` reads and writes through
+  `@swirls/spools/extensions` as that person: an object their roles deny is not found, and a
+  change to one they only read is refused. A hook that writes an object the person who caused
+  it is kept from (an office-only ledger line when a designer closes a job) now fails until
+  that write is inside `asSystem` ([Hooks and role access](extending.md#hooks-and-role-access)):
+
+  ```ts
+  import { asSystem, createRecord } from '@swirls/spools/extensions'
+
+  await asSystem(() => createRecord('ledger', { jobId: record.id, amount }, actor))
+  ```
+
+- **`asSystem` lifts role access as well as record scopes.** Code already inside it reaches
+  every object. Keep its uses few, and never hand what it read to someone it is kept from.
+- **Code with nobody behind it holds no role.** A cron route, a script, a `publicRoute` and
+  the config's automations are not narrowed, and `access.default` does not apply to them.
+- **Timeline lines stop naming records of a denied object.** A change to a relation that
+  leads to an object any role, `access.default` or `assistant.deny` keeps from someone is
+  written "updated Client", for everyone who reads the record. Lines written before are not
+  changed until you run `bunx spools timeline redact`, once, after adding the first `deny`.
+  It can't fix a line written under a label the field no longer has, nor a title in a note,
+  an email or a line your own code wrote ([Roles](roles.md#access)).
+- **The assistant is not narrowed by roles.** Name the objects it must never reach in
+  `assistant.deny`.
+
+### Live updates
+
+Off until `"live": { "seconds": 20 }` is in the config
+([Live updates](configuration.md#live-updates)). Pages call one new server function
+(`changedSinceFn`), which needs no route file.
+
+### Your own door
+
+Endpoints for people who are not teammates are built from helpers in
+`@swirls/spools/extensions`, behind `publicRoute`
+([Building your own door](extending.md#building-your-own-door)). Three things to set where
+it runs ([Deployment](deployment.md#your-own-door)): `TRUST_PROXY`, your front end's origins
+for `verifyToken`, and `CLERK_JWT_KEY` with `clerk()`. `apiRoute(name, answer, {
+idempotency: {} })` gives a teammate's endpoint the same once-only writes.
+
+If you built on this version before it was released, four things changed on the way:
+
+- `callerAddress(headers)` answers `null` when the address can't be known (`TRUST_PROXY`
+  unset or mistyped). There is no shared stand-in value. Skip the address limit for `null`,
+  or refuse: never count a limit under it.
+- `idempotent` takes only a caller made with `verifiedCaller(namespace, ...verifiedIds)`.
+- A rate limiter of your own implements `consume` and `wait` beside `hit` and `record`.
+- A person who could delete a record under its own `lock` no longer can (above).
 
 ## Record scopes
 

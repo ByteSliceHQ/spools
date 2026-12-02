@@ -13,15 +13,15 @@ a new version number.
 
 ## Yours and the framework's
 
-| Yours: edit freely                       | What it is                                                                                                              |
-| ---------------------------------------- | ----------------------------------------------------------------------------------------------------------------------- |
-| `crm.config.json`                        | Your CRM: objects, fields, views, actions, automations, sequences, and your own [guides](guides.md)                     |
-| `src/spool.server.ts`, `src/spool.ui.ts` | Your Spool: which [adapters](adapters.md) it runs on                                                                    |
-| `src/app/extensions.ts`                  | Handlers, hooks, run-target kinds, email transport, integration providers                                               |
-| `src/routes/**`                          | One small file per page and endpoint. Delete one to drop a page, replace one to write your own, add as many as you like |
-| `src/styles.css`                         | Brand colours and theme overrides                                                                                       |
-| `swirls/**`                              | Your Swirls workflows and assistant                                                                                     |
-| `scripts/seed.ts`                        | Demo data                                                                                                               |
+| Yours: edit freely                       | What it is                                                                                                                                                            |
+| ---------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `crm.config.json`                        | Your CRM: objects, fields, views, actions, automations, sequences, [record rules](configuration.md#record-rules), [roles](roles.md), and your own [guides](guides.md) |
+| `src/spool.server.ts`, `src/spool.ui.ts` | Your Spool: which [adapters](adapters.md) it runs on and which [modules](modules.md) it uses, and their browser halves                                                |
+| `src/app/extensions.ts`                  | Handlers, hooks, run-target kinds, email transport, integration providers                                                                                             |
+| `src/routes/**`                          | One small file per page and endpoint. Delete one to drop a page, replace one to write your own, add as many as you like                                               |
+| `src/styles.css`                         | Brand colours and theme overrides                                                                                                                                     |
+| `swirls/**`                              | Your Swirls workflows and assistant                                                                                                                                   |
+| `scripts/seed.ts`                        | Demo data                                                                                                                                                             |
 
 | Generated: never edit                                                                        | Source                           |
 | -------------------------------------------------------------------------------------------- | -------------------------------- |
@@ -52,18 +52,21 @@ that nobody has to patch the framework.
 Browser ── server functions (server/*.functions.ts) ─┐
 Swirls ─── tool API (server/tools.ts) ───────────────┤
 Scheduler ─ cron routes (api/*) ─────────────────────┤
+Outsiders ─ your own endpoints (publicRoute) ────────┤
                                                      ▼
                     boundary (server/runtime/boundary.ts): who is asking, typed errors, cancellation
                                                      │
                                                      ▼
                     service.ts ─▶ records.ts ─▶ Store ─▶ your database adapter
-                        │
+                        │             │
+                        │             └─ record rules, role access, change signals
                         ├─▶ hooks        (your src/app/extensions.ts)
                         ├─▶ timeline     (activities table)
                         └─▶ automations  (actions.ts ─▶ run targets)
 
   ports (server/runtime/, server/store/): Auth, Store, FileStore, Email, Vault, Agents,
-  each provided by an adapter, with its time limit and retries in one table (policies.ts)
+  RateLimiter, each provided by an adapter, with its time limit and retries in one table
+  (policies.ts)
 ```
 
 Paths on this page are inside `packages/spools/src` unless they start with the name of
@@ -80,7 +83,11 @@ one of your own files.
   refuses it. Each has a stand-in for tests, and its time limit and retries come from
   one table (`policies.ts`). See [Adapters](adapters.md).
 - **`records.ts`** is the data layer: config-driven CRUD, search and filters. It
-  validates every write against the field definitions.
+  validates every write against the field definitions and the object's
+  [record rules](configuration.md#record-rules) (`record-rules.ts`), and checks
+  [role access](security.md#role-access) on every read and write (`object-access.ts`), so
+  both hold whoever calls it. After a change is kept it marks what changed
+  (`signals.ts`), which is what [live pages](configuration.md#live-updates) ask about.
 - **`service.ts`** is what callers use to change records. It wraps the data layer
   with extension hooks, timeline entries and automations, so a change behaves the
   same whether it comes from the UI or the assistant.
@@ -92,7 +99,10 @@ one of your own files.
   `swirls`, `campaign` and `local` are built in, and extensions can add kinds.
 - **Entry points** authenticate, then call the service: server functions check the
   session and the allowlist, and the tool API and the cron routes each
-  check a bearer token.
+  check a bearer token. An endpoint behind `publicRoute` is the one entry the framework
+  checks nothing for: a webhook checks its signature, and
+  [a door of your own](extending.md#building-your-own-door) for people who are not
+  teammates checks its callers with the helpers in `@swirls/spools/extensions`.
 - **Your code stays plain TypeScript.** Hooks and handlers in
   `src/app/extensions.ts` return promises, and the browser never loads Effect.
 - **Modules are put together before anything runs.** `defineSpool` merges each
@@ -108,13 +118,19 @@ listed in `.oxlintrc.json`.
 ## Registries
 
 Three registries keep features open for extension. Each is typed so the compiler
-tells you what's missing.
+tells you what's missing. A module is the fourth way in: it brings entries for the
+others' and more.
 
-| Registry    | File                                                                                       | Adds                                                |
-| ----------- | ------------------------------------------------------------------------------------------ | --------------------------------------------------- |
-| Field types | `crm/field-types.ts` (schema, column, validation) and `crm/ui/fields.tsx` (display, input) | A new `type` for fields                             |
-| View types  | `crm/config-schema.ts` (`viewSchema`) and `crm/ui/views.tsx`                               | A new way to render a list                          |
-| Run targets | `runTargets` in your `src/app/extensions.ts`                                               | A new `"<kind>:<name>"` for actions and automations |
+| Registry    | File                                                                                                                                        | Adds                                                                                |
+| ----------- | ------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------- |
+| Field types | `crm/field-types.ts` (schema, column, validation) and `crm/ui/fields.tsx` (display, input)                                                  | A new `type` for fields                                                             |
+| View types  | `crm/config-schema.ts` (`viewSchema`) and `crm/ui/views.tsx`                                                                                | A new way to render a list                                                          |
+| Run targets | `runTargets` in your `src/app/extensions.ts`                                                                                                | A new `"<kind>:<name>"` for actions and automations                                 |
+| Modules     | `modules` in your `src/spool.server.ts`, their browser halves in `src/spool.ui.ts` (`crm/modules.ts`, `crm/compose.ts`, `crm/ui/slots.tsx`) | A feature set: objects, hooks, handlers, private tables, settings, panels and pages |
+
+The rest of what your code adds goes through `src/app/extensions.ts` (hooks, handlers,
+integration providers, marketing networks, the email transport, role and scope sources) and
+through [adapters](adapters.md), one for each port.
 
 See [Extending](extending.md) for worked examples.
 
@@ -122,8 +138,9 @@ See [Extending](extending.md) for worked examples.
 
 The CRM is served from the site root. Your `src/routes/_crm/route.tsx` is a pathless
 layout: it checks the session, loads the config and renders the shell, and its
-children map to `/` (home), `/tasks`, `/notes`, `/reports`, `/workflows`,
-`/assistant`, `/<objectKey>` and `/<objectKey>/<id>`. Because an
+children map to `/` (home), `/tasks`, `/notes`, `/files`, `/reports`, `/workflows`,
+`/integrations`, `/marketing`, `/team`, `/assistant`, `/<objectKey>` and
+`/<objectKey>/<id>`, and to the pages your [modules](modules.md#pages-and-endpoints) bring. Because an
 object's key is the first path segment, keys that would shadow a built-in route
 (`tasks`, `api`, `unsubscribe` and so on) are rejected by the config schema, and
 an unknown first segment is a 404. `/sign-in` and `/unsubscribe` sit outside the
@@ -148,7 +165,10 @@ A click should not wait for anything the browser already has:
   used by the click that follows.
 - Anything that changes data calls `router.invalidate()`, which reloads what is on
   screen and forgets the remembered session and titles. A change made by a
-  teammate shows up the next time the page is fetched.
+  teammate shows up the next time the page is fetched, or within a few seconds when
+  [`live`](configuration.md#live-updates) is in the config: list, board and record pages
+  then ask whether what they show has changed (`crm/ui/live.ts`), and reload only when it
+  has.
 - A list brings back a related record's id and title only, and a board only the
   fields its cards show (`relations` and `fields` in `listRecords`). Titles for
   many records are fetched together (`recordTitlesOf`).
@@ -171,9 +191,11 @@ A click should not wait for anything the browser already has:
 
 1. Someone creates a contact in the CRM (or the assistant does, through the tool
    API). The entry point checks who is asking, then calls `service.createRecord`.
-2. `service.createRecord` runs `beforeCreate` hooks, validates and inserts the
-   record, writes a timeline entry, runs `afterCreate` hooks, then fires
-   `contacts.created` automations.
+2. `service.createRecord` runs `beforeCreate` hooks (each module's, then yours),
+   validates the record against its fields and rules and inserts it, writes a timeline
+   entry, runs `afterCreate` hooks, then fires `contacts.created` automations. The data layer
+   refuses a person whose roles deny contacts, or only read them: nothing is written, and
+   no `after` hook or automation runs.
 3. The `swirls:new_contact` automation starts a Swirls workflow with
    `{ objectKey, record, actor, trigger }`.
 4. The workflow qualifies the contact with AI, emails your team, and writes its
@@ -206,13 +228,18 @@ belongs to the scope of each scoped record it joins. These system tables are alw
 | `integrations`        | Accounts connected on the Integrations page, a teammate's own or shared, their OAuth tokens sealed by the vault first                    |
 | `sequence_runs`       | Each record's place in an email [sequence](campaigns.md): which email is next and when it is due                                         |
 | `guide_progress`      | Which [guides](guides.md) each person has finished or dismissed, so each is offered once                                                 |
+| `team_roles`          | The [roles](roles.md) the Team page gives each person, by email                                                                          |
 | `marketing_sites`     | What the last check of the business's website found, and what the assistant learned from it. See [Marketing](marketing.md)               |
 | `marketing_posts`     | Social posts: drafts, the ones waiting for their time, and what went out                                                                 |
 | `marketing_ads`       | Each ad campaign's results as last read from its network                                                                                 |
 | `idempotent_requests` | Writes sent with an `Idempotency-Key`: who claimed each, and the answer to give again. See [Extending](extending.md#idempotent-requests) |
+| `change_signals`      | A "last changed" mark for each object and record, which live pages ask about. See [Database](database.md#change-signals)                 |
 
 A [module](modules.md#private-tables) may keep tables of its own, named after it
-(`approvals_decisions`). Like an adapter's, they are not CRM objects.
+(`approvals_decisions`). Like an adapter's, they are not CRM objects. Of the adapters that
+ship, `storeRateLimits()` counts in `rate_limit_slots`
+([Adapters](adapters.md#rate-limits)). Each `unique` rule of an object is a unique index on
+its table ([Database](database.md#uniqueness-rules)).
 
 All tables have row-level security enabled with no policies. The app connects as a
 privileged role, which bypasses RLS. Supabase's Data API roles get nothing.

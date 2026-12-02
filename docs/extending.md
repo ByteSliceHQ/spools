@@ -154,6 +154,37 @@ Three things follow from "whoever caused it":
   `runServer` inside a hook works with the caller's whole access, grant or not: the binding
   to one record is what the functions above do.
 
+### Hooks and role access
+
+When the config gives a role [`access`](roles.md#access), the same holds for it, with or
+without record scopes: a hook, a handler, a run target, and your own `crmHandler` and
+`apiRoute` code work through `@swirls/spools/extensions` with the role access of the teammate
+they run for. An object their roles deny is not found (`getRecord`, `listRecords` and `createRecord`
+reject with the `NotFound` error), and a change to one they only read is refused in words.
+
+So a hook that writes somewhere the person who caused it may not must say it is the
+server's work:
+
+```ts
+hooks: {
+  async afterUpdate({ objectKey, record, previous, actor }) {
+    const closed = objectKey === 'jobs' && record.stage === 'closed' && previous.stage !== 'closed'
+    if (!closed) return
+    // The ledger is the office's. A designer closes jobs, and is denied the ledger.
+    await asSystem(() => createRecord('ledger', { jobId: record.id, amount: record.value }, actor))
+  },
+},
+```
+
+- `asSystem` lifts role access and record scopes together. The line on the timeline still
+  names the `actor` you pass.
+- Code nobody is signed in for (a script, a `cronRoute`, a `publicRoute`, the config's
+  automations) holds no role, so nothing is kept from it, and `access.default` does not apply.
+- Role access is checked in the data layer, when the record is read or written. A `before`
+  hook runs first, so it can run for a change that is then refused: keep a `before` hook to
+  checking and changing values, and do work outside the CRM in an `after` hook.
+- A hook is handed the record it is about. Don't send that on to someone it is kept from.
+
 ### Kept fields: values the server keeps for itself
 
 A count of open visits on a job, the time a notice last went out: values no person writes, which
@@ -614,7 +645,7 @@ sliding window, and answers `{ allowed: true }` or `{ allowed: false, retryAfter
 `peekLimit(bucket, key, { max, windowMs })` says how many seconds `key` must wait (0: now) and
 counts nothing.
 `consumeLimit(bucket, key, amount, { max, windowMs })` is a quota counted in amounts in a fixed
-window (a day from midnight UTC, a minute on the minute), taken whole or not at all. Both count
+window (a day from midnight UTC, a minute on the minute), taken whole or not at all. All three count
 on the Spool's `RateLimiter`: in this server's memory unless `defineSpool` says
 `rateLimits: storeRateLimits()`, which counts in the database, the same on every instance
 ([Adapters](adapters.md#rate-limits)). A bucket or key is 1 to 200 characters, and an amount,

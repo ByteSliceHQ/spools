@@ -45,7 +45,8 @@ Give it its settings in `crm.config.json`, under its name:
 ```
 
 List its browser half in `src/spool.ui.ts`, in the same order, and make sure your
-`src/routes/__root.tsx` puts `SpoolUiProvider` around the document (a new Spool's does):
+`src/routes/__root.tsx` puts `SpoolUiProvider` around the document. A new Spool's does; one
+made before modules adds it ([Upgrading](upgrading.md#modules)):
 
 ```ts
 // src/spool.ui.ts
@@ -69,7 +70,7 @@ Then:
 
 ```sh
 bun run crm:gen      # the schema now has the module's objects, fields and tables
-spools modules       # what each module adds, and the route files it needs
+bunx spools modules  # what each module adds, and the route files it needs
 bun run db:push      # if DATABASE_URL is set
 ```
 
@@ -77,8 +78,9 @@ bun run db:push      # if DATABASE_URL is set
 prints each missing file. For the example:
 
 ```tsx
-import { approvalsPage } from '@acme/spools-approvals/pages'
 // src/routes/_crm/approvals.tsx
+
+import { approvalsPage } from '@acme/spools-approvals/pages'
 import { createFileRoute } from '@tanstack/react-router'
 
 export const Route = createFileRoute('/_crm/approvals')(approvalsPage)
@@ -339,9 +341,13 @@ export const approvalsUi = defineModuleUi({
 | `record`  | On a record's page, under its details, for the objects named in `objects` or that `when` accepts (every object without either) | `objectKey`, `record`, `config` |
 
 A sidebar link or a Home panel that names an `object` is left out for someone whose
-[roles](roles.md) all hide that object, and for everyone when the Spool has no such object (the
-module's server half isn't in `src/spool.server.ts`). A record's panels are not: like the record, they are
-reachable whatever someone's roles are. The app can add entries of its own beside its modules':
+[roles](roles.md) all hide that object or whose [role access](roles.md#access) denies it, and
+for everyone when the Spool has no such object (the module's server half isn't in
+`src/spool.server.ts`). A record's panels go with the record's page: a role that only hides
+the object from its sidebar still opens the record and sees them, and a role denied the
+object finds no page. Leaving an entry out is tidiness, not the rule: the module's server
+functions read through `@swirls/spools/extensions`, where role access and record scopes are
+enforced. The app can add entries of its own beside its modules':
 `defineSpoolUi({ modules: [...], home: [...] })`. A panel that throws shows a line saying so
 instead of breaking the page.
 
@@ -364,11 +370,13 @@ object's list (`/_crm/<objectKey>`), and two modules can't claim one path or fil
 
 ## Checks
 
-| What                                    | Where it is refused                                |
-| --------------------------------------- | -------------------------------------------------- |
-| Two contributors define one thing       | `defineSpool` (server start) and `spools gen`      |
-| Settings the module's schema refuses    | `defineSpool` and `spools gen`                     |
-| Settings for a module that isn't listed | `defineSpool` and `spools gen`                     |
-| An override that names nothing          | `defineSpool`, and the compiler for a fixed config |
-| A table of another module in `tables`   | `defineModule`                                     |
-| A route file that is missing            | `spools modules` (exit 1); `spools gen` warns      |
+| What                                                                                | Where it is refused                                |
+| ----------------------------------------------------------------------------------- | -------------------------------------------------- |
+| Two contributors define one thing                                                   | `defineSpool` (server start) and `spools gen`      |
+| Settings the module's schema refuses                                                | `defineSpool` and `spools gen`                     |
+| Settings for a module that isn't listed                                             | `defineSpool` and `spools gen`                     |
+| Settings for a module that takes none                                               | `defineSpool` and `spools gen`                     |
+| A module's page where an object's list is, or two modules claiming one path or file | `defineSpool` and `spools gen`                     |
+| An override that names nothing                                                      | `defineSpool`, and the compiler for a fixed config |
+| A table of another module in `tables`                                               | `defineModule`                                     |
+| A route file that is missing                                                        | `spools modules` (exit 1); `spools gen` warns      |

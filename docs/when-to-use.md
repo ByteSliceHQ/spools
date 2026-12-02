@@ -18,6 +18,11 @@ TypeScript.
   provider, or cloud, and the CRM should use them too.
 - **You want agents working on records.** The assistant and your Swirls workflows go through
   the same checks, hooks, and timeline as your team.
+- **Some records are not for everyone.** A [role](roles.md#access) can be denied an object or
+  left to read it, and [record scopes](security.md#record-scopes) keep each branch to its own
+  records. The server enforces both.
+- **The same feature goes into several CRMs.** Write it once as a [module](modules.md): its
+  objects, code, tables and panels, listed in each Spool that uses it.
 - **You build CRMs for clients.** Each client's CRM is a small repository: a config, a file of
   services, and whatever is theirs alone. The framework updates as a package.
 
@@ -26,11 +31,16 @@ TypeScript.
 - **Nobody on the team works with code or coding agents.** Views, filters, and reports can be
   changed in the app, while objects, fields, and services are changed in files. A hosted CRM is a
   better fit.
-- **You need a marketplace of plugins today.** Spools has extension points and a handful of
-  adapters. It does not have a catalog of third-party apps.
+- **You need a marketplace of plugins today.** Spools has extension points, [modules](modules.md)
+  and a handful of adapters. It does not have a catalog of third-party apps.
 - **You need a telephone dialer, quoting, or billing.** None of these is built in.
-- **You need permissions per record or per field.** Everyone who may use a Spool can see and
-  change every record. The access list decides who that is.
+- **You need permissions per field or per action.** A role is denied a whole object or reads
+  it, and a record scope covers every record of a group. Nothing says who may see one field
+  or press one button. With neither set up, everyone on the access list sees and changes
+  every record.
+- **You need a ready-made portal for customers.** Spools has no sign-in or pages for people
+  who are not teammates. You can build endpoints for them from
+  [small helpers](extending.md#building-your-own-door), and the checks are yours to write.
 - **You need a stable API today.** Spools is in its 0.x releases, and minor versions may
   include breaking changes.
 

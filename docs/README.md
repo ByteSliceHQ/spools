@@ -37,20 +37,30 @@ export default defineSpool({
   missing, social posts that a teammate approves before they go out, and ad results.
 - **Agents and workflows.** A Swirls assistant that reads and updates records, and
   workflows that run when a record changes or someone presses a button.
+- **Rules and roles the server keeps.** Record rules (unique, locked, append-only, immutable
+  and server-only fields) hold for every writer. A role can be denied an object or left to
+  read it, and a branch kept to its own records.
 - **Your own code.** Hooks, handlers, pages, endpoints, and services.
+- **Modules.** Feature sets that plug into a Spool: objects, code, tables of their own,
+  panels and pages.
 
 ## Where to start
 
-| If you want to                           | Read                                         |
-| ---------------------------------------- | -------------------------------------------- |
-| Build one with your agent                | [Build with coding agents](coding-agents.md) |
-| See one running                          | [Quickstart](quickstart.md)                  |
-| Decide whether it suits you              | [When to use Spools](when-to-use.md)         |
-| Describe your business                   | [Configuration](configuration.md)            |
-| Choose sign-in, a database, and the rest | [Adapters](adapters.md)                      |
-| Add behavior of your own                 | [Extending](extending.md)                    |
-| Put it in production                     | [Deployment](deployment.md)                  |
-| Understand how it works                  | [Architecture](architecture.md)              |
+| If you want to                           | Read                                                          |
+| ---------------------------------------- | ------------------------------------------------------------- |
+| Build one with your agent                | [Build with coding agents](coding-agents.md)                  |
+| See one running                          | [Quickstart](quickstart.md)                                   |
+| Decide whether it suits you              | [When to use Spools](when-to-use.md)                          |
+| Describe your business                   | [Configuration](configuration.md)                             |
+| Choose sign-in, a database, and the rest | [Adapters](adapters.md)                                       |
+| Keep records right, whoever writes them  | [Record rules](configuration.md#record-rules)                 |
+| Say what each role may reach             | [Roles](roles.md#access)                                      |
+| Add behavior of your own                 | [Extending](extending.md)                                     |
+| Package a feature set, or use one        | [Modules](modules.md)                                         |
+| Let people who are not teammates in      | [Building your own door](extending.md#building-your-own-door) |
+| Put it in production                     | [Deployment](deployment.md)                                   |
+| Move to a new version                    | [Upgrading](upgrading.md)                                     |
+| Understand how it works                  | [Architecture](architecture.md)                               |
 
 ## Where it stands
 
