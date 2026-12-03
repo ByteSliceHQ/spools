@@ -27,6 +27,7 @@ import { Route as CrmSplatRouteImport } from './routes/crm.$'
 import { Route as SignInSplatRouteImport } from './routes/sign-in.$'
 import { Route as CrmObjectIndexRouteImport } from './routes/_crm/$object/index'
 import { Route as CrmObjectIdRouteImport } from './routes/_crm/$object/$id'
+import { Route as CrmPagesPageRouteImport } from './routes/_crm/pages.$page'
 import { Route as ApiAuthSplatRouteImport } from './routes/api/auth.$'
 import { Route as ApiCronMailSyncRouteImport } from './routes/api/cron/mail-sync'
 import { Route as ApiCronMarketingRouteImport } from './routes/api/cron/marketing'
@@ -130,6 +131,11 @@ const CrmObjectIdRoute = CrmObjectIdRouteImport.update({
   path: '/$id',
   getParentRoute: () => CrmObjectRouteRoute,
 } as any)
+const CrmPagesPageRoute = CrmPagesPageRouteImport.update({
+  id: '/pages/$page',
+  path: '/pages/$page',
+  getParentRoute: () => CrmRouteRoute,
+} as any)
 const ApiAuthSplatRoute = ApiAuthSplatRouteImport.update({
   id: '/api/auth/$',
   path: '/api/auth/$',
@@ -216,6 +222,7 @@ export interface FileRoutesByFullPath {
   '/crm/$': typeof CrmSplatRoute
   '/sign-in/$': typeof SignInSplatRoute
   '/$object/$id': typeof CrmObjectIdRoute
+  '/pages/$page': typeof CrmPagesPageRoute
   '/api/auth/$': typeof ApiAuthSplatRoute
   '/api/cron/mail-sync': typeof ApiCronMailSyncRoute
   '/api/cron/marketing': typeof ApiCronMarketingRoute
@@ -247,6 +254,7 @@ export interface FileRoutesByTo {
   '/sign-in/$': typeof SignInSplatRoute
   '/': typeof CrmIndexRoute
   '/$object/$id': typeof CrmObjectIdRoute
+  '/pages/$page': typeof CrmPagesPageRoute
   '/api/auth/$': typeof ApiAuthSplatRoute
   '/api/cron/mail-sync': typeof ApiCronMailSyncRoute
   '/api/cron/marketing': typeof ApiCronMarketingRoute
@@ -281,6 +289,7 @@ export interface FileRoutesById {
   '/sign-in/$': typeof SignInSplatRoute
   '/_crm/': typeof CrmIndexRoute
   '/_crm/$object/$id': typeof CrmObjectIdRoute
+  '/_crm/pages/$page': typeof CrmPagesPageRoute
   '/api/auth/$': typeof ApiAuthSplatRoute
   '/api/cron/mail-sync': typeof ApiCronMailSyncRoute
   '/api/cron/marketing': typeof ApiCronMarketingRoute
@@ -315,6 +324,7 @@ export interface FileRouteTypes {
     | '/crm/$'
     | '/sign-in/$'
     | '/$object/$id'
+    | '/pages/$page'
     | '/api/auth/$'
     | '/api/cron/mail-sync'
     | '/api/cron/marketing'
@@ -346,6 +356,7 @@ export interface FileRouteTypes {
     | '/sign-in/$'
     | '/'
     | '/$object/$id'
+    | '/pages/$page'
     | '/api/auth/$'
     | '/api/cron/mail-sync'
     | '/api/cron/marketing'
@@ -379,6 +390,7 @@ export interface FileRouteTypes {
     | '/sign-in/$'
     | '/_crm/'
     | '/_crm/$object/$id'
+    | '/_crm/pages/$page'
     | '/api/auth/$'
     | '/api/cron/mail-sync'
     | '/api/cron/marketing'
@@ -543,6 +555,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof CrmObjectIdRouteImport
       parentRoute: typeof CrmObjectRouteRoute
     }
+    '/_crm/pages/$page': {
+      id: '/_crm/pages/$page'
+      path: '/pages/$page'
+      fullPath: '/pages/$page'
+      preLoaderRoute: typeof CrmPagesPageRouteImport
+      parentRoute: typeof CrmRouteRoute
+    }
     '/api/auth/$': {
       id: '/api/auth/$'
       path: '/api/auth/$'
@@ -663,6 +682,7 @@ interface CrmRouteRouteChildren {
   CrmTeamRoute: typeof CrmTeamRoute
   CrmWorkflowsRoute: typeof CrmWorkflowsRoute
   CrmIndexRoute: typeof CrmIndexRoute
+  CrmPagesPageRoute: typeof CrmPagesPageRoute
 }
 
 const CrmRouteRouteChildren: CrmRouteRouteChildren = {
@@ -677,6 +697,7 @@ const CrmRouteRouteChildren: CrmRouteRouteChildren = {
   CrmTeamRoute: CrmTeamRoute,
   CrmWorkflowsRoute: CrmWorkflowsRoute,
   CrmIndexRoute: CrmIndexRoute,
+  CrmPagesPageRoute: CrmPagesPageRoute,
 }
 
 const CrmRouteRouteWithChildren = CrmRouteRoute._addFileChildren(

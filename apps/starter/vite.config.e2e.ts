@@ -24,7 +24,7 @@ export default mergeConfig(
     resolve: {
       alias: [
         { find: /^\.{1,2}\/(?:.*\/)?spool\.server$/, replacement: stub('./e2e/spool.server.ts') },
-        { find: /^\.{1,2}\/(?:.*\/)?spool\.ui$/, replacement: stub('./e2e/spool.ui.ts') },
+        { find: /^\.{1,2}\/(?:.*\/)?spool\.ui$/, replacement: stub('./e2e/spool.ui.tsx') },
       ],
     },
   }),

@@ -33,6 +33,7 @@ bun run db:push   # with DATABASE_URL set: apply the schema to that database
 | `modules`          | no       | Settings of the Spool's [modules](modules.md), by module name. See [Module settings](#module-settings).                                                                                                             |
 | `assistant`        | no       | How the Ask page presents the assistant, and the objects the tool API never reaches (`deny`). See [The assistant's page](#the-assistants-page).                                                                     |
 | `live`             | no       | How often list, board and record pages check for changes and refresh themselves: `{ "seconds": 20 }`. Without it they don't. See [Live updates](#live-updates).                                                     |
+| `ui`               | no       | Pages and record pages you lay out yourself, drawn with the Spools kit. See [Layouts](layouts.md).                                                                                                                  |
 
 ## Access
 

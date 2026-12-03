@@ -30,12 +30,13 @@ import {
 } from 'react'
 
 import type { PublicCrmConfig } from '../config'
+import { pagesFor } from '../layouts'
 import { requestedScopes } from '../mailbox'
 import { hiddenObjects, type ObjectAccess } from '../roles'
 import type { ScopeSession } from '../scopes'
 import { useAuth } from './auth'
 import { GuideHelp, type GuideProgress, GuideProvider } from './guides'
-import { ObjectIcon } from './icons'
+import { iconNamed, ObjectIcon } from './icons'
 import { cx, IconButton, Kbd } from './kit'
 import { MailboxDialog } from './mailbox'
 import { SearchPalette } from './search'
@@ -289,6 +290,14 @@ export function CrmShell({
                     {config.roles && roles?.admin && (
                       <NavLink to="/team" icon={Users} label="Team" />
                     )}
+                    {pagesFor(config, roles?.held ?? []).map((page) => (
+                      <NavLink
+                        key={page.key}
+                        to={`/pages/${page.key}`}
+                        icon={iconNamed(page.icon)}
+                        label={page.label}
+                      />
+                    ))}
                     <SidebarEntries
                       objects={Object.keys(config.objects)}
                       hidden={hidden}

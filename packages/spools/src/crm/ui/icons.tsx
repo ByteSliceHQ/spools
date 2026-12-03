@@ -69,6 +69,10 @@ export type ObjectIconName = keyof typeof objectIcons
 /** Whether a name from the config is one of `objectIcons`. */
 const isObjectIconName = (name: string): name is ObjectIconName => Object.hasOwn(objectIcons, name)
 
+/** The icon a name from the config stands for (a page's `icon` in `ui.pages`), or a plain page's. */
+export const iconNamed = (name: string | undefined): LucideIcon =>
+  name !== undefined && isObjectIconName(name) ? objectIcons[name] : FileText
+
 /** Every icon name, in order. Written as a non-empty list (`users` is the first) so it can feed `z.enum`. */
 export const objectIconNames: [ObjectIconName, ...ObjectIconName[]] = [
   'users',

@@ -1,7 +1,7 @@
 import { expect, test } from '@playwright/test'
 
 // The browser half of the example Approvals module is in the one build every
-// server of these tests serves (e2e/spool.ui.ts), and this server's Spool
+// server of these tests serves (e2e/spool.ui.tsx), and this server's Spool
 // doesn't use the module: its sidebar link and Home panel name an object this
 // Spool hasn't, and its record panel is for an object with an Approval field.
 // None of them is drawn (modules.e2e.ts sees them where the module is used).

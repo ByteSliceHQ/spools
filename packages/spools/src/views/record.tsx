@@ -1,4 +1,4 @@
-import { getRouteApi, Link, useNavigate, useRouter } from '@tanstack/react-router'
+import { getRouteApi, Link, useNavigate, useRouteContext, useRouter } from '@tanstack/react-router'
 import {
   CalendarCheck,
   CheckSquare,
@@ -14,19 +14,21 @@ import {
   X,
   Zap,
 } from 'lucide-react'
-import { type ReactNode, useEffect, useState } from 'react'
+import { lazy, type ReactNode, Suspense, useEffect, useState } from 'react'
 import { z } from 'zod'
 
 import type { LoggableKind } from '../crm/activity'
+import { recordLayoutFor } from '../crm/layouts'
 import { idsKey } from '../crm/links'
 import { fieldLabel } from '../crm/naming'
-import { FieldValue, relatedSchema } from '../crm/ui/fields'
+import { FieldValue } from '../crm/ui/fields'
 import { FileBrowser } from '../crm/ui/files'
 import { fieldTypeIcons } from '../crm/ui/icons'
 import { InlineField } from '../crm/ui/inline-field'
 import { Avatar, Button, Count, cx, IconButton, MenuItem, MenuLabel, Popover } from '../crm/ui/kit'
 import { useLiveRefresh } from '../crm/ui/live'
 import { NewRecordDialog } from '../crm/ui/new-record-dialog'
+import { emailTarget } from '../crm/ui/record-email'
 import { rememberOpened } from '../crm/ui/search'
 import { SectionBlock, useOpenSections, useSections } from '../crm/ui/sections'
 import { TopBar } from '../crm/ui/shell'
@@ -78,8 +80,6 @@ function titleOf(value: CrmValue, fallback: string): string {
   return title.success ? String(title.data) : fallback
 }
 
-const emailAddress = z.string().min(1)
-
 /** The list the user came from (saved by the list page), for previous/next. */
 function useListContext(objectKey: string, id: string) {
   const [ctx, setCtx] = useState<ListContext | null>(null)
@@ -100,7 +100,34 @@ function useListContext(objectKey: string, id: string) {
   return ctx
 }
 
+const LayoutRecord = lazy(() =>
+  import('./record-layout').then((module) => ({ default: module.LayoutRecord })),
+)
+
+/**
+ * A record's page: the Spool's own layout for this object and this person's
+ * roles (`ui.records` in crm.config.json), or the classic page when there is
+ * none, or when `?view=classic` asks for it.
+ */
 export function RecordPage(): ReactNode {
+  const { object } = route.useParams()
+  const { view } = route.useSearch()
+  const config = useCrmConfig()
+  const { roles } = useRouteContext({ from: '/_crm' })
+  const layout = recordLayoutFor(config, object, roles?.held ?? [])
+
+  if (layout === null || view === 'classic') {
+    return <ClassicRecordPage hasLayout={layout !== null} />
+  }
+
+  return (
+    <Suspense fallback={null}>
+      <LayoutRecord source={layout} />
+    </Suspense>
+  )
+}
+
+function ClassicRecordPage({ hasLayout }: { hasLayout: boolean }): ReactNode {
   const { object, id } = route.useParams()
   const { tab = 'overview' } = route.useSearch()
   const { record, activities, related, tasks, notes, favorite } = route.useLoaderData()
@@ -211,28 +238,8 @@ export function RecordPage(): ReactNode {
   const title = titleOf(record[obj.titleField], 'Untitled')
   const link = { objectKey: object, recordId: id, title }
 
-  // The first email field with an address in it: where "Send email" writes to. A record with
-  // no address of its own (a deal) writes to the first related record that has one (its client).
-  const own = Object.keys(obj.fields).flatMap((key) => {
-    const address = obj.fields[key]?.type === 'email' ? emailAddress.safeParse(record[key]) : null
-    return address?.success ? [{ field: key, to: address.data }] : []
-  })
-
-  const email =
-    own.at(0) ??
-    Object.entries(obj.fields)
-      .flatMap(([key, field]) => {
-        const other = field.type === 'relation' ? config.objects[field.to] : undefined
-        const held = relatedSchema.safeParse(record[key]).data
-
-        return Object.keys(other?.fields ?? {}).flatMap((name) => {
-          const address =
-            other?.fields[name]?.type === 'email' ? emailAddress.safeParse(held?.[name]) : null
-
-          return address?.success ? [{ field: `${key}.${name}`, to: address.data }] : []
-        })
-      })
-      .at(0)
+  // Where "Compose email" writes to, if this record or one it is linked to has an address.
+  const email = emailTarget(config, object, record)
 
   const emails = activities.filter((a) => a.kind === 'email')
   const openTasks = tasks.filter((t) => !t.completedAt)
@@ -356,7 +363,18 @@ export function RecordPage(): ReactNode {
             )}
           </div>
         }
-      />
+      >
+        {hasLayout && (
+          <Link
+            to="/$object/$id"
+            params={{ object, id }}
+            data-guide="layout-view"
+            className="text-c-fg2 hover:text-c-fg text-xs"
+          >
+            Custom view
+          </Link>
+        )}
+      </TopBar>
 
       {flash && (
         <div
@@ -504,7 +522,8 @@ export function RecordPage(): ReactNode {
               <Link
                 key={t.id}
                 to="."
-                search={{ tab: t.id === 'overview' ? undefined : t.id }}
+                // Keeps `view`: the classic page stays the classic page from tab to tab.
+                search={(held) => ({ ...held, tab: t.id === 'overview' ? undefined : t.id })}
                 data-guide={`tab:${t.id}`}
                 className={cx(
                   '-mb-px flex h-9 shrink-0 items-center gap-1.5 border-b-2 px-2',
@@ -771,7 +790,11 @@ function Block({
         {count !== undefined && <Count>{count}</Count>}
         <div className="ml-auto flex items-center">
           {link && (
-            <Link to="." search={{ tab: link.tab }} className="text-c-fg2 hover:text-c-fg text-xs">
+            <Link
+              to="."
+              search={(held) => ({ ...held, tab: link.tab })}
+              className="text-c-fg2 hover:text-c-fg text-xs"
+            >
               {link.label}
             </Link>
           )}

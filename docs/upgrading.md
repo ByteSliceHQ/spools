@@ -51,6 +51,28 @@ back up first and nothing to delete.
 - New pages and endpoints are new route files. The changelog gives them to you to copy;
   until you do, the feature is off.
 
+## Layouts (0.9)
+
+Nothing changes until `crm.config.json` has a `ui` key. To use [layouts](layouts.md):
+
+1. For pages of your own (`ui.pages`), add the route file `src/routes/_crm/pages.$page.tsx`:
+
+   ```tsx
+   import { createFileRoute } from '@tanstack/react-router'
+
+   import { customPage } from '@swirls/spools/pages/custom'
+
+   export const Route = createFileRoute('/_crm/pages/$page')(customPage)
+   ```
+
+   `bun run crm:gen` says when it is missing. A record page's layout (`ui.records`) needs no
+   new file.
+
+2. An object with the key `pages` can't share a Spool with `ui.pages`: its list would be at
+   their address.
+
+No table changes.
+
 ## Modules, record rules, role access and your own door (0.7)
 
 A Spool with no `modules` and none of the new config keys works as before, apart from what

@@ -1,0 +1,124 @@
+/**
+ * Layouts, in a browser (e2e/layouts.ts): a page of the Spool's own at
+ * /pages/pipeline, and the deal's record page laid out as its story for the
+ * `tagger` role. The person everyone is signed in as holds no role and keeps
+ * the classic page; a test is Tess Teammate, who holds it, by the `e2e_as`
+ * cookie (e2e/spool.server.ts).
+ */
+import { type BrowserContext, expect, type Page, test } from '@playwright/test'
+
+import { TESS } from '../sections'
+import { unique } from './app'
+
+async function asTess(context: BrowserContext) {
+  await context.addCookies([
+    { name: 'e2e_as', value: TESS, url: String(test.info().project.use.baseURL) },
+  ])
+}
+
+const main = (page: Page) => page.getByRole('main')
+
+/** A deal of this test's own, made with the page's own "New deal" button. */
+async function newDeal(page: Page, title: string) {
+  await page.goto('/pages/pipeline')
+  await main(page).getByRole('button', { name: 'New deal' }).click()
+
+  const dialog = page.getByRole('dialog')
+  await dialog.getByLabel('Title').fill(title)
+  await dialog.getByRole('button', { name: 'Create deal' }).click()
+  await expect(dialog).toBeHidden()
+}
+
+test("a page of the Spool's own is in the sidebar, and draws the kit and the app's own component", async ({
+  page,
+}) => {
+  await page.goto('/')
+  await page.getByRole('navigation').getByRole('link', { name: 'Pipeline', exact: true }).click()
+
+  await expect(page).toHaveURL(/\/pages\/pipeline$/)
+  await expect(main(page).getByRole('link', { name: /Globex expansion/ })).toBeVisible()
+  await expect(main(page).getByRole('link', { name: /Globex pilot/ })).toBeVisible()
+  // The app's own component (e2e/spool.ui.tsx), given what a Query counted.
+  await expect(page.locator('[data-own="deal-count"]')).toContainText(/\d+ deals in all/)
+  await expect(page.locator('[data-layout="errors"]')).toHaveCount(0)
+})
+
+test('a record made from the page is on it at once, and typing searches', async ({ page }) => {
+  const title = unique('Layout deal')
+  await newDeal(page, title)
+
+  // The page read its queries again: nobody reloaded it.
+  await expect(main(page).getByRole('link', { name: new RegExp(title) })).toBeVisible()
+
+  await page.getByRole('searchbox', { name: 'Search deals' }).fill(title)
+  await expect(main(page).getByRole('link', { name: /Globex pilot/ })).toHaveCount(0)
+  await expect(main(page).getByRole('link', { name: new RegExp(title) })).toBeVisible()
+
+  await page.getByRole('searchbox', { name: 'Search deals' }).fill('no deal is called this')
+  await expect(main(page).getByText('No deals match.')).toBeVisible()
+})
+
+test('someone the record layout is not for keeps the classic page', async ({ page }) => {
+  const title = unique('Classic deal')
+  await newDeal(page, title)
+
+  await main(page)
+    .getByRole('link', { name: new RegExp(title) })
+    .click()
+
+  await expect(page.getByRole('heading', { level: 1, name: title })).toBeVisible()
+  await expect(page.locator('[data-guide="record-tabs"]')).toBeVisible()
+  await expect(page.locator('[data-layout="stages"]')).toHaveCount(0)
+  await expect(page.getByRole('link', { name: 'Classic view' })).toHaveCount(0)
+  await expect(page.getByRole('link', { name: 'Custom view' })).toHaveCount(0)
+})
+
+test('the role it is for gets the story, moves the deal along it, and can still open the classic page', async ({
+  page,
+}) => {
+  await asTess(page.context())
+  const title = unique('Story deal')
+  await newDeal(page, title)
+
+  await main(page)
+    .getByRole('link', { name: new RegExp(title) })
+    .click()
+
+  await expect(page.getByRole('heading', { level: 1, name: title })).toBeVisible()
+  await expect(page.locator('[data-guide="record-tabs"]')).toHaveCount(0)
+
+  const stages = page.locator('[data-layout="stages"]')
+  await stages.getByRole('button', { name: 'Negotiation' }).click()
+
+  // Saved, and the page read the record again: the step is the current one, and the timeline says so.
+  await expect(stages.getByRole('button', { name: 'Negotiation' })).toHaveAttribute(
+    'aria-current',
+    'step',
+  )
+
+  await expect(main(page).getByText('changed Stage to Negotiation')).toBeVisible()
+
+  // A field edited in place, as on the classic page.
+  await page.locator('[data-guide="field:value"]').getByRole('button').click()
+  await page.locator('[data-guide="field:value"]').getByRole('spinbutton').fill('4200')
+  await page.keyboard.press('Enter')
+  await expect(page.locator('[data-layout="header"]')).toContainText('$4,200.00')
+
+  await page.reload()
+
+  await expect(stages.getByRole('button', { name: 'Negotiation' })).toHaveAttribute(
+    'aria-current',
+    'step',
+  )
+
+  // The classic page is one click away, stays classic from tab to tab, and leads back.
+  await page.getByRole('link', { name: 'Classic view' }).click()
+  await expect(page.locator('[data-guide="record-tabs"]')).toBeVisible()
+  await page.locator('[data-guide="tab:activity"]').click()
+  await expect(page).toHaveURL(/view=classic/)
+  await expect(page.locator('[data-layout="stages"]')).toHaveCount(0)
+
+  await page.getByRole('link', { name: 'Custom view' }).click()
+  await expect(stages).toBeVisible()
+  await expect(page.locator('[data-layout="errors"]')).toHaveCount(0)
+})

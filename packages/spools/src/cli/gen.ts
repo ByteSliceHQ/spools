@@ -111,6 +111,25 @@ if (problems.length > 0) {
   process.exit(1)
 }
 
+// A layout that will not draw as written (`ui` in the config): said here, where the config is checked.
+const { checkLayouts, problemLines } = await import('../crm/openui/check')
+
+for (const layout of checkLayouts(config)) {
+  for (const line of problemLines(layout.problems.filter((p) => p.severity === 'error'))) {
+    console.warn(`⚠ ${layout.path}: ${line} (spools ui check says more)`)
+  }
+}
+
+// A page of the Spool's own is served by one route file, which an app made before layouts hasn't.
+if (
+  Object.keys(config.ui?.pages ?? {}).length > 0 &&
+  !(await Bun.file(`${root}src/routes/_crm/pages.$page.tsx`).exists())
+) {
+  console.warn(
+    "⚠ ui.pages needs src/routes/_crm/pages.$page.tsx: `createFileRoute('/_crm/pages/$page')(customPage)` from @swirls/spools/pages/custom (docs/layouts.md)",
+  )
+}
+
 // A module's pages and endpoints need a route file in the app each: say which are not there yet.
 for (const problem of routeProblems(routeStatus(root, installed))) {
   console.warn(`⚠ ${problem} (spools modules says what to put in it)`)

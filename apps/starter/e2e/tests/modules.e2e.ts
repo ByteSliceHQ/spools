@@ -2,7 +2,7 @@ import { expect, type Page, test } from '@playwright/test'
 
 // The example Approvals module (examples/modules/approvals) in a running app: the
 // modules server's Spool uses it, set to approve deals (e2e/spool.server.ts), and
-// its browser half is listed in e2e/spool.ui.ts. Each of its slots is drawn where
+// its browser half is listed in e2e/spool.ui.tsx. Each of its slots is drawn where
 // the framework puts it, and its panels get their data from its server functions.
 
 const slot = (page: Page, name: string) => page.locator(`[data-slot="${name}"]`)
