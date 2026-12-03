@@ -128,7 +128,7 @@ export const resend = (): EmailAdapter => ({
               signature: headers.get('svix-signature') ?? '',
             },
           }),
-        catch: () => null,
+        catch: () => new EmailError({ message: 'The webhook signature did not check out' }),
       }).pipe(
         // A signed event in a shape this code doesn't know is about nothing the CRM acts on.
         Effect.map((event) =>
@@ -137,7 +137,7 @@ export const resend = (): EmailAdapter => ({
             onSome: deliveryOf,
           }),
         ),
-        Effect.orElseSucceed(() => 'unverified' as const),
+        Effect.orElseSucceed((): Delivery => 'unverified'),
       )
     })
 
