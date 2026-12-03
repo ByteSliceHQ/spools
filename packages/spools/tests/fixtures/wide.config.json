@@ -1,0 +1,235 @@
+{
+  "version": 1,
+  "app": {
+    "name": "Wide Records Test"
+  },
+  "access": {
+    "allowedDomains": ["example.com"]
+  },
+  "objects": {
+    "jobs": {
+      "label": "Job",
+      "labelPlural": "Jobs",
+      "titleField": "name",
+      "fields": {
+        "name": {
+          "type": "text",
+          "required": true,
+          "searchable": true
+        },
+        "detail01": {
+          "type": "text"
+        },
+        "detail02": {
+          "type": "text"
+        },
+        "detail03": {
+          "type": "text"
+        },
+        "detail04": {
+          "type": "text"
+        },
+        "detail05": {
+          "type": "text"
+        },
+        "detail06": {
+          "type": "text"
+        },
+        "detail07": {
+          "type": "text"
+        },
+        "detail08": {
+          "type": "text"
+        },
+        "detail09": {
+          "type": "text"
+        },
+        "detail10": {
+          "type": "text"
+        },
+        "detail11": {
+          "type": "text"
+        },
+        "detail12": {
+          "type": "text"
+        },
+        "detail13": {
+          "type": "text"
+        },
+        "detail14": {
+          "type": "text"
+        },
+        "detail15": {
+          "type": "text"
+        },
+        "detail16": {
+          "type": "text"
+        },
+        "detail17": {
+          "type": "text"
+        },
+        "detail18": {
+          "type": "text"
+        },
+        "detail19": {
+          "type": "text"
+        },
+        "detail20": {
+          "type": "text"
+        },
+        "detail21": {
+          "type": "text"
+        },
+        "detail22": {
+          "type": "text"
+        },
+        "detail23": {
+          "type": "text"
+        },
+        "detail24": {
+          "type": "text"
+        },
+        "detail25": {
+          "type": "text"
+        },
+        "detail26": {
+          "type": "text"
+        },
+        "detail27": {
+          "type": "text"
+        },
+        "detail28": {
+          "type": "text"
+        },
+        "detail29": {
+          "type": "text"
+        },
+        "detail30": {
+          "type": "text"
+        },
+        "detail31": {
+          "type": "text"
+        },
+        "detail32": {
+          "type": "text"
+        },
+        "detail33": {
+          "type": "text"
+        },
+        "detail34": {
+          "type": "text"
+        },
+        "detail35": {
+          "type": "text"
+        },
+        "detail36": {
+          "type": "text"
+        },
+        "detail37": {
+          "type": "text"
+        },
+        "detail38": {
+          "type": "text"
+        },
+        "detail39": {
+          "type": "text"
+        },
+        "detail40": {
+          "type": "text"
+        },
+        "detail41": {
+          "type": "text"
+        },
+        "detail42": {
+          "type": "text"
+        },
+        "detail43": {
+          "type": "text"
+        },
+        "detail44": {
+          "type": "text"
+        },
+        "detail45": {
+          "type": "text"
+        },
+        "detail46": {
+          "type": "text"
+        },
+        "detail47": {
+          "type": "text"
+        },
+        "detail48": {
+          "type": "text"
+        },
+        "detail49": {
+          "type": "text"
+        },
+        "detail50": {
+          "type": "text"
+        },
+        "detail51": {
+          "type": "text"
+        },
+        "detail52": {
+          "type": "text"
+        },
+        "detail53": {
+          "type": "text"
+        },
+        "detail54": {
+          "type": "text"
+        },
+        "detail55": {
+          "type": "text"
+        },
+        "detail56": {
+          "type": "text"
+        },
+        "detail57": {
+          "type": "text"
+        },
+        "detail58": {
+          "type": "text"
+        },
+        "detail59": {
+          "type": "text"
+        },
+        "detail60": {
+          "type": "text"
+        }
+      },
+      "views": [
+        {
+          "id": "all",
+          "label": "All jobs",
+          "type": "table",
+          "columns": ["name"]
+        }
+      ]
+    },
+    "deals": {
+      "label": "Deal",
+      "labelPlural": "Deals",
+      "titleField": "name",
+      "fields": {
+        "name": {
+          "type": "text",
+          "required": true,
+          "searchable": true
+        },
+        "job": {
+          "type": "relation",
+          "to": "jobs"
+        }
+      },
+      "views": [
+        {
+          "id": "all",
+          "label": "All deals",
+          "type": "table",
+          "columns": ["name", "job"]
+        }
+      ]
+    }
+  }
+}
