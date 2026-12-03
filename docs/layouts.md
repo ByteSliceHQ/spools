@@ -59,6 +59,37 @@ missing and when a layout will not draw as written.
 | `nav`    | no       | `false` leaves the page out of the sidebar, to be reached by a link.                                                    |
 | `roles`  | no       | The [roles](roles.md) whose sidebar lists it. Without it, everyone's. The page still opens for anyone with its address. |
 
+## The sidebar's order
+
+`ui.nav` puts the links above the records in the order you want, and leaves out the ones you
+don't use:
+
+```json
+"ui": {
+  "nav": {
+    "order": ["home", "pages.today", "entry.approvals", "tasks"],
+    "hide": ["workflows"]
+  }
+}
+```
+
+| Key     | Description                                                                                              |
+| ------- | -------------------------------------------------------------------------------------------------------- |
+| `order` | These first, in this order. Every other link follows in its usual place, so you name only what you move. |
+| `hide`  | Left out of the sidebar. Presentation only: the page still opens for anyone with its address.            |
+
+A link is named by:
+
+- one of the CRM's own pages: `home`, `tasks`, `notes`, `files`, `reports`, `workflows`,
+  `marketing`, `integrations`, `team`;
+- `pages.<key>` for a page of your own (`ui.pages`);
+- `entry.<key>` for a link a [module](modules.md#the-browser-half) or your app adds, by the
+  `key` of its `sidebar` entry.
+
+A link someone isn't shown anyway (Team for someone who isn't an admin, a page for a role they
+don't hold) is skipped. A page that isn't in `ui.pages`, a name that is none of these and a
+link named twice are refused when the config is checked. `ui.nav` works without any layout.
+
 `pages` is then a reserved address: an object can't have the key `pages` in a Spool that has
 pages of its own.
 

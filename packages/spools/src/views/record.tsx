@@ -267,6 +267,11 @@ function ClassicRecordPage({ hasLayout }: { hasLayout: boolean }): ReactNode {
       const res = await runActionFn({ data: { objectKey: object, id, actionId } })
       setFlash({ kind: 'ok', text: res.message })
       await router.invalidate()
+
+      // What the action made (a conversion's new record): go to it.
+      if (res.open !== undefined && /^\/(?!\/)/.test(res.open)) {
+        await router.navigate({ to: res.open })
+      }
     } catch (err) {
       setFlash({ kind: 'error', text: err instanceof Error ? err.message : 'Action failed' })
     }

@@ -189,6 +189,11 @@
           "id": "markCustomer",
           "label": "Mark as customer",
           "run": "local:markCustomer"
+        },
+        {
+          "id": "makeDeal",
+          "label": "Make a deal",
+          "run": "convert:dealFromContact"
         }
       ]
     },
@@ -297,6 +302,19 @@
       "run": "swirls:new_contact"
     }
   ],
+  "conversions": {
+    "dealFromContact": {
+      "from": "contacts",
+      "to": "deals",
+      "fields": {
+        "title": "name",
+        "company": "company",
+        "contact": { "value": "@record" },
+        "owner": ["owner", { "value": "@me" }]
+      },
+      "set": { "status": "qualified" }
+    }
+  },
   "campaigns": {
     "onboarding": {
       "label": "Onboarding",

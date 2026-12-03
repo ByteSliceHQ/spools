@@ -621,6 +621,11 @@ function RecordActionsView({ record }: { record: RecordData | undefined }) {
 
       setFlash({ ok: true, text: result.message })
       await router.invalidate()
+
+      // What the action made (a conversion's new record): go to it.
+      if (result.open !== undefined && isCrmPath(result.open)) {
+        await router.navigate({ to: result.open })
+      }
     } catch (error) {
       setFlash({ ok: false, text: messageOf(error, 'That did not work.') })
     }

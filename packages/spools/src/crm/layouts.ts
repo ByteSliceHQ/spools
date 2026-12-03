@@ -60,11 +60,45 @@ export const recordLayoutSchema = z.strictObject({
   layout: sourceSchema,
 })
 
+/** The CRM's own pages in the sidebar, in the order it lists them. */
+export const BUILT_IN_NAV = [
+  'home',
+  'tasks',
+  'notes',
+  'files',
+  'reports',
+  'workflows',
+  'marketing',
+  'integrations',
+  'team',
+] as const
+
+/** A link of the sidebar: one of the CRM's own, `pages.<key>` or `entry.<key>`. */
+const navId = z.string().trim().min(1).max(80)
+
+/**
+ * The sidebar's links above the records, as the Spool wants them. An id is one
+ * of the CRM's own pages (`BUILT_IN_NAV`), `pages.<key>` for a page of the
+ * Spool's own, or `entry.<key>` for a link a module or the app adds
+ * (`sidebar` in src/spool.ui.ts).
+ */
+export const navSchema = z.strictObject({
+  /** These first, in this order. Every other link follows, in its usual place. */
+  order: z.array(navId).max(60).optional(),
+  /**
+   * Left out of the sidebar. Presentation only: the page still opens for
+   * anyone with its address.
+   */
+  hide: z.array(navId).max(60).optional(),
+})
+
 export const layoutsSchema = z.strictObject({
   /** Pages of the Spool's own, by key: `/pages/<key>`. */
   pages: z.record(ident, layoutPageSchema).optional(),
   /** Record pages by object key. */
   records: z.record(ident, recordLayoutSchema).optional(),
+  /** The order of the sidebar's links, and the ones it leaves out. */
+  nav: navSchema.optional(),
 })
 
 export type LayoutsConfig = z.output<typeof layoutsSchema>
@@ -143,6 +177,30 @@ export function layoutIssues(cfg: ConfigLike): LayoutIssue[] {
     checkSource(['ui', 'records', key], record.layout)
   }
 
+  const builtIn: readonly string[] = BUILT_IN_NAV
+  const pageKeys = new Set(Object.keys(cfg.ui?.pages ?? {}))
+
+  for (const list of ['order', 'hide'] as const) {
+    const ids = cfg.ui?.nav?.[list] ?? []
+
+    for (const [index, id] of ids.entries()) {
+      const path = ['ui', 'nav', list, index]
+
+      if (ids.indexOf(id) !== index) {
+        issues.push({ path, message: `"${id}" is listed twice` })
+      } else if (id.startsWith('pages.')) {
+        if (!pageKeys.has(id.slice('pages.'.length))) {
+          issues.push({ path, message: `"${id}" is not a page in \`ui.pages\`` })
+        }
+      } else if (!builtIn.includes(id) && !/^entry\.[A-Za-z0-9_-]+$/.test(id)) {
+        issues.push({
+          path,
+          message: `"${id}" is not a sidebar link: use ${BUILT_IN_NAV.join(', ')}, \`pages.<key>\` or \`entry.<key>\``,
+        })
+      }
+    }
+  }
+
   return issues
 }
 
@@ -158,6 +216,24 @@ export function pagesFor(
   return Object.entries(cfg.ui?.pages ?? {})
     .filter(([, page]) => page.nav && forRoles(page.roles, held))
     .map(([key, page]) => ({ key, label: page.label, icon: page.icon }))
+}
+
+/**
+ * The sidebar's links as `ui.nav` wants them: the ones it hides left out, the
+ * ones it orders first in that order, and every other in the place it had.
+ */
+export function orderNav<Item extends { readonly id: string }>(
+  cfg: Pick<ConfigLike, 'ui'>,
+  items: readonly Item[],
+): Item[] {
+  const hide = cfg.ui?.nav?.hide ?? []
+  const order = cfg.ui?.nav?.order ?? []
+  const shown = items.filter((item) => !hide.includes(item.id))
+
+  return [
+    ...order.flatMap((id) => shown.filter((item) => item.id === id)),
+    ...shown.filter((item) => !order.includes(item.id)),
+  ]
 }
 
 /** The layout this person's record pages of `objectKey` draw, or null for the classic page. */

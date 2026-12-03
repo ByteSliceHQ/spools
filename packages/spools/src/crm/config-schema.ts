@@ -1,6 +1,7 @@
 import { z } from 'zod'
 
 import { systemTables } from '../server/store/tables'
+import { conversionIssues, conversionSource, conversionValue } from './conversions'
 import { fieldSchema, ident, isTextLike } from './field-types'
 import { isFolderName } from './files'
 import { cleanFilters, cleanSort, resolveTarget, SYSTEM_COLUMNS } from './filters'
@@ -30,6 +31,7 @@ export { type CrmField, fieldSchema } from './field-types'
  *   swirls:<workflow>   a deployed Swirls workflow, by name
  *   campaign:<key>      enroll the record in a campaign from `campaigns`
  *   local:<handler>     a handler from src/app/extensions.ts
+ *   convert:<key>       make another record from this one, as `conversions` says
  * Extensions can register more kinds; `crm:gen` and server start-up verify every
  * target resolves.
  */
@@ -323,6 +325,25 @@ const homeSchema = z.object({
   create: ident.optional(),
   /** The tile per object saying how many records there are. `false` leaves them off Home. */
   counts: z.boolean().default(true),
+  /**
+   * Links under the greeting, to the pages people go to from Home: a page of
+   * the Spool's own (`/pages/today`), a list, a page a module adds. `to` is a
+   * path in the CRM.
+   */
+  links: z
+    .array(
+      z.strictObject({
+        label: z.string().trim().min(1).max(40),
+        to: z
+          .string()
+          .regex(/^\/(?!\/)/, 'a path in the CRM, such as "/pages/today"')
+          .max(200),
+        /** An icon name, as an object's `icon`. */
+        icon: z.string().trim().min(1).max(40).optional(),
+      }),
+    )
+    .max(8)
+    .optional(),
   pipeline: z
     .object({
       object: ident,
@@ -416,6 +437,27 @@ const automationSchema = z.object({
    */
   when: z.record(ident, z.array(z.string().min(1)).min(1)).optional(),
   run: runTarget,
+})
+
+const conversionSchema = z.strictObject({
+  /** The object whose record is turned into another, */
+  from: ident,
+  /** and the object of the record that is made. */
+  to: ident,
+  /**
+   * The new record's fields, each from one source, or from the first of
+   * several that gives a value: `"amount": ["quoted", "estimate"]`.
+   */
+  fields: z
+    .record(ident, z.union([conversionSource, z.array(conversionSource).min(1).max(6)]))
+    .refine((fields) => Object.keys(fields).length > 0, 'name at least one field'),
+  /**
+   * A relation on `from` to `to` that is set to the new record. A record that
+   * already holds one is not converted again.
+   */
+  link: ident.optional(),
+  /** Values set on the record it was made from, once the new one exists: `{ "stage": "won" }`. */
+  set: z.record(ident, conversionValue).optional(),
 })
 
 export const crmConfigSchema = z
@@ -537,6 +579,12 @@ export const crmConfigSchema = z
     automations: z.array(automationSchema).default([]),
     /** Email sequences: a few emails with waits between them, sent with Resend. */
     campaigns: z.record(ident, campaignSchema).default({}),
+    /**
+     * Ways to turn a record of one object into a record of another (a lead
+     * into a deal, a deal into a job), by key. Run one from an action or an
+     * automation with `"run": "convert:<key>"`. See docs/configuration.md#conversions.
+     */
+    conversions: z.record(ident, conversionSchema).default({}),
     /**
      * Guides that show people around, by id. Use a built-in guide's id to
      * replace its words, `false` to turn it off, or a new id (with `where`) to
@@ -1167,8 +1215,24 @@ export const crmConfigSchema = z
 
     const campaignKeys = new Set(Object.keys(cfg.campaigns))
 
-    const checkTarget = (run: string, path: (string | number)[]) => {
+    const checkTarget = (run: string, path: (string | number)[], objKey: string) => {
       const [kind, name] = run.split(':')
+
+      if (kind === 'convert') {
+        const conversion = Object.hasOwn(cfg.conversions, name!)
+          ? cfg.conversions[name!]
+          : undefined
+
+        if (!conversion) {
+          ctx.addIssue({ code: 'custom', path, message: `unknown conversion "${name}"` })
+        } else if (conversion.from !== objKey) {
+          ctx.addIssue({
+            code: 'custom',
+            path,
+            message: `conversion "${name}" is of ${conversion.from}, not ${objKey}`,
+          })
+        }
+      }
 
       if (kind === 'campaign' && !campaignKeys.has(name!)) {
         ctx.addIssue({ code: 'custom', path, message: `unknown campaign "${name}"` })
@@ -1177,7 +1241,7 @@ export const crmConfigSchema = z
 
     for (const [objKey, obj] of Object.entries(cfg.objects)) {
       for (const [i, a] of obj.actions.entries()) {
-        checkTarget(a.run, ['objects', objKey, 'actions', i, 'run'])
+        checkTarget(a.run, ['objects', objKey, 'actions', i, 'run'], objKey)
         const [kind, name] = a.run.split(':')
 
         if (
@@ -1195,7 +1259,17 @@ export const crmConfigSchema = z
     }
 
     for (const [i, a] of cfg.automations.entries()) {
-      checkTarget(a.run, ['automations', i, 'run'])
+      checkTarget(a.run, ['automations', i, 'run'], a.on.split('.')[0] ?? '')
+    }
+
+    for (const [key, conversion] of Object.entries(cfg.conversions)) {
+      for (const issue of conversionIssues(cfg.objects, conversion)) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['conversions', key, ...issue.path],
+          message: issue.message,
+        })
+      }
     }
 
     for (const [key, c] of Object.entries(cfg.campaigns)) {
@@ -1356,3 +1430,5 @@ export type CrmMarketing = NonNullable<CrmConfig['marketing']>
 export type CrmHomePipeline = NonNullable<NonNullable<CrmConfig['home']>['pipeline']>
 
 export { fieldLabel, modelName, SYSTEM_FIELDS } from './naming'
+
+export type CrmConversion = CrmConfig['conversions'][string]

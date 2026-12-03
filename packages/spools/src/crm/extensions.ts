@@ -20,7 +20,12 @@ export type RunContext = {
   trigger: string
 }
 
-export type RunResult = { message: string }
+export type RunResult = {
+  /** What to tell whoever pressed the button. */
+  message: string
+  /** A page of the CRM to take them to (`/deals/<id>`): the record this made. */
+  open?: string
+}
 
 /** Handles every `"<kind>:<name>"` target of one kind. */
 export type RunTargetHandler = {

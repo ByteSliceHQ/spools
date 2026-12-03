@@ -38,7 +38,12 @@ handlers: {
 
 `ctx` is `{ objectKey, record, actor, trigger }`. Import `updateRecord` and friends
 from `@swirls/spools/extensions` so hooks and automations still run. The returned
-`message` is shown to the user.
+`message` is shown to the user. Return `open` as well (`{ message, open: "/deals/<id>" }`)
+and the record page goes to that page of the CRM once the handler has run.
+
+To make one record from another (a lead into a deal), reach for
+[`conversions`](configuration.md#conversions) in the config first: a handler is
+for what a conversion can't say.
 
 ## Hooks: react to record changes
 
