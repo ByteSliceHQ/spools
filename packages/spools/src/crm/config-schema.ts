@@ -6,6 +6,7 @@ import { isFolderName } from './files'
 import { cleanFilters, cleanSort, resolveTarget, SYSTEM_COLUMNS } from './filters'
 import { checkGuides } from './guides'
 import { ownerFields } from './home'
+import { layoutIssues, layoutsSchema } from './layouts'
 import { inverseOf, linkEnds, linksTableName, reservedBy } from './links'
 import { DELIVERIES, type TagKind, TAGS } from './marketing'
 import { modelName, tableName } from './naming'
@@ -581,9 +582,29 @@ export const crmConfigSchema = z
     // ── Live updates (src/crm/rules-schema.ts, docs/configuration.md#live) ──
     /** How often list, board and record pages check for changes. Without it they don't. */
     live: liveSchema.optional(),
+    // ── Layouts (src/crm/layouts.ts, docs/layouts.md) ──
+    /**
+     * Pages and record pages the Spool lays out itself, written in OpenUI Lang
+     * with the Spools kit. Without it every page is the CRM's own.
+     */
+    ui: layoutsSchema.optional(),
   })
   .superRefine((cfg, ctx) => {
     const objectKeys = new Set(Object.keys(cfg.objects))
+
+    // Layouts: their roles and objects exist, and each defines `root` (src/crm/layouts.ts).
+    for (const issue of layoutIssues(cfg)) {
+      ctx.addIssue({ code: 'custom', path: issue.path, message: issue.message })
+    }
+
+    // A Spool with pages of its own serves them at /pages/<key>.
+    if (Object.keys(cfg.ui?.pages ?? {}).length > 0 && objectKeys.has('pages')) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['objects', 'pages'],
+        message: '"pages" is where `ui.pages` are served: rename the object',
+      })
+    }
 
     // Record page sections, and each role's view of them (src/crm/sections.ts).
     for (const issue of sectionIssues(cfg)) {

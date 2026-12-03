@@ -131,27 +131,29 @@ import { tasksPage } from '@swirls/spools/pages/tasks'
 export const Route = createFileRoute('/_crm/tasks')(tasksPage)
 ```
 
-| Import                   | What it is                                                                                                                                                                                                         |
-| ------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `@swirls/spools/pages/*` | Route options for each page: `home`, `list`, `record`, `tasks`, `notes`, `files`, `reports`, `workflows`, `integrations`, `marketing`, `team`, `assistant`, `sign-in`, `unsubscribe`, and the `layout` around them |
-| `@swirls/spools/api/*`   | Handlers for each endpoint under `/api`                                                                                                                                                                            |
-| `@swirls/spools/ui/*`    | The interface's own components, for pages you write, and `ui/slots` for [modules](modules.md#the-browser-half)                                                                                                     |
+| Import                   | What it is                                                                                                                                                                                                                   |
+| ------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `@swirls/spools/pages/*` | Route options for each page: `home`, `list`, `record`, `tasks`, `notes`, `files`, `reports`, `workflows`, `integrations`, `marketing`, `team`, `assistant`, `custom`, `sign-in`, `unsubscribe`, and the `layout` around them |
+| `@swirls/spools/api/*`   | Handlers for each endpoint under `/api`                                                                                                                                                                                      |
+| `@swirls/spools/ui/*`    | The interface's own components, for pages you write, and `ui/slots` for [modules](modules.md#the-browser-half), and `defineLayoutComponent` for [layouts](layouts.md#your-own-components)                                    |
 
 ## The `spools` command
 
 Run in a Spool's folder. The scripts in `package.json` call it for you.
 
-| Command                  | What it does                                                                                                                                                                                  |
-| ------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `spools gen`             | Checks `crm.config.json`, with the modules' parts in it, and regenerates `prisma/schema.prisma` and `crm.config.schema.json`, then emits Prisma's contract (`--no-emit` leaves that step out) |
-| `spools init`            | First run: names the CRM, sets who may use it, writes `.env` with fresh secrets                                                                                                               |
-| `spools harden`          | Takes Supabase's Data API roles off the tables, and fails if row-level security is off anywhere                                                                                               |
-| `spools stats`           | Recomputes the last activity, last contact, and next task dates on every record                                                                                                               |
-| `spools scopes backfill` | Gives the rows that hang off records their record's scope. Run after every change to `scopes.objects`. See [Security](security.md#record-scopes)                                              |
-| `spools modules`         | Lists what each module adds and the route files they expect. Exits 1 while one is missing, printing what to put in it                                                                         |
-| `spools rules [object]`  | Lists the records that already break a `unique` rule, by id. Exits 1 while any do. Run before `db:push` or `db:plan`. See [Database](database.md#uniqueness-rules)                            |
-| `spools timeline redact` | Rewrites old timeline lines that name records of an object someone is now kept from. See [Roles](roles.md#access)                                                                             |
-| `spools check-client`    | Fails if Effect, which server code runs on, reached the browser bundle                                                                                                                        |
+| Command                  | What it does                                                                                                                                                                                         |
+| ------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `spools gen`             | Checks `crm.config.json`, with the modules' parts in it, and regenerates `prisma/schema.prisma` and `crm.config.schema.json`, then emits Prisma's contract (`--no-emit` leaves that step out)        |
+| `spools init`            | First run: names the CRM, sets who may use it, writes `.env` with fresh secrets                                                                                                                      |
+| `spools harden`          | Takes Supabase's Data API roles off the tables, and fails if row-level security is off anywhere                                                                                                      |
+| `spools stats`           | Recomputes the last activity, last contact, and next task dates on every record                                                                                                                      |
+| `spools scopes backfill` | Gives the rows that hang off records their record's scope. Run after every change to `scopes.objects`. See [Security](security.md#record-scopes)                                                     |
+| `spools modules`         | Lists what each module adds and the route files they expect. Exits 1 while one is missing, printing what to put in it                                                                                |
+| `spools rules [object]`  | Lists the records that already break a `unique` rule, by id. Exits 1 while any do. Run before `db:push` or `db:plan`. See [Database](database.md#uniqueness-rules)                                   |
+| `spools timeline redact` | Rewrites old timeline lines that name records of an object someone is now kept from. See [Roles](roles.md#access)                                                                                    |
+| `spools ui check`        | Says what is wrong with each layout (`ui` in the config). Exits 1 when one will not draw; `--strict` also refuses a component the kit hasn't. See [Layouts](layouts.md#checking-and-writing-layouts) |
+| `spools ui prompt`       | Prints what a coding agent needs to write a layout: the language, the kit, the tools, and this Spool's objects and fields                                                                            |
+| `spools check-client`    | Fails if Effect, which server code runs on, reached the browser bundle                                                                                                                               |
 
 A new Spool's `package.json` has a script for most of them: `crm:gen`, `init`, `db:harden`,
 `db:stats`, `db:scopes`, `db:rules`. `bun run build` ends with `spools check-client`.

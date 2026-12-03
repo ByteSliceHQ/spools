@@ -1,5 +1,7 @@
+import type { ComponentRenderProps } from '@openuidev/react-lang'
 import { Link } from '@tanstack/react-router'
 import { Component, type ComponentType, createContext, type ReactNode, useContext } from 'react'
+import type { z } from 'zod'
 
 import type { CrmRecord } from '../../server/store/objects'
 import type { PublicCrmConfig } from '../config'
@@ -52,11 +54,53 @@ export type SidebarEntry = SlotEntry & {
   readonly icon?: ComponentType<{ className?: string; strokeWidth?: number }>
 }
 
+/** What a layout component is handed: its arguments, and how to draw a child it was given. */
+export type LayoutComponentProps<Props> = {
+  readonly props: Props
+  readonly renderNode: ComponentRenderProps['renderNode']
+}
+
+/**
+ * A component of the app's own for layouts (`ui` in crm.config.json), beside
+ * the Spools kit: `CrewThread(job.record)`. `props` are its arguments in the
+ * order they are written. See docs/layouts.md#your-own-components.
+ */
+export type LayoutComponent = {
+  readonly name: string
+  /** What it is for: a coding agent reads this to decide when to use it. */
+  readonly description: string
+  readonly props: z.ZodObject
+  readonly Component: ComponentType<LayoutComponentProps<z.output<z.ZodObject>>>
+}
+
+/** A layout component, with its arguments typed by `props`. */
+export function defineLayoutComponent<Schema extends z.ZodObject>(component: {
+  readonly name: string
+  readonly description: string
+  readonly props: Schema
+  readonly Component: ComponentType<LayoutComponentProps<z.output<Schema>>>
+}): LayoutComponent {
+  const { Component: Typed, props: schema } = component
+
+  return {
+    name: component.name,
+    description: component.description,
+    props: schema,
+    // The layout's arguments are whatever its author wrote: read through the schema, they are what was asked for.
+    Component: ({ props, renderNode }) => {
+      const read = schema.safeParse(props)
+      return read.success ? <Typed props={read.data} renderNode={renderNode} /> : null
+    },
+  }
+}
+
 /** What one module, or the app, puts in the slots. */
 export type SlotFill = {
   readonly record?: readonly RecordPanel[]
   readonly home?: readonly HomePanel[]
   readonly sidebar?: readonly SidebarEntry[]
+  /** Components for layouts, beside the kit. */
+  readonly components?: readonly LayoutComponent[]
 }
 
 /** A module's browser half. `name` is the module's name, as its server half has it. */
@@ -67,6 +111,7 @@ export type SpoolUi = {
   readonly record: readonly RecordPanel[]
   readonly home: readonly HomePanel[]
   readonly sidebar: readonly SidebarEntry[]
+  readonly components: readonly LayoutComponent[]
 }
 
 /** A module's browser half. */
@@ -94,14 +139,29 @@ export function defineSpoolUi(ui: SlotFill & { readonly modules?: readonly Modul
     return entries.map(({ entry }) => entry)
   }
 
+  const components = owners.flatMap((owner) =>
+    (owner.components ?? []).map((component) => ({ owner: owner.name, component })),
+  )
+
+  const named = duplicateKeys(
+    components.map(({ component }) => ({ owner: 'layouts', key: component.name })),
+  )
+
+  if (named.length > 0) {
+    throw new Error(
+      `src/spool.ui.ts: two layout components have the same name: ${named.join(', ')}`,
+    )
+  }
+
   return {
+    components: components.map(({ component }) => component),
     record: slot((fill) => fill.record),
     home: slot((fill) => fill.home),
     sidebar: slot((fill) => fill.sidebar),
   }
 }
 
-const EMPTY: SpoolUi = { record: [], home: [], sidebar: [] }
+const EMPTY: SpoolUi = { record: [], home: [], sidebar: [], components: [] }
 
 const SpoolUiContext = createContext<SpoolUi>(EMPTY)
 
