@@ -1,5 +1,46 @@
 # @swirls/create-spools
 
+## 0.10.0
+
+### Minor Changes
+
+- 4673b1f: The sidebar's order and Home's links are yours to set in `crm.config.json`.
+
+  - **`ui.nav.order`**: the links above the records in the order you give, every other link after
+    them in its usual place. A link is one of the CRM's own pages (`home`, `tasks`, `notes`,
+    `files`, `reports`, `workflows`, `marketing`, `integrations`, `team`), `pages.<key>` for a page
+    of your own, or `entry.<key>` for a link a module or the app adds
+    (docs/layouts.md#the-sidebars-order).
+  - **`ui.nav.hide`**: links left out of the sidebar. Presentation only: the page still opens.
+  - **`home.links`**: up to eight links under Home's greeting, each `{ label, to, icon? }`, to a
+    path in the CRM (docs/configuration.md#home).
+
+  A page that isn't in `ui.pages`, a name that is no link and a link named twice are refused when
+  the config is checked.
+
+  **What existing apps do.** Nothing: without these keys the sidebar and Home are as before.
+  `SidebarEntries` (internal, in `ui/slots`) is replaced by the `useSidebarEntries` hook; nothing
+  documented used it. No table changes.
+
+- 4673b1f: Turn a record of one object into a record of another, from `crm.config.json`.
+
+  - **`conversions`**: by key, how a record of `from` becomes a record of `to`: each of the new
+    record's `fields` from a field of the old one, a fixed value (`"@today"`, `"@me"` and
+    `"@record"` among them), a value looked up in a `map`, or the first of a list that gives one.
+    `link` names the relation on the old record that is set to the new one, and keeps a record
+    from being converted twice. `set` puts values on the old record afterwards
+    (docs/configuration.md#conversions).
+  - **`"run": "convert:<key>"`**: a new built-in run target, for an action's button or an
+    automation. The new record is made as any other is, by whoever ran it.
+  - **`open` on a run target's result**: a handler may now return `{ message, open: "/deals/<id>" }`
+    and the record page goes there once it has run. A conversion opens the record it made.
+
+  The config's check refuses a conversion whose fields, objects or relations don't fit, and a
+  `convert:` target on the wrong object. The starter has `dealFromContact`, behind "Make a deal" on
+  a contact.
+
+  **What existing apps do.** Nothing: `conversions` is optional and no table changes.
+
 ## 0.9.0
 
 ### Minor Changes
