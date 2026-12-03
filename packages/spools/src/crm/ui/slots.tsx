@@ -1,5 +1,4 @@
 import type { ComponentRenderProps } from '@openuidev/react-lang'
-import { Link } from '@tanstack/react-router'
 import { Component, type ComponentType, createContext, type ReactNode, useContext } from 'react'
 import type { z } from 'zod'
 
@@ -224,35 +223,8 @@ export function HomePanels({
   ))
 }
 
-/** The sidebar's links to modules' pages, without those of objects this person's roles hide, or the Spool hasn't. */
-export function SidebarEntries({
-  objects,
-  hidden,
-  className,
-  activeClassName,
-}: {
-  objects: readonly string[]
-  hidden: readonly string[]
-  className: string
-  activeClassName: string
-}) {
-  return shownEntries(useSpoolUi().sidebar, objects, hidden).map(
-    ({ key, label, to, icon: Icon }) => (
-      <Link
-        key={key}
-        to={to}
-        data-guide={`nav:${to.slice(1)}`}
-        data-slot={`sidebar:${key}`}
-        className={className}
-        activeProps={{ className: activeClassName }}
-      >
-        {Icon ? (
-          <Icon className="text-c-fg2 size-3.5 shrink-0" strokeWidth={2} />
-        ) : (
-          <span className="size-3.5 shrink-0" />
-        )}
-        <span className="flex-1 truncate">{label}</span>
-      </Link>
-    ),
-  )
-}
+/** The sidebar links modules and the app add that this person is shown (src/crm/slots.ts). */
+export const useSidebarEntries = (
+  objects: readonly string[],
+  hidden: readonly string[],
+): SidebarEntry[] => shownEntries(useSpoolUi().sidebar, objects, hidden)

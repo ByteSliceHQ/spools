@@ -6,7 +6,7 @@ import { type Condition, ME } from '../crm/filters'
 import { OPEN_PIPELINE_LIMIT, ownerFields, winRate } from '../crm/home'
 import { fieldLabel } from '../crm/naming'
 import { hiddenObjects, roleHome } from '../crm/roles'
-import { ObjectIcon } from '../crm/ui/icons'
+import { iconNamed, ObjectIcon } from '../crm/ui/icons'
 import { Button, Count, cx, dotColor, IconButton, RelativeTime } from '../crm/ui/kit'
 import { NewRecordDialog } from '../crm/ui/new-record-dialog'
 import { objectIndex, TopBar } from '../crm/ui/shell'
@@ -178,6 +178,7 @@ export function Home(): ReactNode {
       ? { [mine.pipeline?.owners[0] ?? ownerFields(selling.owner)[0] ?? '']: user.id }
       : undefined
 
+  const links = config.home?.links ?? []
   const hour = new Date().getHours()
   const greeting = hour < 12 ? 'Good morning' : hour < 18 ? 'Good afternoon' : 'Good evening'
 
@@ -203,6 +204,25 @@ export function Home(): ReactNode {
               </Button>
             )}
           </div>
+
+          {links.length > 0 && (
+            <nav aria-label="Go to" data-guide="home-links" className="mt-4 flex flex-wrap gap-1.5">
+              {links.map((link) => {
+                const Icon = iconNamed(link.icon)
+
+                return (
+                  <Link
+                    key={link.to}
+                    to={link.to}
+                    className="border-c-line2 bg-c-raised text-c-fg hover:bg-c-hov inline-flex h-7 items-center gap-1.5 rounded-lg border px-2.5 text-[13px] font-medium whitespace-nowrap"
+                  >
+                    <Icon className="text-c-fg2 size-3.5" strokeWidth={2} />
+                    {link.label}
+                  </Link>
+                )
+              })}
+            </nav>
+          )}
 
           <form
             data-guide="home-ask"

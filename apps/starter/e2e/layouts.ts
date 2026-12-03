@@ -31,8 +31,12 @@ export function withLayouts<C extends object>(crm: C) {
   return {
     ...crm,
     ui: {
-      pages: { pipeline: { label: 'Pipeline', icon: 'handshake', layout: PIPELINE_PAGE } },
+      pages: {
+        pipeline: { label: 'Pipeline', icon: 'handshake', layout: PIPELINE_PAGE },
+      },
       records: { deals: { roles: [TAGGER], layout: DEAL_STORY } },
+      // The page right under Home, before the CRM's own pages.
+      nav: { order: ['home', 'pages.pipeline'] },
     },
   }
 }

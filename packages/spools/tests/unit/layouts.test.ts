@@ -4,6 +4,7 @@ import { crmConfigSchema } from '../../src/crm/config-schema'
 import {
   layoutText,
   MAX_LAYOUT_CHARS,
+  orderNav,
   pageLayout,
   pagesFor,
   recordLayoutFor,
@@ -117,6 +118,52 @@ describe('who is shown what', () => {
     expect(pagesFor(config, []).map((p) => p.key)).toEqual(['today'])
     expect(pagesFor(config, ['office']).map((p) => p.key)).toEqual(['today', 'money'])
     expect(pagesFor(config, ['sales'])).toEqual([{ key: 'today', label: 'Today', icon: 'home' }])
+  })
+
+  test('the sidebar is in the order `ui.nav` gives, the rest after it, without what it hides', () => {
+    const items = ['home', 'tasks', 'notes', 'pages.today', 'entry.queue'].map((id) => ({ id }))
+
+    const config = withUi((c) => {
+      c.ui.nav = { order: ['home', 'pages.today', 'entry.queue'], hide: ['notes'] }
+    })
+
+    expect(orderNav(config, items).map((item) => item.id)).toEqual([
+      'home',
+      'pages.today',
+      'entry.queue',
+      'tasks',
+    ])
+
+    // Without `ui.nav` nothing moves; a link someone isn't shown is simply not there to order.
+    expect(orderNav(withUi(), items)).toEqual(items)
+
+    expect(orderNav(config, [{ id: 'tasks' }, { id: 'home' }]).map((item) => item.id)).toEqual([
+      'home',
+      'tasks',
+    ])
+  })
+
+  test('`ui.nav` names links that exist, each once', () => {
+    const bad = (nav: Json) =>
+      crmConfigSchema.safeParse(
+        withUi((c) => {
+          c.ui.nav = nav
+        }),
+      )
+
+    expect(bad({ order: ['home', 'pages.today', 'entry.queue', 'team'] }).success).toBe(true)
+    expect(bad({ order: ['pages.nowhere'] }).success).toBe(false)
+    expect(bad({ order: ['dashboard'] }).success).toBe(false)
+    expect(bad({ hide: ['tasks', 'tasks'] }).success).toBe(false)
+  })
+
+  test('Home links go to a path in the CRM and nowhere else', () => {
+    const home = (links: Json[]) =>
+      crmConfigSchema.safeParse({ ...withUi(), home: { links } }).success
+
+    expect(home([{ label: 'Today', to: '/pages/today', icon: 'home' }])).toBe(true)
+    expect(home([{ label: 'Elsewhere', to: 'https://example.com' }])).toBe(false)
+    expect(home([{ label: 'Elsewhere', to: '//example.com' }])).toBe(false)
   })
 
   test('a page left out of the sidebar still has its layout', () => {

@@ -29,11 +29,12 @@ bun run db:push   # with DATABASE_URL set: apply the schema to that database
 | `automations`      | no       | Run something when records change. See [Automations](#automations).                                                                                                                                                 |
 | `app.sendingHours` | no       | The hours a sequence's later emails may go out in, on the clock of `app.timezone`: `{ "from": "08:00", "to": "18:00" }`, weekdays only unless `"weekdaysOnly": false`. See [Campaigns](campaigns.md#sending-hours). |
 | `campaigns`        | no       | Durable email sequences. See [Campaigns](#campaigns).                                                                                                                                                               |
+| `conversions`      | no       | Turn a record of one object into a record of another: a lead into a deal, a deal into a job. See [Conversions](#conversions).                                                                                       |
 | `guides`           | no       | Replace, turn off or add the short guides that show people around. See [Guides](guides.md#your-own-guides).                                                                                                         |
 | `modules`          | no       | Settings of the Spool's [modules](modules.md), by module name. See [Module settings](#module-settings).                                                                                                             |
 | `assistant`        | no       | How the Ask page presents the assistant, and the objects the tool API never reaches (`deny`). See [The assistant's page](#the-assistants-page).                                                                     |
 | `live`             | no       | How often list, board and record pages check for changes and refresh themselves: `{ "seconds": 20 }`. Without it they don't. See [Live updates](#live-updates).                                                     |
-| `ui`               | no       | Pages and record pages you lay out yourself, drawn with the Spools kit. See [Layouts](layouts.md).                                                                                                                  |
+| `ui`               | no       | Pages and record pages you lay out yourself, drawn with the Spools kit, and the sidebar's order (`ui.nav`). See [Layouts](layouts.md).                                                                              |
 
 ## Access
 
@@ -592,6 +593,7 @@ Buttons on the record page:
 | `swirls:<workflow>` | A deployed Swirls workflow, by name. Input: `{ objectKey, record, actor, trigger }`. See [Swirls](swirls.md). |
 | `campaign:<key>`    | Enrolls the record in a campaign (once per record).                                                           |
 | `local:<handler>`   | A handler in [`src/app/extensions.ts`](../apps/starter/src/app/extensions.ts).                                |
+| `convert:<key>`     | Makes another record from this one, as [`conversions`](#conversions) says, and opens it.                      |
 | `<kind>:<name>`     | Any kind your extensions register. See [Extending](extending.md#run-targets-add-a-new-kind).                  |
 
 `crm:gen` and server start-up check that every target resolves, so a misspelt
@@ -662,6 +664,7 @@ come for: a way to add the record they add most, and their own pipeline.
 | ----------------- | -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `create`          | no       | An object. Home shows a "New <record>" button beside the greeting. It opens the same form as the list, and then the new record. When it is the pipeline's object, the form starts with the person adding it as the owner. |
 | `counts`          | no       | `false` leaves the tile per object, with how many records there are, off Home.                                                                                                                                            |
+| `links`           | no       | Up to eight links under the greeting: `[{ "label": "Today", "to": "/pages/today", "icon": "home" }]`. `to` is a path in the CRM: a [page of your own](layouts.md), a list, a page a module adds. `icon` is optional.      |
 | `pipeline.object` | yes      | The object people sell from.                                                                                                                                                                                              |
 | `pipeline.stage`  | yes      | The `select` field that is a record's stage. See [Pipelines and stages](#pipelines-and-stages).                                                                                                                           |
 | `pipeline.owner`  | yes      | A `user` field saying whose each record is. Its label is what you call that person: "Owner", "Rep", "Designer". A list of up to three when a record has more than one person on it: `["owner", "designer"]`.              |
@@ -720,6 +723,66 @@ runs when a record comes to match, not each time one that already does is
 changed: a deal that is moved to Lost starts the sequence, and a note added to a
 lost deal does not. To change or reject a write, or to
 compare against the previous value, use [hooks](extending.md#hooks-react-to-record-changes).
+
+## Conversions
+
+Turning one record into another is an ordinary thing to do in a CRM: a lead
+becomes a deal, a won deal becomes a job, a quote becomes an order. A conversion
+says how, so nobody types it again:
+
+```json
+"conversions": {
+  "dealFromContact": {
+    "from": "contacts",
+    "to": "deals",
+    "fields": {
+      "title": "name",
+      "company": "company",
+      "contact": { "value": "@record" },
+      "owner": ["owner", { "value": "@me" }]
+    },
+    "set": { "status": "qualified" }
+  }
+}
+```
+
+Run it from a button on the record page, or by itself when a record changes:
+
+```json
+{ "id": "makeDeal", "label": "Make a deal", "run": "convert:dealFromContact" }
+```
+
+```json
+{ "on": "deals.updated", "when": { "stage": ["won"] }, "run": "convert:jobFromDeal" }
+```
+
+| Key      | What it says                                                                                                                                               |
+| -------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `from`   | The object whose record is converted. An action or automation that runs the conversion must be on this object.                                             |
+| `to`     | The object of the record that is made.                                                                                                                     |
+| `fields` | The new record's fields, by key. Each takes its value from one source, or from the first of a list that gives one.                                         |
+| `link`   | A relation on `from` to `to`. It is set to the new record, and a record that already holds one is not converted again: the button opens the record it has. |
+| `set`    | Values set on the `from` record once the new one exists, such as the stage it moves to.                                                                    |
+
+A source is one of:
+
+| Source                                          | Gives                                                                                                                            |
+| ----------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
+| `"name"`                                        | That field of the `from` record. A relation copies to a relation to the same object.                                             |
+| `{ "value": "new" }`                            | A fixed value. `"@today"` is today's date, `"@me"` whoever ran it, and `"@record"` the `from` record, for a relation back to it. |
+| `{ "from": "type", "map": { "kitchen": "k" } }` | What that field's value becomes. A value the map doesn't list gives nothing.                                                     |
+| `["quoted", "estimate", { "value": "@today" }]` | The first of these that gives a value.                                                                                           |
+
+A field none of whose sources gives a value is left out, so the new record takes
+its default. The new record is made as any other is, by whoever ran the
+conversion: role access, record scopes, required fields, hooks and automations
+all apply, and a conversion that can't make its record says why and changes
+nothing. The `from` record's timeline says what was made from it. A field that
+holds many records (`relations`) can't be copied.
+
+For anything a conversion can't say, write a
+[handler](extending.md#handlers-run-your-own-code-from-a-button-or-automation) and run it with
+`local:<handler>`.
 
 ## Campaigns
 
