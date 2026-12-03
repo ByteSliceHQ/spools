@@ -211,3 +211,57 @@ exampleTest('updates are logged to the timeline, one sentence per changed field'
   ids.splice(ids.indexOf(contact.id), 1)
   await run(records.deleteRecord('companies', company.id))
 })
+
+exampleTest('a conversion makes the other record from this one, and says where it is', async () => {
+  const contact = await run(
+    service.createRecord('contacts', { name: `Convert ${tag}`, status: 'lead' }, user),
+  )
+
+  ids.push(contact.id)
+
+  const result = await run(
+    runTarget('convert:dealFromContact', {
+      objectKey: 'contacts',
+      record: contact,
+      actor: user,
+      trigger: 'action:makeDeal',
+    }),
+  )
+
+  const [deal] = await run(
+    records.listRecords({ objectKey: 'deals', where: { contactId: contact.id } }),
+  )
+
+  try {
+    expect(deal).toMatchObject({ title: `Convert ${tag}`, owner: user.id, stage: 'discovery' })
+
+    expect(result).toEqual({
+      message: `Made the deal "Convert ${tag}"`,
+      open: `/deals/${deal?.id}`,
+    })
+
+    // `set` in the config: the contact moves on.
+    expect((await run(records.getRecord('contacts', contact.id)))?.status).toBe('qualified')
+
+    const timeline = (await run(records.listActivities('contacts', contact.id))).map(
+      (activity) => activity.summary,
+    )
+
+    expect(timeline).toContain(`made the deal "Convert ${tag}" from this contact`)
+  } finally {
+    if (deal) {
+      await run(records.deleteRecord('deals', deal.id))
+    }
+  }
+
+  await expect(
+    run(
+      runTarget('convert:dealFromContact', {
+        objectKey: 'deals',
+        record: contact,
+        actor: user,
+        trigger: 'test',
+      }),
+    ),
+  ).rejects.toThrow()
+})

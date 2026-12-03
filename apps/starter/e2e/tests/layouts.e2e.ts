@@ -33,6 +33,11 @@ test("a page of the Spool's own is in the sidebar, and draws the kit and the app
   page,
 }) => {
   await page.goto('/')
+
+  // `ui.nav.order` lists it right under Home, before the CRM's own pages.
+  const links = await page.getByRole('navigation').getByRole('link').allInnerTexts()
+  expect(links.slice(0, 3).map((text) => text.trim())).toEqual(['Home', 'Pipeline', 'Tasks'])
+
   await page.getByRole('navigation').getByRole('link', { name: 'Pipeline', exact: true }).click()
 
   await expect(page).toHaveURL(/\/pages\/pipeline$/)

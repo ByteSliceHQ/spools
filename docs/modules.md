@@ -345,7 +345,7 @@ export const approvalsUi = defineModuleUi({
 
 | Slot      | Where                                                                                                                          | The component gets              |
 | --------- | ------------------------------------------------------------------------------------------------------------------------------ | ------------------------------- |
-| `sidebar` | After the built-in pages                                                                                                       | (a link: `label`, `to`, `icon`) |
+| `sidebar` | After the built-in pages, or where [`ui.nav`](layouts.md#the-sidebars-order) puts it                                           | (a link: `label`, `to`, `icon`) |
 | `home`    | On Home, after the counts                                                                                                      | `config`                        |
 | `record`  | On a record's page, under its details, for the objects named in `objects` or that `when` accepts (every object without either) | `objectKey`, `record`, `config` |
 

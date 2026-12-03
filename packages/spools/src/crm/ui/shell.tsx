@@ -6,7 +6,6 @@ import {
   FileText,
   FolderOpen,
   Home,
-  type LucideIcon,
   Mail,
   Megaphone,
   MessageCircle,
@@ -20,6 +19,7 @@ import {
   Workflow,
 } from 'lucide-react'
 import {
+  type ComponentType,
   createContext,
   type ReactNode,
   useCallback,
@@ -30,7 +30,7 @@ import {
 } from 'react'
 
 import type { PublicCrmConfig } from '../config'
-import { pagesFor } from '../layouts'
+import { orderNav, pagesFor } from '../layouts'
 import { requestedScopes } from '../mailbox'
 import { hiddenObjects, type ObjectAccess } from '../roles'
 import type { ScopeSession } from '../scopes'
@@ -41,7 +41,7 @@ import { cx, IconButton, Kbd } from './kit'
 import { MailboxDialog } from './mailbox'
 import { SearchPalette } from './search'
 import { searchIndex, switchScope } from './session'
-import { SidebarEntries } from './slots'
+import { useSidebarEntries } from './slots'
 
 type Favorite = { objectKey: string; recordId: string; title: string }
 type Theme = 'light' | 'dark'
@@ -185,6 +185,39 @@ export function CrmShell({
   // What this person's roles leave out of the sidebar.
   // And the objects their roles keep from them altogether (docs/roles.md#access).
   const hidden = [...hiddenObjects(config, roles?.held ?? []), ...(access?.hidden ?? [])]
+  const entries = useSidebarEntries(Object.keys(config.objects), hidden)
+
+  // The links above the records: the CRM's own pages, the Spool's (`ui.pages`), and those
+  // modules and the app add, in the order and with the omissions `ui.nav` asks for.
+  const nav = orderNav<NavItem>(config, [
+    { id: 'home', to: '/', exact: true, icon: Home, label: 'Home' },
+    { id: 'tasks', to: '/tasks', icon: CheckSquare, label: 'Tasks', badge: dueTasks },
+    { id: 'notes', to: '/notes', icon: FileText, label: 'Notes' },
+    { id: 'files', to: '/files', icon: FolderOpen, label: 'Files' },
+    { id: 'reports', to: '/reports', icon: BarChart3, label: 'Reports' },
+    { id: 'workflows', to: '/workflows', icon: Workflow, label: 'Workflows' },
+    ...(config.marketing
+      ? [{ id: 'marketing', to: '/marketing', icon: Megaphone, label: 'Marketing' }]
+      : []),
+    { id: 'integrations', to: '/integrations', icon: Plug, label: 'Integrations' },
+    ...(config.roles && roles?.admin
+      ? [{ id: 'team', to: '/team', icon: Users, label: 'Team' }]
+      : []),
+    ...pagesFor(config, roles?.held ?? []).map((page) => ({
+      id: `pages.${page.key}`,
+      to: `/pages/${page.key}`,
+      icon: iconNamed(page.icon),
+      label: page.label,
+    })),
+    ...entries.map((entry) => ({
+      id: `entry.${entry.key}`,
+      to: entry.to,
+      label: entry.label,
+      slot: entry.key,
+      icon: entry.icon,
+    })),
+  ])
+
   return (
     <ShellContext value={shell}>
       <div className={cx('crm flex h-screen overflow-hidden', theme === 'dark' && 'dark')}>
@@ -277,33 +310,9 @@ export function CrmShell({
                   </div>
 
                   <nav className="flex-1 overflow-y-auto px-2 pb-3">
-                    <NavLink to="/" exact icon={Home} label="Home" />
-                    <NavLink to="/tasks" icon={CheckSquare} label="Tasks" badge={dueTasks} />
-                    <NavLink to="/notes" icon={FileText} label="Notes" />
-                    <NavLink to="/files" icon={FolderOpen} label="Files" />
-                    <NavLink to="/reports" icon={BarChart3} label="Reports" />
-                    <NavLink to="/workflows" icon={Workflow} label="Workflows" />
-                    {config.marketing && (
-                      <NavLink to="/marketing" icon={Megaphone} label="Marketing" />
-                    )}
-                    <NavLink to="/integrations" icon={Plug} label="Integrations" />
-                    {config.roles && roles?.admin && (
-                      <NavLink to="/team" icon={Users} label="Team" />
-                    )}
-                    {pagesFor(config, roles?.held ?? []).map((page) => (
-                      <NavLink
-                        key={page.key}
-                        to={`/pages/${page.key}`}
-                        icon={iconNamed(page.icon)}
-                        label={page.label}
-                      />
+                    {nav.map((item) => (
+                      <NavLink key={item.id} {...item} />
                     ))}
-                    <SidebarEntries
-                      objects={Object.keys(config.objects)}
-                      hidden={hidden}
-                      className={navItem}
-                      activeClassName={navActive.className}
-                    />
 
                     {favorites.length > 0 && (
                       <Section title="Favorites" anchor="nav-favorites">
@@ -401,28 +410,33 @@ export function CrmShell({
 const navItem = 'flex h-7 items-center gap-2 rounded-lg px-2 text-c-fg hover:bg-c-hov'
 const navActive = { className: 'bg-c-hov font-medium' }
 
-function NavLink({
-  to,
-  icon: Icon,
-  label,
-  badge,
-  exact,
-}: {
-  to: string
-  icon: LucideIcon
-  label: string
-  badge?: number
-  exact?: boolean
-}) {
+/** A link of the sidebar above the records. `id` is what `ui.nav` knows it by. */
+type NavItem = {
+  readonly id: string
+  readonly to: string
+  readonly label: string
+  readonly icon?: ComponentType<{ className?: string; strokeWidth?: number }> | undefined
+  readonly badge?: number
+  readonly exact?: boolean
+  /** The key of an entry a module or the app added (`sidebar` in src/spool.ui.ts). */
+  readonly slot?: string
+}
+
+function NavLink({ to, icon: Icon, label, badge, exact, slot }: NavItem) {
   return (
     <Link
       to={to}
-      activeOptions={{ exact }}
+      activeOptions={{ exact: exact ?? false }}
       data-guide={`nav:${to === '/' ? 'home' : to.slice(1)}`}
+      data-slot={slot === undefined ? undefined : `sidebar:${slot}`}
       className={navItem}
       activeProps={navActive}
     >
-      <Icon className="text-c-fg2 size-3.5 shrink-0" strokeWidth={2} />
+      {Icon ? (
+        <Icon className="text-c-fg2 size-3.5 shrink-0" strokeWidth={2} />
+      ) : (
+        <span className="size-3.5 shrink-0" />
+      )}
       <span className="flex-1 truncate">{label}</span>
       {!!badge && (
         <span className="bg-c-accent rounded-md px-1 text-[10px] font-semibold text-white tabular-nums">

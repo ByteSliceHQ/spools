@@ -3,6 +3,7 @@ import { Cause, Effect } from 'effect'
 import type { RunContext, RunResult, RunTargetHandler } from '../crm/extensions'
 import { automationRuns } from '../crm/sequences'
 import { enroll } from './campaigns'
+import { convert } from './conversions'
 import { mustEdit, unrestricted } from './object-access'
 import { addActivity, type CrmRecord, valueText } from './records'
 import { Agents } from './runtime/agents'
@@ -61,6 +62,13 @@ const builtIn = {
     validate: (name) =>
       Object.hasOwn(crmConfig().campaigns, name) ? null : `unknown campaign "${name}"`,
     run: (name, ctx) => runServer(enroll(name, ctx.objectKey, ctx.record, ctx.actor)),
+  },
+
+  /** Make another record from this one, as `conversions` in the config says. */
+  convert: {
+    validate: (name) =>
+      Object.hasOwn(crmConfig().conversions, name) ? null : `unknown conversion "${name}"`,
+    run: (name, ctx) => runServer(convert(name, ctx)),
   },
 
   /** A handler from `handlers` in src/app/extensions.ts. */
