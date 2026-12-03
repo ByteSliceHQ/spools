@@ -37,9 +37,11 @@ import { DATABASE_URL, databaseUrl } from '../postgres/server'
  * changes and deletes are one SQL statement each, because the ORM's
  * `where(...).update()` reads and then writes, and the store promises that a
  * check and a change are one step. A read of the first rows of each group
- * (`perGroup`) is one SQL statement too: the ORM has no window functions. A
- * transaction is the client's own, and everything a program runs inside one
- * goes through it.
+ * (`perGroup`) is one SQL statement too: the ORM has no window functions. So is
+ * a read that includes a record of more than 50 columns, with one more read for
+ * each relation it includes: the ORM would build that record with more
+ * arguments than Postgres lets a function take. A transaction is the client's
+ * own, and everything a program runs inside one goes through it.
  *
  *   DATABASE_URL (or POSTGRES_URL)   the connection string
  *
@@ -139,6 +141,27 @@ const CODEC: Record<Kind, string> = {
   boolean: 'pg/bool@1',
   date: 'pg/text@1',
   timestamp: 'pg/timestamptz-date@1',
+}
+
+/**
+ * The most columns of one included record the ORM can read in the statement
+ * that reads the rows. It builds each included record with one
+ * `json_build_object`, two arguments a column, and Postgres takes at most 100
+ * arguments to a function (FUNC_MAX_ARGS): past it, the statement is refused
+ * before it runs ("cannot pass more than 100 arguments to a function").
+ */
+const COLUMNS_IN_ONE_INCLUDE = 50
+
+/** Whether a record the query includes has more columns than the ORM can read with the rows. */
+function tooWide(table: AnyTable, query: Pick<RawQuery, 'include'>): boolean {
+  return Object.entries(query.include ?? {}).some(([name, wanted]) => {
+    const columns =
+      wanted === 'all'
+        ? Object.keys(table.relations[name]?.table().columns ?? {}).length
+        : new Set(['id', ...wanted]).size
+
+    return columns > COLUMNS_IN_ONE_INCLUDE
+  })
 }
 
 /** What `selectSql` gives back for this query: each column it reads, under its key. */
@@ -374,13 +397,17 @@ function backend(client: () => Client): Backend {
     )
   }
 
-  /** The first rows of each group, and the records they include, as the SQL stores read them. */
-  const perGroup = findWith(select)
+  /**
+   * A read as the SQL stores do it: one `selectSql` statement, then one more read
+   * for each relation it includes. For the first rows of each group, and for a
+   * read that includes a record too wide for the ORM (`tooWide`).
+   */
+  const inSteps = findWith(select)
 
   return {
     find: (table, query: RawQuery) =>
-      query.perGroup
-        ? perGroup(table, query)
+      query.perGroup || tooWide(table, query)
+        ? inSteps(table, query)
         : attempt((c) => {
             let q = matching(c, table, query.predicate)
 
