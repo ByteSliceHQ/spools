@@ -1,6 +1,6 @@
 {
   "name": "@swirls/create-spools",
-  "version": "0.9.0",
+  "version": "0.10.0",
   "description": "Make a new Spool, a CRM your coding agents build on @swirls/spools",
   "homepage": "https://spools.codes",
   "bugs": {
