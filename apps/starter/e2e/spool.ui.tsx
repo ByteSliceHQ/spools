@@ -1,3 +1,4 @@
+import { useState } from 'react'
 import { z } from 'zod'
 
 import { devAuthClient } from '@swirls/spools/auth/dev/ui'
@@ -42,6 +43,48 @@ const Nudge = defineLayoutComponent({
 })
 
 /**
+ * A component of the app's own that stays at the bottom of the page, as a panel with a form's
+ * button in it does, and whose every press is refused: the alert saying so stays up, and the
+ * button has to be reachable all the same (e2e/tests/alerts.e2e.ts).
+ */
+const SignOff = defineLayoutComponent({
+  name: 'SignOff',
+  description: 'A button at the bottom of the page that is refused, and says so.',
+  props: z.object({}),
+  Component: () => {
+    const alerts = useAlerts()
+    const [tries, setTries] = useState(0)
+
+    const signOff = () => {
+      setTries((now) => now + 1)
+      alerts.show({ tone: 'danger', text: 'Not signed off', detail: 'A deal is still open.' })
+    }
+
+    return (
+      <div
+        style={{
+          position: 'sticky',
+          bottom: 0,
+          display: 'flex',
+          justifyContent: 'center',
+          pointerEvents: 'none',
+        }}
+      >
+        <button
+          type="button"
+          data-own="sign-off"
+          data-tries={tries}
+          style={{ pointerEvents: 'auto' }}
+          onClick={signOff}
+        >
+          Sign off
+        </button>
+      </div>
+    )
+  },
+})
+
+/**
  * The example Approvals module's panels and sidebar link. One build serves
  * every server of the browser tests, so it is here for all of them; it shows
  * only on the one whose Spool uses the module (`E2E_MODULES=1`), where its
@@ -49,7 +92,7 @@ const Nudge = defineLayoutComponent({
  */
 export const ui = defineSpoolUi({
   modules: [approvalsUi],
-  components: [DealCount, Nudge],
+  components: [DealCount, Nudge, SignOff],
   // Every alert the CRM raises is heard here: the tests read what was (e2e/tests/alerts.e2e.ts).
   onAlert: (alert) => {
     const heard = document.documentElement.dataset['alertsHeard']

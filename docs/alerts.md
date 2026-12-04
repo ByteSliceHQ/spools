@@ -1,9 +1,17 @@
 # Alerts
 
 Alerts are how the CRM tells whoever is using it what is happening: a save the server
-refused, an action that finished, work that is taking a while. They are drawn in one place,
-over the bottom of the page, by the CRM's shell. The CRM's own parts raise them, and so can
-your layouts, your components and your modules.
+refused, an action that finished, work that is taking a while. They are drawn in one place
+by the CRM's shell: the top right corner of the page, under the top bar. The CRM's own parts
+raise them, and so can your layouts, your components and your modules.
+
+That corner keeps alerts off the foot of the page: a form's buttons, a panel pinned to the
+bottom and the last rows of a list stay within reach while an alert is up, one that stays
+until it is dismissed included. What an alert can be over is the right end of whatever is
+directly under the top bar (a list's search and its "New" button, the last tabs of a
+record), until it goes or is dismissed. An alert raised while a dialog is open is drawn
+behind it, and is there when the dialog closes: say what a dialog's own form got wrong in
+the dialog.
 
 ## What the CRM raises on its own
 

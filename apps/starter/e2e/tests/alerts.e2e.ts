@@ -87,3 +87,32 @@ test('a field the server will not save says so, by name, and stays until dismiss
   await alert.getByRole('button', { name: 'Dismiss' }).click()
   await expect(alert).toHaveCount(0)
 })
+
+test('an alert that stays leaves a button at the bottom of the page within reach', async ({
+  page,
+}) => {
+  // Shorter than the page, so the button is held at the foot of the window, as a pinned panel's is.
+  const height = 560
+
+  await page.setViewportSize({ width: 1280, height })
+  await page.goto('/pages/pipeline')
+
+  const signOff = page.locator('[data-own="sign-off"]')
+  const box = await signOff.boundingBox()
+
+  expect(box && height - (box.y + box.height)).toBeLessThan(80)
+
+  await signOff.click()
+
+  const alert = alerts(page).getByRole('alert')
+
+  await expect(alert).toContainText('Not signed off')
+
+  // Pressed again with the alert still up: nothing of the alert is over it.
+  await signOff.click({ timeout: 3000 })
+  await expect(signOff).toHaveAttribute('data-tries', '2')
+  await expect(alert).toHaveCount(2)
+
+  // Nor over the last of the list above it.
+  await page.getByRole('main').getByRole('link').last().click({ timeout: 3000, trial: true })
+})
