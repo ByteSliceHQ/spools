@@ -46,7 +46,7 @@ export const layoutTools = [
   {
     name: 'records',
     description:
-      'Records of an object. `where` keeps those whose fields equal the values given (a list means any of them; "@me" is whoever is signed in): `{stage: ["won", "ordering"], owner: "@me"}`. A relation is matched by id: `{client: $id}`. `q` searches the object\'s searchable fields; `sort` is `{field, dir}`; `limit` is at most 200 (50 when left out). Gives `rows` and `total`, how many match in all.',
+      'Records of an object. `where` keeps those whose fields equal the values given (a list means any of them; "@me" is whoever is signed in): `{stage: ["won", "ordering"], owner: "@me"}`. A relation is matched by id: `{client: $id}`. For more than equality a field takes `{op, value}`, one of the list filters\' questions: `{closeDate: {op: "inNext", value: 30}}`, `{amount: {op: "gte", value: 10000}}`, `{status: {op: "notIn", value: ["received"]}}`, `{dueDate: {op: "before", value: $today}}`. `q` searches the object\'s searchable fields; `sort` is `{field, dir}`; `limit` is at most 200 (50 when left out). Gives `rows` and `total`, how many match in all.',
     inputSchema: input(
       {
         object,
@@ -63,6 +63,33 @@ export const layoutTools = [
     outputSchema: {
       type: 'object',
       properties: { rows: { type: 'array' }, total: { type: 'number' } },
+    },
+    reads: true,
+  },
+  {
+    name: 'summary',
+    description:
+      'Every record of an object that `where` keeps, counted, and a number field of theirs added up: not a page of them, all of them. `by` is a select, user, relation, boolean or text field whose values are the `groups`; `sum` is a number or currency field. Each group has `value`, `label` (the option\'s label, the teammate\'s name, the record\'s title), `color`, `count`, `sum`, `weighted` (the sum by the option\'s `probability`, when options have one) and `rows`, its `top` largest records (at most 10; none when left out) with their title and the `fields` asked for. A select\'s groups are its options in order, empty ones too, or only the ones `where` names: `{object: "deals", by: "stage", sum: "amount", where: {stage: ["proposal", "negotiation"], owner: "@me"}, top: 5}`. Gives `groups`, and `count`, `sum` and `weighted` over them all; `capped` is true when there were more than 10,000 records to count.',
+    inputSchema: input(
+      {
+        object,
+        by: { type: 'string', description: 'The field to group by' },
+        sum: { type: 'string', description: 'A number or currency field to add up' },
+        where: { type: 'object' },
+        top: { type: 'number' },
+        fields: { type: 'array', items: text },
+      },
+      ['object'],
+    ),
+    outputSchema: {
+      type: 'object',
+      properties: {
+        groups: { type: 'array' },
+        count: { type: 'number' },
+        sum: { type: 'number' },
+        weighted: { type: 'number' },
+        capped: { type: 'boolean' },
+      },
     },
     reads: true,
   },

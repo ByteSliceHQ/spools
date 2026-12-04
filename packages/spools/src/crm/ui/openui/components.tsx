@@ -47,6 +47,7 @@ import {
   fieldsSpec,
   filesSpec,
   formatMoney,
+  funnelSpec,
   headingSpec,
   inputSpec,
   type KitName,
@@ -64,6 +65,8 @@ import {
   stackSpec,
   stagesSpec,
   statSpec,
+  statsSpec,
+  stepsSpec,
   tabSpec,
   tabsSpec,
   tasksSpec,
@@ -71,13 +74,14 @@ import {
   timelineSpec,
   valueSpec,
 } from '../../openui/specs'
+import { stepAt, stepSchema, stopsSchema } from '../../openui/summary'
 import { OBJECT_KEY } from '../../openui/tools'
 import { allowedOptions } from '../../options'
 import { Badge, FieldValue, type RecordData, textOf } from '../fields'
 import { FileBrowser } from '../files'
 import { fieldTypeIcons } from '../icons'
 import { InlineField } from '../inline-field'
-import { Avatar, Button, Count, cx, inputClass } from '../kit'
+import { Avatar, Button, Count, cx, dotColor, inputClass } from '../kit'
 import { NewRecordDialog } from '../new-record-dialog'
 import { emailTarget } from '../record-email'
 import { RecordPanels } from '../slots'
@@ -532,17 +536,306 @@ function statText(value: number | string | null, format: string | undefined): st
     : number.toLocaleString('en-US')
 }
 
+const tileClass = 'border-c-line bg-c-raised block min-w-36 flex-1 rounded-xl border p-3'
+
+/** One number with its label: a tile, and a link when it leads somewhere in the CRM. */
+function StatTile({
+  label,
+  value,
+  hint,
+  to,
+}: {
+  label: string
+  value: string
+  hint?: string | undefined
+  to?: string | undefined
+}) {
+  const body = (
+    <>
+      <div className="text-c-fg2 truncate text-xs">{label}</div>
+      <div className="mt-1.5 truncate text-base font-semibold tabular-nums">{value}</div>
+      {hint && <div className="text-c-fg3 mt-0.5 truncate text-xs">{hint}</div>}
+    </>
+  )
+
+  return to !== undefined && isCrmPath(to) ? (
+    <Link
+      to={to}
+      className={cx(
+        tileClass,
+        'hover:border-c-line2 focus-visible:ring-c-accent focus-visible:ring-2 focus-visible:outline-none',
+      )}
+    >
+      {body}
+    </Link>
+  ) : (
+    <div className={tileClass}>{body}</div>
+  )
+}
+
 const Stat = defineComponent({
   ...statSpec,
   component: ({ props }) => (
-    <div className="border-c-line bg-c-raised min-w-36 flex-1 rounded-xl border p-3">
-      <div className="text-c-fg2 truncate text-xs">{props.label}</div>
-      <div className="mt-1.5 truncate text-base font-semibold tabular-nums">
-        {statText(props.value, props.format)}
-      </div>
-      {props.hint && <div className="text-c-fg3 mt-0.5 truncate text-xs">{props.hint}</div>}
-    </div>
+    <StatTile
+      label={props.label}
+      value={statText(props.value, props.format)}
+      hint={props.hint}
+      to={props.to}
+    />
   ),
+})
+
+// ── Summaries ─────────────────────────────────────────────────────────────────
+
+/** A group as the `summary` tool gives one. A Query that has not answered yet gives none. */
+const summaryGroup = z.object({
+  value: z.string().nullable().catch(null),
+  label: z.string().catch(''),
+  color: z.string().nullish().catch(null),
+  count: z.number().catch(0),
+  sum: z.number().catch(0),
+  rows: anyList,
+})
+
+type SummaryGroupData = z.output<typeof summaryGroup>
+
+const groupList = listOf(summaryGroup)
+
+const plural = (count: number, one: string) =>
+  `${count.toLocaleString('en-US')} ${one}${count === 1 ? '' : 's'}`
+
+const Stats = defineComponent({
+  ...statsSpec,
+  component: ({ props }) => {
+    const sumFirst = props.show === 'sum'
+    const sumText = (group: SummaryGroupData) => statText(group.sum, props.format)
+
+    return (
+      <div className="flex flex-wrap gap-3" data-layout="stats">
+        {groupList.parse(props.groups).map((group) => (
+          <StatTile
+            key={group.value ?? ''}
+            label={group.label}
+            value={sumFirst ? sumText(group) : group.count.toLocaleString('en-US')}
+            hint={
+              sumFirst
+                ? plural(group.count, 'record')
+                : group.sum === 0
+                  ? undefined
+                  : sumText(group)
+            }
+          />
+        ))}
+      </div>
+    )
+  },
+})
+
+function FunnelRow({
+  group,
+  object,
+  widest,
+  bySum,
+  format,
+  fields,
+}: {
+  group: SummaryGroupData
+  object: string
+  /** The largest group's measure: the bar that fills the line. */
+  widest: number
+  bySum: boolean
+  format: string | undefined
+  fields: readonly string[]
+}) {
+  const config = useCrmConfig()
+  const [open, setOpen] = useState(false)
+  const id = useId()
+  const obj = Object.hasOwn(config.objects, object) ? config.objects[object] : undefined
+  const rows = recordList.parse(group.rows).filter((row) => textOf(row.id) !== '')
+  const measure = bySum ? group.sum : group.count
+  // A group with records always shows a sliver, so it is never read as empty.
+  const width = widest > 0 ? Math.max(group.count > 0 ? 3 : 0, (measure / widest) * 100) : 0
+  const more = group.count - rows.length
+  const opens = obj !== undefined && rows.length > 0
+  const titleFieldOf = (key: string) => config.objects[key]?.titleField ?? 'id'
+
+  const line = (
+    <>
+      <span className="flex min-w-0 items-center gap-2">
+        <span
+          className={cx('size-2 shrink-0 rounded-full', dotColor(group.color ?? undefined))}
+          aria-hidden="true"
+        />
+        <span className="truncate">{group.label}</span>
+      </span>
+      <span className="bg-c-hov h-2 overflow-hidden rounded-full" aria-hidden="true">
+        <span
+          className={cx('block h-full rounded-full', dotColor(group.color ?? undefined))}
+          style={{ width: `${width}%` }}
+        />
+      </span>
+      <span className="flex items-baseline gap-3 tabular-nums">
+        {bySum && (
+          <span className="text-c-fg2 w-24 text-right">
+            {group.count > 0 ? statText(group.sum, format) : ''}
+          </span>
+        )}
+        <span className="w-8 text-right font-medium">{group.count.toLocaleString('en-US')}</span>
+      </span>
+    </>
+  )
+
+  const lineClass =
+    'grid w-full grid-cols-[minmax(7rem,13rem)_1fr_auto] items-center gap-3 px-3 py-2 text-left'
+
+  return (
+    <li
+      className="border-c-line border-b last:border-b-0"
+      data-layout="funnel-group"
+      data-value={group.value ?? ''}
+    >
+      {opens ? (
+        <button
+          type="button"
+          aria-expanded={open}
+          aria-controls={id}
+          onClick={() => setOpen(!open)}
+          className={cx(
+            lineClass,
+            'hover:bg-c-hov focus-visible:ring-c-accent focus-visible:ring-2 focus-visible:outline-none',
+          )}
+        >
+          {line}
+        </button>
+      ) : (
+        <div className={cx(lineClass, group.count === 0 && 'text-c-fg3')}>{line}</div>
+      )}
+      {opens && open && (
+        <ul id={id} className="bg-c-panel border-c-line border-t px-3 py-1">
+          {rows.map((row) => (
+            <li key={textOf(row.id)}>
+              <Link
+                to="/$object/$id"
+                params={{ object, id: textOf(row.id) }}
+                className="focus-visible:ring-c-accent flex items-baseline gap-3 rounded py-1.5 hover:underline focus-visible:ring-2 focus-visible:outline-none"
+              >
+                <span className="min-w-0 flex-1 truncate">
+                  {textOf(row[obj.titleField], 'Untitled')}
+                </span>
+                {fields
+                  .filter((key) => Object.hasOwn(obj.fields, key))
+                  .map((key) => (
+                    <span key={key} className="text-c-fg2 hidden shrink-0 text-xs sm:block">
+                      <FieldValue
+                        field={obj.fields[key]}
+                        fieldKey={key}
+                        record={row}
+                        titleFieldOf={titleFieldOf}
+                        plain
+                      />
+                    </span>
+                  ))}
+              </Link>
+            </li>
+          ))}
+          {more > 0 && (
+            <li className="text-c-fg3 py-1.5 text-xs">and {more.toLocaleString('en-US')} more</li>
+          )}
+        </ul>
+      )}
+    </li>
+  )
+}
+
+const Funnel = defineComponent({
+  ...funnelSpec,
+  component: ({ props }) => {
+    const all = groupList.parse(props.groups)
+    const shown = props.hideEmpty ? all.filter((group) => group.count > 0) : all
+    // Bars of what was added up; of how many there are, when nothing was.
+    const bySum = all.some((group) => group.sum !== 0)
+    const widest = Math.max(0, ...all.map((group) => (bySum ? group.sum : group.count)))
+
+    if (!all.some((group) => group.count > 0)) {
+      return (
+        <p className="text-c-fg3 px-1 py-4 text-center">{props.empty ?? 'Nothing here yet.'}</p>
+      )
+    }
+
+    return (
+      <ul className="border-c-line bg-c-raised rounded-xl border" data-layout="funnel">
+        {shown.map((group) => (
+          <FunnelRow
+            key={group.value ?? ''}
+            group={group}
+            object={props.object}
+            widest={widest}
+            bySum={bySum}
+            format={props.format}
+            fields={keyList.parse(props.fields)}
+          />
+        ))}
+      </ul>
+    )
+  },
+})
+
+const stepList = listOf(stepSchema)
+
+/** Records as `Steps` is handed them: one, a list of them (`job.related["deals.project"]`), or nothing yet. */
+const storyRecords = anyList.transform((given) =>
+  given.flat().flatMap((value) => {
+    const read = recordData.safeParse(value)
+    return read.success && textOf(read.data.id) !== '' ? [read.data] : []
+  }),
+)
+
+const Steps = defineComponent({
+  ...stepsSpec,
+  component: ({ props }) => {
+    const steps = stepList.parse(props.steps)
+    const state = stepAt(steps, storyRecords.parse(props.records), stopsSchema.parse(props.stops))
+
+    return (
+      <div data-layout="steps">
+        <ol className="flex gap-1">
+          {steps.map((step, index) => {
+            const done = state.complete || index < state.at
+            const here = !state.complete && index === state.at
+
+            return (
+              <li
+                // Steps never reorder: their place is their identity.
+                // oxlint-disable-next-line react/no-array-index-key
+                key={index}
+                className="min-w-0 flex-1"
+                aria-current={here ? 'step' : undefined}
+                data-state={here ? 'here' : done ? 'done' : 'ahead'}
+              >
+                <div
+                  className={cx(
+                    'h-1.5 rounded-full',
+                    done && 'bg-c-accent',
+                    here && (state.stopped === null ? 'bg-c-accent/50' : 'bg-zinc-400'),
+                    !done && !here && 'bg-c-hov',
+                  )}
+                />
+                <div
+                  className={cx(
+                    'mt-1.5 truncate text-xs',
+                    here ? 'font-semibold' : done ? 'text-c-fg2' : 'text-c-fg3',
+                  )}
+                >
+                  {step.label}
+                </div>
+              </li>
+            )
+          })}
+        </ol>
+        {state.stopped !== null && <p className="text-c-fg2 mt-2">{state.stopped}</p>}
+      </div>
+    )
+  },
 })
 
 // ── Records ───────────────────────────────────────────────────────────────────
@@ -1419,6 +1712,8 @@ export const kit = {
   Text,
   Badge: BadgeView,
   Stat,
+  Stats,
+  Funnel,
   Empty,
   RecordHeader,
   RecordActions,
@@ -1426,6 +1721,7 @@ export const kit = {
   Fields,
   Value,
   Stages,
+  Steps,
   Records,
   RecordLink,
   Timeline,

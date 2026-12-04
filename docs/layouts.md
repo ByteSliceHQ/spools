@@ -160,26 +160,59 @@ language, with this Spool's objects and fields: see [Writing layouts with an age
 What `Query` and `Mutation` name. Each one calls the server function the CRM's own pages use
 for the same thing.
 
-| Tool            | For        | Takes                                       | Gives                                                                                                                            |
-| --------------- | ---------- | ------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
-| `record`        | `Query`    | `object`, `id`                              | `record`, `activities`, `tasks`, `notes`, and `related`: the records of other objects that point at it, by `"<object>.<field>"`. |
-| `records`       | `Query`    | `object`, `where?`, `q?`, `sort?`, `limit?` | `rows` and `total`, how many match in all.                                                                                       |
-| `me`            | `Query`    | nothing                                     | `id`, `name`, `email`, `roles`.                                                                                                  |
-| `update_record` | `Mutation` | `object`, `id`, `values`                    | `id`.                                                                                                                            |
-| `create_record` | `Mutation` | `object`, `values`                          | `id`.                                                                                                                            |
-| `run_action`    | `Mutation` | `object`, `id`, `action`                    | `message`. Runs one of the object's [actions](configuration.md#actions).                                                         |
-| `create_task`   | `Mutation` | `title`, `dueDate?`, `object?`, `id?`       | `id`. The task is for whoever is signed in.                                                                                      |
-| `add_note`      | `Mutation` | `object`, `id`, `body`, `title?`            | `id`.                                                                                                                            |
+| Tool            | For        | Takes                                                | Gives                                                                                                                            |
+| --------------- | ---------- | ---------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
+| `record`        | `Query`    | `object`, `id`                                       | `record`, `activities`, `tasks`, `notes`, and `related`: the records of other objects that point at it, by `"<object>.<field>"`. |
+| `records`       | `Query`    | `object`, `where?`, `q?`, `sort?`, `limit?`          | `rows` and `total`, how many match in all.                                                                                       |
+| `summary`       | `Query`    | `object`, `by?`, `sum?`, `where?`, `top?`, `fields?` | `groups`, and `count`, `sum` and `weighted` over every record that matches.                                                      |
+| `me`            | `Query`    | nothing                                              | `id`, `name`, `email`, `roles`.                                                                                                  |
+| `update_record` | `Mutation` | `object`, `id`, `values`                             | `id`.                                                                                                                            |
+| `create_record` | `Mutation` | `object`, `values`                                   | `id`.                                                                                                                            |
+| `run_action`    | `Mutation` | `object`, `id`, `action`                             | `message`. Runs one of the object's [actions](configuration.md#actions).                                                         |
+| `create_task`   | `Mutation` | `title`, `dueDate?`, `object?`, `id?`                | `id`. The task is for whoever is signed in.                                                                                      |
+| `add_note`      | `Mutation` | `object`, `id`, `body`, `title?`                     | `id`.                                                                                                                            |
 
 `records` in full:
 
 - **`where`** keeps the records whose fields equal the values given. A list means any of them,
   `"@me"` is whoever is signed in, and a relation is matched by id:
   `{stage: ["won", "ordering"], owner: "@me", client: $id}`. A field the object hasn't is refused.
+  For more than equality, a field takes `{op, value}`: one of the questions the list page's
+  [filters](configuration.md) ask, by the kind of field. `{closeDate: {op: "inNext", value: 30}}`,
+  `{amount: {op: "gte", value: 10000}}`, `{status: {op: "notIn", value: ["received"]}}`,
+  `{dueDate: {op: "before", value: $today}}`, `{client: {op: "empty"}}`. A question a field can't
+  be asked is refused too.
 - **`q`** searches the object's searchable fields, as the list page's search box does.
 - **`sort`** is `{field, dir}`, `dir` being `"asc"` or `"desc"`.
 - **`limit`** is 50 unless you say, and 200 at most. `total` counts every match, so a `Stat`
   needs no more than `limit: 1`.
+
+`summary` in full. `records` is a page of an object's records; `summary` is all of them, counted:
+
+- **`by`** is the field whose values are the groups: a select, user, relation, boolean or text
+  field. Each group has `value`, `label` (the option's label, the teammate's name, the related
+  record's title), `color`, `count`, `sum` and `rows`. A select's groups are its options in the
+  config's order, the empty ones too, so a pipeline keeps its shape; when `where` names values of
+  that field, only those. Any other field's groups are the values found, largest first. Records
+  that hold nothing are a last group, "None". Without `by` there are no groups, only the totals.
+- **`sum`** is a number or currency field to add up, for each group and over all of them.
+  When the select's options have a [`probability`](configuration.md), each group also has
+  `weighted`, its sum by that chance, and the summary their total.
+- **`where`** is `records`' own. `{owner: "@me"}` keeps a summary to whoever is signed in.
+- **`top`** brings each group's largest few records with it (largest `sum` first, 10 at most,
+  none unless you ask), with their title and the `fields` you name (6 at most), for a `Funnel` to
+  open.
+- **`capped`** is true when more than 10,000 records matched: the numbers are then of the newest
+  10,000, and the page should say so.
+
+```text
+open  = Query("summary", {object: "deals", by: "stage", sum: "amount", where: {stage: ["proposal", "negotiation"], owner: "@me"}, top: 5, fields: ["closeDate"]}, {groups: [], count: 0, sum: 0, weighted: 0})
+tiles = Row([Stat("Open deals", open.count, @Money(open.sum), "number", "/deals"), Stat("Weighted", open.weighted, "", "currency")])
+bars  = Funnel(open.groups, "deals", "currency", ["closeDate"])
+```
+
+It reads through the same list the `records` tool does, a page at a time with only the fields it
+counts by, so it counts what its reader may see and nothing else.
 
 A record carries its relations as the related record (`deal.record.company.name`) and as
 `<field>Id`. A relation's records come the other way through `related`:
@@ -189,7 +222,7 @@ to 25 of each; for all of them, or to sort and count them, ask with `records`:
 
 ## The kit
 
-Thirty-two components, Spools' own. They use the CRM's colours and controls, so a layout looks
+Thirty-five components, Spools' own. They use the CRM's colours and controls, so a layout looks
 like the rest of the CRM and follows your [theme](extending.md).
 
 ### Layout
@@ -207,13 +240,15 @@ like the rest of the CRM and follows your [theme](extending.md).
 
 ### Text and numbers
 
-| Component                             | What it draws                                                             |
-| ------------------------------------- | ------------------------------------------------------------------------- |
-| `Heading(text, level?)`               | A heading, `level` 1 to 3.                                                |
-| `Text(text, tone?)`                   | Plain text. `tone` is `default`, `muted`, `danger` or `success`.          |
-| `Badge(text, color?)`                 | A pill, in one of the colours select options use.                         |
-| `Stat(label, value?, hint?, format?)` | One number with its label. `format` is `number`, `currency` or `percent`. |
-| `Empty(text)`                         | A quiet line for when there is nothing to show.                           |
+| Component                                                      | What it draws                                                                                                                                          |
+| -------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `Heading(text, level?)`                                        | A heading, `level` 1 to 3.                                                                                                                             |
+| `Text(text, tone?)`                                            | Plain text. `tone` is `default`, `muted`, `danger` or `success`.                                                                                       |
+| `Badge(text, color?)`                                          | A pill, in one of the colours select options use.                                                                                                      |
+| `Stat(label, value?, hint?, format?, to?)`                     | One number with its label. `format` is `number`, `currency` or `percent`; `to` makes the tile a link to a page of the CRM.                             |
+| `Stats(groups, show?, format?)`                                | A tile for each group of a `summary`: its label and count, with its sum under it. `show` `"sum"` puts the sum first.                                   |
+| `Funnel(groups, object, format?, fields?, hideEmpty?, empty?)` | A `summary` as bars, one for each group in order, with its sum and count. A group that came with `rows` opens to list them, each a link to its record. |
+| `Empty(text)`                                                  | A quiet line for when there is nothing to show.                                                                                                        |
 
 ### Records
 
@@ -225,6 +260,7 @@ like the rest of the CRM and follows your [theme](extending.md).
 | `Fields(record, fields, columns?)`       | Several fields, each edited in place, in one or two columns.                                 |
 | `Value(record, field)`                   | A field as it is shown, without its label and not editable.                                  |
 | `Stages(record, field)`                  | The record's place in a select field's options, as steps in order. Choosing a step moves it. |
+| `Steps(steps, records, stops?)`          | One line of steps that a record and the records it leads to move along. Read only.           |
 | `Records(object, rows, fields?, empty?)` | A list of records, each a link to its page, with a few fields as columns.                    |
 | `RecordLink(record, label?)`             | A link to a record's page.                                                                   |
 | `Timeline(activities, limit?, empty?)`   | Activities, newest first.                                                                    |
@@ -235,6 +271,20 @@ like the rest of the CRM and follows your [theme](extending.md).
 
 `Field`, `Fields`, `Stages`, `Tasks` and `Notes` save what someone changes themselves, and the
 page reads its data again. They show nothing to edit to someone who may not change the record.
+
+`Stages` is one record's place in one field's options. `Steps` is for a story that crosses
+objects: a deal, then the job it became. Each step is `{label, on}`, and `on` names the values
+that put a record on it by `"<object>.<field>"`. Give `records` in the order the story goes: the
+last one that is on a step says where things stand, and one that is missing or still loading is
+passed over. `stops` are values that end the line early, with what to say. Reaching the last step
+marks every step done.
+
+```text
+deal = Query("record", {object: "deals", id: $id}, {record: {}})
+line = Steps([{label: "Lead", on: {"deals.stage": ["new", "contacted"]}}, {label: "Proposal", on: {"deals.stage": ["proposal"]}}, {label: "Contract", on: {"deals.stage": ["won"], "projects.stage": ["signed"]}}, {label: "Install", on: {"projects.stage": ["installing"]}}, {label: "Paid", on: {"projects.stage": ["complete"]}}], [deal.record, deal.record.project], {"deals.stage": {lost: "This deal was lost."}, "projects.stage": {cancelled: "This job was cancelled."}})
+```
+
+On the job's page the deal comes the other way: `[job.related["deals.project"], job.record]`.
 
 ### Controls
 

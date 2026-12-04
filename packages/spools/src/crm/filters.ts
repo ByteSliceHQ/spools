@@ -804,7 +804,8 @@ function cleanValue(
   return value !== undefined && !isNumber(value) && value.trim() !== '' ? value.slice(0, 500) : null
 }
 
-const isOp = (op: string): op is Op => Object.hasOwn(OP_LABELS, op)
+/** Whether a word is one of the operators a condition may carry. */
+export const isOp = (op: string): op is Op => Object.hasOwn(OP_LABELS, op)
 
 function cleanCondition(
   objects: Objects,

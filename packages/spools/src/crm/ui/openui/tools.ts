@@ -6,7 +6,7 @@ import {
   runActionFn,
   updateRecordFn,
 } from '../../../server/crm.functions'
-import { layoutRecordsFn } from '../../../server/layouts.functions'
+import { layoutRecordsFn, layoutSummaryFn } from '../../../server/layouts.functions'
 import { createTaskFn, saveNoteFn } from '../../../server/workspace.functions'
 import type { PublicCrmConfig } from '../../config'
 import { type LayoutToolName, OBJECT_KEY } from '../../openui/tools'
@@ -82,6 +82,15 @@ const recordsArgs = z.object({
   limit: z.number().optional(),
 })
 
+const summaryArgs = z.object({
+  object: z.string().min(1),
+  by: z.string().optional(),
+  sum: z.string().optional(),
+  where: whereSchema.optional(),
+  top: z.number().optional(),
+  fields: z.array(z.string()).optional(),
+})
+
 const valuesArgs = z.object({ values: rowSchema })
 
 /** Says what was wrong with a call in the layout author's terms, not the schema's. */
@@ -140,6 +149,19 @@ export function layoutToolProvider({ config, me, held, changed }: LayoutToolOpti
       const { object, ...rest } = read('records', recordsArgs, args)
       const page = await layoutRecordsFn({ data: { objectKey: object, ...rest } })
       return { rows: page.rows.map((row) => tagged(config, object, row)), total: page.total }
+    },
+
+    summary: async (args: Row) => {
+      const { object, ...rest } = read('summary', summaryArgs, args)
+      const summary = await layoutSummaryFn({ data: { objectKey: object, ...rest } })
+
+      return {
+        ...summary,
+        groups: summary.groups.map((group) => ({
+          ...group,
+          rows: group.rows.map((row) => tagged(config, object, row)),
+        })),
+      }
     },
 
     me: () => Promise.resolve(me),

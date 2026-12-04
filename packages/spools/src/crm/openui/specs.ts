@@ -141,12 +141,54 @@ export const badgeSpec = spec({
 export const statSpec = spec({
   name: 'Stat',
   description:
-    'One number with its label. `format` is number, currency or percent; `hint` is a line under it.',
+    'One number with its label. `format` is number, currency or percent; `hint` is a line under it; `to` makes the tile a link to a page of the CRM ("/deals").',
   props: z.object({
     label: z.string(),
     value: z.union([z.number(), z.string()]).nullable(),
     hint: z.string().optional(),
     format: z.enum(['number', 'currency', 'percent']).optional(),
+    to: z.string().optional(),
+  }),
+})
+
+/** Groups as the `summary` tool gives them. */
+const groups = z
+  .array(z.record(z.string(), z.unknown()))
+  .describe('`groups` from the `summary` tool')
+
+export const statsSpec = spec({
+  name: 'Stats',
+  description:
+    'A tile for each group of a summary: its label and its count, with its sum as the line under it. `show` "sum" puts the sum first; `format` (number or currency) is how the sum is written.',
+  props: z.object({
+    groups,
+    show: z.enum(['count', 'sum']).optional(),
+    format: z.enum(['number', 'currency']).optional(),
+  }),
+})
+
+export const funnelSpec = spec({
+  name: 'Funnel',
+  description:
+    "A summary as bars, one for each group in order: its label, a bar of its sum (of its count when nothing is summed), the sum and the count. A group that came with `rows` (the tool's `top`) opens to list them, each a link to its record, with `fields` of theirs beside the title. `object` is the object of those records; `format` (number or currency) is how sums are written; `hideEmpty` leaves out groups with no records; `empty` is what it says with none at all.",
+  props: z.object({
+    groups,
+    object: z.string().describe('The object key of the groups’ records'),
+    format: z.enum(['number', 'currency']).optional(),
+    fields: fields.optional().describe('Fields shown beside each record’s title'),
+    hideEmpty: z.boolean().optional(),
+    empty: z.string().optional(),
+  }),
+})
+
+export const stepsSpec = spec({
+  name: 'Steps',
+  description:
+    'One line of steps that a record, and the records it leads to, move along: a deal and then the job it became. Each step is `{label, on}`, where `on` names the values that put a record on it by "<object>.<field>": `{label: "Proposal", on: {"deals.stage": ["proposal", "negotiation"]}}`. `records` are given in the order the story goes, and the last one that is on a step says where things stand; one that is missing or still loading is passed over. `stops` are values that end the line early, with what to say: `{"deals.stage": {lost: "This deal was lost."}}`. Read only: Stages is the one that moves a record.',
+  props: z.object({
+    steps: z.array(z.record(z.string(), z.unknown())).describe('`{label, on}` in order'),
+    records: z.array(z.unknown()).describe('Records, earliest in the story first'),
+    stops: z.record(z.string(), z.unknown()).optional(),
   }),
 })
 
@@ -325,6 +367,8 @@ export const kitSpecs = {
   Text: textSpec,
   Badge: badgeSpec,
   Stat: statSpec,
+  Stats: statsSpec,
+  Funnel: funnelSpec,
   Empty: emptySpec,
   RecordHeader: recordHeaderSpec,
   RecordActions: recordActionsSpec,
@@ -332,6 +376,7 @@ export const kitSpecs = {
   Fields: fieldsSpec,
   Value: valueSpec,
   Stages: stagesSpec,
+  Steps: stepsSpec,
   Records: recordsSpec,
   RecordLink: recordLinkSpec,
   Timeline: timelineSpec,
@@ -357,7 +402,13 @@ export const kitGroups = [
     name: 'Layout',
     components: ['Page', 'Stack', 'Row', 'Columns', 'Card', 'Section', 'Tabs', 'Tab', 'Divider'],
   },
-  { name: 'Text and numbers', components: ['Heading', 'Text', 'Badge', 'Stat', 'Empty'] },
+  {
+    name: 'Text and numbers',
+    components: ['Heading', 'Text', 'Badge', 'Stat', 'Stats', 'Funnel', 'Empty'],
+    notes: [
+      'Numbers over every record come from the `summary` tool, never from counting the rows of `records`, which is one page of them: `open = Query("summary", {object: "deals", by: "stage", sum: "amount", top: 5}, {groups: [], count: 0, sum: 0})`, then `Stat("Open deals", open.count, @Money(open.sum))` and `Funnel(open.groups, "deals", "currency")`.',
+    ],
+  },
   {
     name: 'Records',
     components: [
@@ -367,6 +418,7 @@ export const kitGroups = [
       'Fields',
       'Value',
       'Stages',
+      'Steps',
       'Records',
       'RecordLink',
       'Timeline',

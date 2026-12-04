@@ -1,12 +1,12 @@
 import { beforeAll, expect } from 'bun:test'
 
-import { layoutRecords, MAX_LAYOUT_ROWS } from '../../src/server/layouts'
+import { layoutRecords, layoutSummary, MAX_LAYOUT_ROWS } from '../../src/server/layouts'
 import * as records from '../../src/server/records'
 import { Invalid } from '../../src/server/runtime/errors'
 import { failure, run } from '../../src/testing/run'
 import { exampleTest, isExampleApp } from './example-app'
 
-// What a layout's `records` tool reads (docs/layouts.md#tools), against a real database.
+// What a layout's `records` and `summary` tools read (docs/layouts.md#tools), against a real database.
 const tag = `lay${Date.now()}`
 const me = `user_me_${tag}`
 const other = `user_other_${tag}`
@@ -93,4 +93,96 @@ exampleTest('a field the object has not is refused, not ignored', async () => {
 
   expect(refused).toBeInstanceOf(Invalid)
   expect(refused.message).toBe('"colour" is not a field of deals')
+})
+
+exampleTest("where asks more than equality with one of the list filters' questions", async () => {
+  const page = await run(
+    layoutRecords(
+      {
+        objectKey: 'deals',
+        q: tag,
+        where: { value: { op: 'gte', value: 200 }, stage: { op: 'notIn', value: ['won'] } },
+        limit: 50,
+      },
+      me,
+    ),
+  )
+
+  expect(titles(page.rows).sort()).toEqual([`Mine ${tag}`, `Theirs ${tag}`])
+})
+
+exampleTest('a question a field cannot be asked is refused, not ignored', async () => {
+  const refused = await failure(
+    layoutRecords({ objectKey: 'deals', where: { stage: { op: 'gte', value: 2 } }, limit: 50 }, me),
+  )
+
+  expect(refused).toBeInstanceOf(Invalid)
+  expect(refused.message).toBe('"stage" of deals can\'t be asked "gte" with that value')
+})
+
+// Only this run's deals: nothing else in the database has these owners.
+const ours = { owner: [me, other] }
+
+exampleTest('a summary counts and adds up every matching record by a field', async () => {
+  const summary = await run(
+    layoutSummary({ objectKey: 'deals', by: 'stage', sum: 'value', where: ours, top: 1 }, me),
+  )
+
+  const group = (value: string) => summary.groups.find((one) => one.value === value)
+
+  expect(summary).toMatchObject({ count: 3, sum: 600, capped: false })
+  expect(group('proposal')).toMatchObject({ label: 'Proposal', count: 2, sum: 500 })
+  expect(group('won')).toMatchObject({ count: 1, sum: 100 })
+  // Every option keeps its place, the empty ones too.
+  expect(group('lost')).toMatchObject({ count: 0, sum: 0, rows: [] })
+  // The largest of the group comes with it, with its title.
+  expect(titles(group('proposal')?.rows ?? [])).toEqual([`Mine ${tag}`])
+})
+
+exampleTest('"@me" keeps a summary to whoever is signed in', async () => {
+  const summary = await run(
+    layoutSummary({ objectKey: 'deals', sum: 'value', where: { owner: '@me' } }, other),
+  )
+
+  expect(summary).toMatchObject({ groups: [], count: 1, sum: 200 })
+})
+
+exampleTest('grouped by a teammate or a related record, largest first', async () => {
+  const byOwner = await run(
+    layoutSummary({ objectKey: 'deals', by: 'owner', sum: 'value', where: ours }, me),
+  )
+
+  expect(byOwner.groups.map((one) => [one.value, one.count, one.sum])).toEqual([
+    [me, 2, 400],
+    [other, 1, 200],
+  ])
+
+  const byCompany = await run(
+    layoutSummary({ objectKey: 'deals', by: 'company', where: { owner: me } }, me),
+  )
+
+  expect(byCompany.groups.map((one) => [one.value, one.label, one.count])).toEqual([
+    [id.acme ?? '', `Acme ${tag}`, 1],
+    [null, 'None', 1],
+  ])
+})
+
+exampleTest("only the options `where` names are a summary's groups", async () => {
+  const summary = await run(
+    layoutSummary(
+      { objectKey: 'deals', by: 'stage', where: { ...ours, stage: ['proposal', 'won'] } },
+      me,
+    ),
+  )
+
+  expect(summary.groups.map((one) => [one.value, one.count])).toEqual([
+    ['proposal', 2],
+    ['won', 1],
+  ])
+})
+
+exampleTest('a field a summary cannot group or add up by is refused', async () => {
+  const refused = await failure(layoutSummary({ objectKey: 'deals', by: 'closeDate' }, me))
+  expect(refused).toBeInstanceOf(Invalid)
+  expect(refused.message).toContain('`by` takes a select, user, relation, boolean or text field')
 })
