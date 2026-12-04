@@ -105,6 +105,8 @@ async function contact(name: string, extra: Record<string, unknown> = {}) {
 
 beforeAll(async () => {
   process.env['APP_SECRET'] = 's'.repeat(40)
+  // Unsubscribe links need the CRM's address. Set here, not left to whichever test file ran before.
+  process.env['APP_URL'] = 'https://crm.example.com'
 
   await installStandIns({
     sequences: Sequences.layerTest(() => sequences),
