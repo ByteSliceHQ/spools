@@ -15,6 +15,7 @@ import {
   kitGroups,
   kitSpecs,
   moneyFunction,
+  alertAction,
   navigateAction,
   refreshAction,
   ROOT,
@@ -31,7 +32,7 @@ import { layoutToolNames, layoutTools } from './tools'
 export const kitLibrary = createLibrary({
   components: Object.values(kitSpecs).map((spec) => defineComponent({ ...spec, component: null })),
   componentGroups: kitGroups,
-  actions: [defineAction(navigateAction), defineAction(refreshAction)],
+  actions: [defineAction(navigateAction), defineAction(refreshAction), defineAction(alertAction)],
   functions: [defineFunction(moneyFunction), defineFunction(dayFunction)],
   root: ROOT,
 })

@@ -21,6 +21,7 @@ import type { LoggableKind } from '../crm/activity'
 import { recordLayoutFor } from '../crm/layouts'
 import { idsKey } from '../crm/links'
 import { fieldLabel } from '../crm/naming'
+import { useAlerts } from '../crm/ui/alerts'
 import { FieldValue } from '../crm/ui/fields'
 import { FileBrowser } from '../crm/ui/files'
 import { fieldTypeIcons } from '../crm/ui/icons'
@@ -145,7 +146,7 @@ function ClassicRecordPage({ hasLayout }: { hasLayout: boolean }): ReactNode {
   // Search offers what was opened lately first.
   const opened = titleOf(record[obj.titleField], 'Untitled')
   useEffect(() => rememberOpened({ objectKey: object, id, title: opened }), [object, id, opened])
-  const [flash, setFlash] = useState<{ kind: 'ok' | 'error'; text: string }>()
+  const alerts = useAlerts()
 
   const [files, setFiles] = useState<{ folderId?: string; at: string | null; note?: string }>({
     at: null,
@@ -256,24 +257,28 @@ function ClassicRecordPage({ hasLayout }: { hasLayout: boolean }): ReactNode {
 
   const close = () => navigate({ to: '/$object', params: { object }, search: list?.search ?? {} })
 
-  async function runAction(actionId: string, confirmText?: string) {
+  async function runAction(action: { id: string; label: string; confirm?: string | undefined }) {
     setMenu(null)
 
-    if (confirmText && !window.confirm(confirmText)) {
+    if (action.confirm && !window.confirm(action.confirm)) {
       return
     }
 
     try {
-      const res = await runActionFn({ data: { objectKey: object, id, actionId } })
-      setFlash({ kind: 'ok', text: res.message })
+      // Said over the page (src/crm/ui/alerts.tsx): that it is running if it takes a while, then how it ended.
+      const res = await alerts.during(
+        runActionFn({ data: { objectKey: object, id, actionId: action.id } }),
+        { doing: action.label, done: (ran) => ran.message },
+      )
+
       await router.invalidate()
 
       // What the action made (a conversion's new record): go to it.
       if (res.open !== undefined && /^\/(?!\/)/.test(res.open)) {
         await router.navigate({ to: res.open })
       }
-    } catch (err) {
-      setFlash({ kind: 'error', text: err instanceof Error ? err.message : 'Action failed' })
+    } catch {
+      // `during` has said why.
     }
   }
 
@@ -381,19 +386,6 @@ function ClassicRecordPage({ hasLayout }: { hasLayout: boolean }): ReactNode {
         )}
       </TopBar>
 
-      {flash && (
-        <div
-          className={cx(
-            'border-b border-c-line px-4 py-2 text-xs',
-            flash.kind === 'ok'
-              ? 'bg-green-500/10 text-green-700 dark:text-green-300'
-              : 'bg-red-500/10 text-c-danger',
-          )}
-        >
-          {flash.text}
-        </div>
-      )}
-
       <div className="flex min-h-0 flex-1">
         <aside className="border-c-line w-[352px] shrink-0 overflow-y-auto border-r">
           <div className="flex items-center gap-2.5 px-3 pt-3.5">
@@ -465,7 +457,7 @@ function ClassicRecordPage({ hasLayout }: { hasLayout: boolean }): ReactNode {
                 <Popover open={menu === 'more'} onClose={() => setMenu(null)}>
                   {obj.actions.length > 0 && <MenuLabel>Actions</MenuLabel>}
                   {obj.actions.map((a) => (
-                    <MenuItem key={a.id} onSelect={() => runAction(a.id, a.confirm)}>
+                    <MenuItem key={a.id} onSelect={() => runAction(a)}>
                       <Zap className="text-c-fg2 size-3.5" /> {a.label}
                     </MenuItem>
                   ))}

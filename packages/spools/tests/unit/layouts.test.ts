@@ -275,7 +275,13 @@ describe('checking a layout', () => {
   test("the prompt names the kit, the tools and this Spool's fields", () => {
     const prompt = layoutPrompt(parsed())
 
-    for (const name of [...Object.keys(kitSpecs), ...layoutToolNames, '@Navigate', '@Money']) {
+    for (const name of [
+      ...Object.keys(kitSpecs),
+      ...layoutToolNames,
+      '@Navigate',
+      '@Alert',
+      '@Money',
+    ]) {
       expect(prompt).toContain(name)
     }
 

@@ -304,7 +304,7 @@ export const panelsSpec = spec({
 export const buttonSpec = spec({
   name: 'Button',
   description:
-    'A button that runs an action: @Run a Mutation or Query, @Set a $variable, @Navigate, @Refresh. `confirm` asks before it does.',
+    'A button that runs an action: @Run a Mutation or Query, @Set a $variable, @Navigate, @Refresh, @Alert. `confirm` asks before it does.',
   props: z.object({
     label: z.string(),
     action: action().optional(),
@@ -449,6 +449,17 @@ export const refreshAction = {
   name: 'Refresh',
   description: 'Read every Query on the page again, after something changed',
   params: z.object({}),
+} as const
+
+/** `@Alert("Marked won", "success")`: tell whoever pressed the button what happened. */
+export const alertAction = {
+  name: 'Alert',
+  description:
+    'Raise an alert over the page: a few words on what happened, and how it reads (info, success, warning or danger; info when left out). After a Mutation in the same Action it is raised only when the Mutation worked',
+  params: z.object({
+    text: z.string(),
+    tone: z.enum(['info', 'success', 'warning', 'danger']).optional(),
+  }),
 } as const
 
 const amount = z.union([z.number(), z.string()]).nullable()

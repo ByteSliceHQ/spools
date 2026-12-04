@@ -137,7 +137,8 @@ list = Records("projects", jobs.rows, ["client", "value"])
   defaults and fills in when the answer comes. It reads again whenever a `$variable` in its
   arguments changes.
 - **`Mutation(tool, arguments)`** changes something when a button runs it:
-  `Button("Mark won", Action([@Run(win), @Refresh()]))`.
+  `Button("Mark won", Action([@Run(win), @Refresh(), @Alert("Marked won", "success")]))`.
+  The steps run in order and stop at a Mutation that fails, so the alert is raised only when it worked.
 - **`$variables`** hold what someone typed or chose: `$q = ""`, then `Input("q", "Search", "search", $q)`.
 - **`@` functions** work on what a Query gave: `@Count`, `@Sum`, `@Avg`, `@Min`, `@Max`,
   `@Round`, `@Filter`, `@Sort`, `@First`, `@Last`, `@Each`, and Spools' own `@Money` and `@Day`.
@@ -298,15 +299,16 @@ On the job's page the deal comes the other way: `[job.related["deals.project"], 
 
 ### Actions and functions
 
-| Name            | What it does                                                              |
-| --------------- | ------------------------------------------------------------------------- |
-| `@Run(ref)`     | Runs a `Mutation`, or reads a `Query` again.                              |
-| `@Set($v, x)`   | Sets a `$variable`. `@Reset($v)` puts it back.                            |
-| `@Navigate(to)` | Goes to a page of the CRM by its path: `"/deals/<id>"`, `"/pages/today"`. |
-| `@Refresh()`    | Reads every Query on the page again.                                      |
-| `@OpenUrl(url)` | Opens a web address in a new tab, or a CRM path in this one.              |
-| `@Money(n)`     | An amount as money: `@Money(12400)` is "$12,400".                         |
-| `@Day(date)`    | A date as people read one: `@Day("2026-12-03")` is "Dec 3, 2026".         |
+| Name                  | What it does                                                                                    |
+| --------------------- | ----------------------------------------------------------------------------------------------- |
+| `@Run(ref)`           | Runs a `Mutation`, or reads a `Query` again.                                                    |
+| `@Set($v, x)`         | Sets a `$variable`. `@Reset($v)` puts it back.                                                  |
+| `@Navigate(to)`       | Goes to a page of the CRM by its path: `"/deals/<id>"`, `"/pages/today"`.                       |
+| `@Refresh()`          | Reads every Query on the page again.                                                            |
+| `@Alert(text, tone?)` | Raises an [alert](alerts.md) over the page. `tone` is `info`, `success`, `warning` or `danger`. |
+| `@OpenUrl(url)`       | Opens a web address in a new tab, or a CRM path in this one.                                    |
+| `@Money(n)`           | An amount as money: `@Money(12400)` is "$12,400".                                               |
+| `@Day(date)`          | A date as people read one: `@Day("2026-12-03")` is "Dec 3, 2026".                               |
 
 A link or a navigation goes to a path of the CRM or to an `http`, `https`, `mailto` or `tel`
 address, and nowhere else. `@ToAssistant`, which the language also has, does nothing in a layout.

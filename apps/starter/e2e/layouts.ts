@@ -17,7 +17,7 @@ export const PIPELINE_PAGE = [
   'deals = Query("records", {object: "deals", q: $q, sort: {field: "closeDate", dir: "asc"}}, {rows: [], total: 0})',
   'won = Query("records", {object: "deals", where: {stage: "won"}, limit: 1}, {rows: [], total: 0})',
   'byStage = Query("summary", {object: "deals", by: "stage", sum: "value", top: 5, fields: ["closeDate"]}, {groups: [], count: 0, sum: 0})',
-  'stats = Row([Stat("Deals", deals.total), Stat("Won", won.total), Stat("In all", byStage.count, @Money(byStage.sum), "number", "/deals"), DealCount(deals.total)])',
+  'stats = Row([Stat("Deals", deals.total), Stat("Won", won.total), Stat("In all", byStage.count, @Money(byStage.sum), "number", "/deals"), DealCount(deals.total), Button("Check in", Action([@Alert("Pipeline checked", "success")])), Nudge()])',
 ]
 
 export const DEAL_STORY = [
