@@ -11,13 +11,15 @@ import {
 } from '../../src/crm/layouts'
 import { checkLayout, checkLayouts, kitLibrary, layoutPrompt } from '../../src/crm/openui/check'
 import { formatDay, formatMoney, kitGroups, kitSpecs, ROOT } from '../../src/crm/openui/specs'
+import { stepAt, stepSchema, summarise, summaryProblem } from '../../src/crm/openui/summary'
 import { layoutToolNames } from '../../src/crm/openui/tools'
-import { type Where, whereFilters, whereSchema } from '../../src/crm/openui/where'
+import { type Where, whereFilters, whereQuestions, whereSchema } from '../../src/crm/openui/where'
 import example from '../fixtures/example.config.json' with { type: 'json' }
 
 // Layouts (`ui` in crm.config.json, docs/layouts.md): the config's checks, who is
 // shown which, the kit's contract, what `spools ui check` says of a layout, and
-// how a `records` tool's `where` becomes the CRM's filters.
+// how a `records` tool's `where` becomes the CRM's filters, what the `summary`
+// tool makes of the records it read, and where records stand on a line of steps.
 
 type Json = Record<string, any>
 
@@ -325,5 +327,201 @@ describe('where', () => {
 
     expect(whereSchema.safeParse('stage = won').success).toBe(false)
     expect(whereSchema.safeParse({ stage: { not: 'won' } }).success).toBe(false)
+  })
+
+  test("a field takes one of the list filters' questions in place of a value", () => {
+    const asked: Where = {
+      closeDate: { op: 'inNext', value: 30 },
+      stage: { op: 'notIn', value: ['won', 'lost'] },
+      company: { op: 'notEmpty' },
+    }
+
+    expect(whereSchema.safeParse(asked).success).toBe(true)
+
+    expect(where(asked)).toEqual([
+      [
+        { field: 'closeDate', op: 'inNext', value: 30 },
+        { field: 'stage', op: 'notIn', value: ['won', 'lost'] },
+        { field: 'company', op: 'notEmpty' },
+      ],
+    ])
+
+    expect(whereQuestions({ ...asked, owner: '@me' }).map((q) => q.field)).toEqual([
+      'closeDate',
+      'stage',
+      'company',
+    ])
+  })
+
+  test('a word that is no operator asks nothing, and is known to have been asked', () => {
+    expect(where({ stage: { op: 'resembles', value: 'won' } })).toEqual([])
+
+    expect(whereQuestions({ stage: { op: 'resembles', value: 'won' } })).toEqual([
+      { field: 'stage', op: 'resembles' },
+    ])
+  })
+})
+
+describe('a summary', () => {
+  const { deals } = parsed().objects
+  const obj = deals ?? { titleField: 'title', fields: {} }
+
+  const rows = [
+    { id: 'a', title: 'A', stage: 'proposal', value: '300.00', owner: 'u1', companyId: 'c1' },
+    { id: 'b', title: 'B', stage: 'proposal', value: 200, owner: 'u2', companyId: null },
+    { id: 'c', title: 'C', stage: 'won', value: '100', owner: 'u1', companyId: 'c1' },
+    { id: 'd', title: 'D', stage: null, value: null, owner: null, companyId: null },
+  ].map((row) => ({ ...row, company: row.companyId ? { id: row.companyId, name: 'Acme' } : null }))
+
+  test('a select is its options in order, empty ones too, each counted and added up', () => {
+    const summary = summarise(obj, rows, { by: 'stage', sum: 'value' })
+
+    expect(summary.groups.map((g) => [g.value, g.label, g.count, g.sum])).toEqual([
+      ['discovery', 'Discovery', 0, 0],
+      ['proposal', 'Proposal', 2, 500],
+      ['negotiation', 'Negotiation', 0, 0],
+      ['won', 'Won', 1, 100],
+      ['lost', 'Lost', 0, 0],
+      [null, 'None', 1, 0],
+    ])
+
+    expect(summary.groups[1]?.color).toBe('blue')
+    expect(summary).toMatchObject({ count: 4, sum: 600 })
+  })
+
+  test("the weighted sum is by each option's probability", () => {
+    const summary = summarise(obj, rows, { by: 'stage', sum: 'value' })
+    expect(summary.groups.find((g) => g.value === 'proposal')?.weighted).toBe(200)
+    expect(summary.weighted).toBe(300)
+    expect(summarise(obj, rows, { by: 'owner', sum: 'value' }).weighted).toBeNull()
+  })
+
+  test('only the options `where` names, when it names some', () => {
+    const summary = summarise(obj, rows.slice(0, 3), {
+      by: 'stage',
+      only: ['won', 'proposal', 'negotiation'],
+    })
+
+    expect(summary.groups.map((g) => g.value)).toEqual(['proposal', 'negotiation', 'won'])
+  })
+
+  test('each group brings its largest few records', () => {
+    const summary = summarise(obj, rows, { by: 'stage', sum: 'value', top: 1 })
+    expect(summary.groups.find((g) => g.value === 'proposal')?.rows.map((r) => r.id)).toEqual(['a'])
+
+    expect(summarise(obj, rows, { by: 'stage' }).groups.every((g) => g.rows.length === 0)).toBe(
+      true,
+    )
+
+    expect(summarise(obj, rows, { by: 'stage', top: 999 }).groups[1]?.rows).toHaveLength(2)
+  })
+
+  test('a teammate is a name, a related record its title, largest first and the empty last', () => {
+    const byOwner = summarise(obj, rows, {
+      by: 'owner',
+      sum: 'value',
+      names: new Map([['u1', 'Ada']]),
+    })
+
+    expect(byOwner.groups.map((g) => [g.value, g.label, g.sum])).toEqual([
+      ['u1', 'Ada', 400],
+      ['u2', 'Someone no longer here', 200],
+      [null, 'None', 0],
+    ])
+
+    const byCompany = summarise(obj, rows, { by: 'company', relatedTitle: 'name' })
+
+    expect(byCompany.groups.map((g) => [g.value, g.label, g.count])).toEqual([
+      ['c1', 'Acme', 2],
+      [null, 'None', 2],
+    ])
+  })
+
+  test('without `by` there are the totals and no groups', () => {
+    expect(summarise(obj, rows, { sum: 'value' })).toEqual({
+      groups: [],
+      count: 4,
+      sum: 600,
+      weighted: null,
+    })
+  })
+
+  test("says which field it can't group or add up by", () => {
+    expect(summaryProblem(obj, 'deals', { by: 'stage', sum: 'value' })).toBeNull()
+    expect(summaryProblem(obj, 'deals', { by: 'colour' })).toBe('"colour" is not a field of deals')
+    expect(summaryProblem(obj, 'deals', { by: 'closeDate' })).toContain('"closeDate" is a date')
+    expect(summaryProblem(obj, 'deals', { sum: 'stage' })).toContain('"stage" is a select')
+  })
+})
+
+describe('a line of steps', () => {
+  const steps = [
+    { label: 'Lead', on: { 'deals.stage': ['discovery'] } },
+    { label: 'Proposal', on: { 'deals.stage': ['proposal', 'negotiation'] } },
+    { label: 'Contract', on: { 'deals.stage': 'won', 'jobs.stage': ['signed'] } },
+    { label: 'Install', on: { 'jobs.stage': ['installing'] } },
+    { label: 'Paid', on: { 'jobs.stage': ['complete'] } },
+  ].map((step) => stepSchema.parse(step))
+
+  const stops = {
+    'deals.stage': { lost: 'This deal was lost.' },
+    'jobs.stage': { cancelled: 'This job was cancelled.' },
+  }
+
+  const deal = (stage: string) => ({ _object: 'deals', id: 'd1', stage })
+  const job = (stage: string) => ({ _object: 'jobs', id: 'j1', stage })
+
+  test('a record is on the step that names its value', () => {
+    expect(stepAt(steps, [deal('negotiation')], stops)).toEqual({
+      at: 1,
+      complete: false,
+      stopped: null,
+    })
+  })
+
+  test('the last record on the line says where things stand', () => {
+    expect(stepAt(steps, [deal('won'), job('installing')], stops).at).toBe(3)
+    // A job that is on no step yet leaves the deal's word standing.
+    expect(stepAt(steps, [deal('won'), job('drafted')], stops).at).toBe(2)
+  })
+
+  test('the last step reached is the whole line done', () => {
+    expect(stepAt(steps, [deal('won'), job('complete')], stops)).toEqual({
+      at: 4,
+      complete: true,
+      stopped: null,
+    })
+  })
+
+  test('a stop ends it where the records before it had got to', () => {
+    expect(stepAt(steps, [deal('lost')], stops)).toEqual({
+      at: -1,
+      complete: false,
+      stopped: 'This deal was lost.',
+    })
+
+    expect(stepAt(steps, [deal('won'), job('cancelled')], stops)).toEqual({
+      at: 2,
+      complete: false,
+      stopped: 'This job was cancelled.',
+    })
+  })
+
+  test('no records, or none the steps name, is nowhere', () => {
+    expect(stepAt(steps, [], stops).at).toBe(-1)
+    expect(stepAt(steps, [{ _object: 'contacts', id: 'c1', stage: 'won' }]).at).toBe(-1)
+  })
+})
+
+describe('checking a layout that summarises', () => {
+  test('the summary tool and its components draw', () => {
+    expect(
+      checkLayout([
+        'root = Page([Row([Stat("Open", open.count, @Money(open.sum), "number", "/deals")]), Stats(open.groups, "sum", "currency"), Funnel(open.groups, "deals", "currency", ["closeDate"], true), line])',
+        'open = Query("summary", {object: "deals", by: "stage", sum: "value", where: {owner: "@me", closeDate: {op: "inNext", value: 30}}, top: 5, fields: ["closeDate"]}, {groups: [], count: 0, sum: 0})',
+        'deal = Query("record", {object: "deals", id: $id}, {record: {}})',
+        'line = Steps([{label: "Lead", on: {"deals.stage": ["discovery"]}}, {label: "Won", on: {"deals.stage": ["won"]}}], [deal.record], {"deals.stage": {lost: "Lost."}})',
+      ]),
+    ).toEqual([])
   })
 })

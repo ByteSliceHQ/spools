@@ -63,6 +63,30 @@ test('a record made from the page is on it at once, and typing searches', async 
   await expect(main(page).getByText('No deals match.')).toBeVisible()
 })
 
+test('a summary counts every deal by stage, and a stage opens to its deals', async ({ page }) => {
+  await page.goto('/pages/pipeline')
+
+  const funnel = page.locator('[data-layout="funnel"]')
+  const won = funnel.locator('[data-value="won"]')
+
+  // Every option of the field has its place, in the config's order.
+  await expect(funnel.locator('[data-layout="funnel-group"]').first()).toContainText('Discovery')
+  await expect(won).toContainText('Won')
+
+  await won.getByRole('button').click()
+  await won.getByRole('link', { name: /Globex pilot/ }).click()
+  await expect(page.getByRole('heading', { level: 1, name: 'Globex pilot' })).toBeVisible()
+
+  // The tile is a link to the list it counts.
+  await page.goto('/pages/pipeline')
+
+  await main(page)
+    .getByRole('link', { name: /In all/ })
+    .click()
+
+  await expect(page).toHaveURL(/\/deals$/)
+})
+
 test('someone the record layout is not for keeps the classic page', async ({ page }) => {
   const title = unique('Classic deal')
   await newDeal(page, title)
@@ -102,6 +126,14 @@ test('the role it is for gets the story, moves the deal along it, and can still 
   )
 
   await expect(main(page).getByText('changed Stage to Negotiation')).toBeVisible()
+
+  // The line of steps follows the record: open, then closed once it is won, and stopped when lost.
+  const steps = page.locator('[data-layout="steps"]')
+  await expect(steps.getByRole('listitem').first()).toHaveAttribute('aria-current', 'step')
+  await stages.getByRole('button', { name: 'Lost' }).click()
+  await expect(steps).toContainText('This deal was lost.')
+  await stages.getByRole('button', { name: 'Negotiation' }).click()
+  await expect(steps).not.toContainText('This deal was lost.')
 
   // A field edited in place, as on the classic page.
   await page.locator('[data-guide="field:value"]').getByRole('button').click()
