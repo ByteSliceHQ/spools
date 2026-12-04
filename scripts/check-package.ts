@@ -100,6 +100,7 @@ try {
       'headless.js',
       'client.js',
       'query.js',
+      'react.js',
       'start-client.js',
       'api/http.js',
       'server/http.js',

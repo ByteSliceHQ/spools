@@ -218,7 +218,12 @@
       }
     },
     {
-      "files": ["packages/spools/src/crm/filters.ts", "packages/spools/src/crm/options.ts"],
+      "files": [
+        "packages/spools/src/crm/filters.ts",
+        "packages/spools/src/crm/options.ts",
+        "packages/spools/src/crm/list-state.ts",
+        "packages/spools/src/crm/record-state.ts"
+      ],
       "rules": {
         "anti-slop/no-unknown-parameters": "off",
         "anti-slop/no-known-value-widening": "off"

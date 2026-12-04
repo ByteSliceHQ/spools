@@ -47,6 +47,7 @@
     "./http": "./src/server/http.ts",
     "./client": "./src/client.ts",
     "./query": "./src/query.ts",
+    "./react": "./src/react.ts",
     "./operations": "./src/server/operations/index.ts",
     "./vite": "./src/vite.ts",
     "./guides": "./src/crm/guides.ts",
@@ -94,6 +95,7 @@
     "zod": "^4.6.7"
   },
   "devDependencies": {
+    "@happy-dom/global-registrator": "^21.0.4",
     "@tanstack/query-core": "^5.108.4"
   },
   "peerDependencies": {
