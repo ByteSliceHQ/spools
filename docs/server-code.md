@@ -46,6 +46,7 @@ folder (it is where the request and the environment are touched), `env.ts`,
 | `packages/spools/src/server/users.ts`                                  | `Users`: who may use the CRM, the team, sign-in accounts                                                                                                                                   |
 | `packages/spools/src/server/runtime/app.ts`                            | `appLayer()` (every service, from the Spool's adapters or a test's stand-ins), the one runtime per process, `runServer` for code on promises                                               |
 | `packages/spools/src/server/runtime/boundary.ts`                       | `crmHandler`, `publicHandler`, `apiRoute`, `cronRoute`, `publicRoute`, `toolRoute`: where TanStack Start hands a request to a program                                                      |
+| `packages/spools/src/server/operations/*.ts`, `http.ts`, `headless.ts` | Every operation, defined once; the HTTP API that answers them; a whole Spool with no web framework ([Headless](headless.md))                                                               |
 | `packages/spools/src/server/runtime/request.ts`                        | `CurrentRequest`: the request's headers, abort signal and session, set by the boundary                                                                                                     |
 | `packages/spools/src/server/runtime/email.ts`                          | `Email`: sending, and reading delivery webhooks, with `Email.layerTest(sender)`                                                                                                            |
 | `packages/spools/src/server/sequences.ts`                              | `Sequences`: the campaigns the CRM runs, from the config, with `Sequences.layerTest`                                                                                                       |
@@ -109,15 +110,33 @@ export const markGuide = Effect.fn('guides.markGuide')(function* (userId: string
 
 ## A server function
 
+What the CRM does for whoever asks is an **operation**, defined once in
+`packages/spools/src/server/operations/<area>.ts`:
+
+```ts
+export const markGuide = staff('guides.mark', {
+  kind: 'write',
+  summary: 'Record that the signed-in person finished or dismissed a guide.',
+  input: guides.markInput,
+  run: ({ data, user }) =>
+    guides.markGuide(user.id, data.id, data.outcome).pipe(Effect.as({ ok: true })),
+})
+```
+
+A server function only binds one to TanStack Start, and holds no program of its own:
+
 ```ts
 export const markGuideFn = createServerFn({ method: 'POST' })
-  .validator(guides.markInput)
-  .handler(
-    crmHandler('markGuide', ({ data, user }) =>
-      guides.markGuide(user.id, data.id, data.outcome).pipe(Effect.as({ ok: true })),
-    ),
-  )
+  .validator(guides.markGuide.input)
+  .handler(crmHandler(guides.markGuide.name, guides.markGuide.run))
 ```
+
+Listed in `operations/index.ts`, the operation is also answered by the
+[HTTP API](headless.md) at `POST /api/v1/guides.mark` and known to the typed client by that
+name. So its name and the shape of its input and answer are a public contract: changing one
+is a breaking change. `staff` operations are for signed-in teammates and `open` ones answer
+anyone. An operation a front end is built on says what it answers (`answer`, schemas in
+`operations/answers.ts`), which the OpenAPI document carries.
 
 `crmHandler` checks the session and the access list, then runs the
 program with the validated `data` and the signed-in `user`. There is no other

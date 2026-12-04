@@ -485,6 +485,34 @@ model IdempotentRequest {
   @@rls
 }
 
+/// A key a script or another service calls the HTTP API with, in place of a
+/// person's session. It acts as one teammate, with their access and no more, for as
+/// long as they are on the access list. Not a CRM object: no page, search or assistant
+/// reads it.
+model ApiKey {
+  id String @id @onCreate(uuid())
+  createdAt DateTime @default(now()) @onCreate(now()) @map("created_at")
+  updatedAt temporal.UpdatedAt @map("updated_at")
+  /// What it is for, as whoever made it said: "nightly export".
+  name String
+  /// The teammate it acts as: their id at the auth provider.
+  userId String @map("user_id")
+  /// The key's seal, made by the vault for this row: the hash of its secret half and what the key may do. The secret is shown once and never kept. Empty once revoked.
+  digest String
+  /// A key that may only read: every operation that changes something refuses it.
+  readOnly Boolean @default(false) @map("read_only")
+  /// When it stops working, if it ever does.
+  expiresAt DateTime? @map("expires_at")
+  /// When it was revoked. A revoked key never works again.
+  revokedAt DateTime? @map("revoked_at")
+  /// When it last opened the API, to within a few minutes.
+  lastUsedAt DateTime? @map("last_used_at")
+
+  @@index([userId])
+  @@map("api_keys")
+  @@rls
+}
+
 /// When something last changed, by key: an object ("jobs") or one record ("jobs:<id>").
 /// Touched after every committed change to a record, its timeline, tasks and notes
 /// (src/server/signals.ts); a page asks whether its keys moved (`changedSince`).

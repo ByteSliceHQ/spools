@@ -49,7 +49,8 @@ Restrictions, limit sign-ups to your team (the CRM also enforces
 ## 3. Environment
 
 Set what your adapters need from [`.env.example`](../apps/starter/.env.example). At minimum
-`DATABASE_URL`, your auth provider's keys, `APP_URL` and `APP_SECRET`. The server logs which optional
+`DATABASE_URL`, your auth provider's keys, the vault's four `CS_*` variables
+([CipherStash](adapters.md#the-vault-is-cipherstash)), `APP_URL` and `APP_SECRET`. The server logs which optional
 features are on at startup, and refuses to start in production without the
 required variables.
 
@@ -117,6 +118,38 @@ instead:
 `bun run build` checks the browser files Vercel serves (`.vercel/output/static`) for server
 code, as it checks `dist/client` everywhere else.
 
+## A headless Spool
+
+A [headless](headless.md) Spool is one Bun process with no build step:
+
+```sh
+bun install --frozen-lockfile
+bun run start
+```
+
+`bun run start` runs `src/server.ts` with `NODE_ENV=production`, on `PORT` (3000 unless it
+says) and every interface. Steps 1 to 3 above are the same, and so are the health check, the
+schedules and the cron routes below. What is different:
+
+- **Where the front end is.** A front end on the same site as the API needs nothing more:
+  the browser sends the session cookie. One on another site sends each person's sign-in
+  token, so name its origin in `src/server.ts`, in both `tokens.authorizedParties` and
+  `origins`. With neither named, no token opens the API and no other site's page may call it.
+- **Clerk.** Set `APP_URL` to the address of your front end, or name the front ends in
+  `clerk({ authorizedParties })`. A production server with neither takes nobody's cookie.
+- **Better Auth.** Serve the front end and the API from one origin (`APP_URL`), behind one
+  proxy if they are two servers, because its cookie and its emailed link are that origin's.
+- **`TRUST_PROXY`**, as for [a door of your own](#your-own-door): `src/server.ts` keeps the
+  one address that many proxies from the right of `X-Forwarded-For`, which is what rate
+  limits count by.
+- **API keys.** They are taken only with `keys: true`, and made on the server with
+  `bunx spools keys create`, by someone with the app's folder and its environment
+  ([API keys](headless.md#api-keys)). They are sealed by the vault, so the `CS_*` variables
+  are needed to make one and to take one.
+
+A Spool with the interface can serve the API too: mount `httpApi()` from
+`@swirls/spools/http` at a route of its own, and it deploys as any Spool does.
+
 ## A host with no long-lived process
 
 On any other such host, set `SERVERLESS=1`. The server then keeps no timers, and cron jobs
@@ -165,8 +198,10 @@ Deploy `swirls/` and set its secrets (see [Swirls](swirls.md)), with
 - [ ] Supabase → Settings → API → Exposed schemas doesn't include `public`
 - [ ] `TRUST_PROXY` matches the number of proxies in front of the app
 - [ ] With a door of your own: its front end's origins set, and `CLERK_JWT_KEY` with `clerk()`
+- [ ] Headless: the front end's origin named in `tokens.authorizedParties` and `origins` (or it is on the API's own site), `APP_URL` set to it for Clerk, and `keys: true` only if scripts call with keys
 - [ ] `access` in `crm.config.json` lists your domain or emails
 - [ ] Sign-ups restricted at your auth provider
+- [ ] The `CS_*` variables are a CipherStash workspace of this environment's own
 - [ ] `APP_SECRET` and `SWIRLS_APP_TOKEN` are 32+ random characters, unique per environment
 - [ ] On Vercel or another serverless host: `CRON_SECRET` set and cron jobs for `/api/cron/sequences`, `/api/cron/mail-sync` and, if you schedule posts, `/api/cron/marketing`
 - [ ] Email domain verified and the delivery webhook (`/api/webhooks/email`) configured

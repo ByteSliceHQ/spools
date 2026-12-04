@@ -439,10 +439,25 @@ export const asUser =
 export const SCOPE_COOKIE = 'spools-scope'
 
 /**
- * The scope a request asks to work in, from its `SCOPE_COOKIE`: a scope's key,
- * null for "all of mine" (`*`), undefined when it doesn't say.
+ * The header a caller of the HTTP API names its scope in (src/server/http.ts):
+ * a scope's key, or `*` for all of theirs. A preference like the cookie, and
+ * checked the same way.
+ */
+export const SCOPE_HEADER = 'x-spools-scope'
+
+/**
+ * The scope a request asks to work in, from its `SCOPE_HEADER` or else its
+ * `SCOPE_COOKIE`: a scope's key, null for "all of mine" (`*`), undefined when
+ * it doesn't say.
  */
 export const wantedScope = (headers: Headers): string | null | undefined => {
+  // A caller that isn't a page of the CRM's own (the HTTP API) says it in a header instead.
+  const named = headers.get(SCOPE_HEADER)?.trim()
+
+  if (named) {
+    return named === EVERY_SCOPE ? null : named
+  }
+
   for (const part of (headers.get('cookie') ?? '').split(';')) {
     const at = part.indexOf('=')
 

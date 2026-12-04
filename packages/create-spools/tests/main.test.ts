@@ -73,6 +73,7 @@ afterAll(async () => {
 
   if (!templateWasThere) {
     await rm(TEMPLATE, { recursive: true, force: true })
+    await rm(`${TEMPLATE}-headless`, { recursive: true, force: true })
   }
 })
 
@@ -103,6 +104,44 @@ describe('create-spools', () => {
     expect(result.stdout).toContain('cd my-shop')
     expect(result.stdout).toContain('bun install')
     expect(result.stdout).toContain('bun run init')
+  })
+
+  test('--headless makes the backend alone: a server of its own, no pages and nothing an interface needs', async () => {
+    const cwd = await place()
+    const result = await create(cwd, ['api', '--headless', '--no-install', '--yes'])
+    expect(result.stderr).toBe('')
+    expect(result.exitCode).toBe(0)
+
+    const target = join(cwd, 'api')
+    expect(existsSync(join(target, 'src/server.ts'))).toBe(true)
+    expect(existsSync(join(target, 'src/crm.types.ts'))).toBe(true)
+    expect(existsSync(join(target, 'examples/client.ts'))).toBe(true)
+
+    for (const gone of [
+      'src/routes',
+      'src/router.tsx',
+      'src/spool.ui.ts',
+      'src/start.ts',
+      'vite.config.ts',
+    ]) {
+      expect(existsSync(join(target, gone))).toBe(false)
+    }
+
+    const manifest = await readFile(join(target, 'package.json'), 'utf8')
+
+    expect(manifest).not.toMatch(
+      /"(react|react-dom|vite|@tanstack\/[^"]+|@clerk\/tanstack-react-start)":/,
+    )
+
+    expect(manifest).toContain('"dev": "bun --watch src/server.ts"')
+
+    // Clerk is the one that reads its session from the request itself, and nothing names a browser half.
+    const spool = await readFile(join(target, 'src/spool.server.ts'), 'utf8')
+    expect(spool).toContain("from '@swirls/spools/auth/clerk/backend'")
+    expect(spool).not.toContain('spool.ui')
+
+    expect(await readFile(join(target, 'src/server.ts'), 'utf8')).toContain('headlessServer(')
+    expect(result.stdout).toContain('http://localhost:3000/api/v1')
   })
 
   test('with --yes and no folder it makes my-crm, and an empty folder that is already there is used', async () => {

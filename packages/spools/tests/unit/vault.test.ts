@@ -3,105 +3,167 @@ import { describe, expect, test } from 'bun:test'
 import { Layer } from 'effect'
 import { z } from 'zod'
 
-import { aes, aesCipher } from '../../src/adapters/vault/aes/server'
+import { cipherOver, cipherstash, vaultFor } from '../../src/adapters/vault/cipherstash/server'
+import { standInCipher } from '../../src/adapters/vault/cipherstash/stand-in'
+import { environmentProblems } from '../../src/server/env'
 import { httpLayer } from '../../src/server/runtime/http'
 import { Vault, VaultError } from '../../src/server/runtime/vault'
 import { spool } from '../../src/server/spool'
 import { testRuntime, withEnv } from '../../src/testing/run'
 
-const key = () => Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString('base64')
-
-describe('the AES vault', () => {
-  test('opens what it sealed, and what is stored gives nothing away', async () => {
-    const cipher = await aesCipher(key())
+describe('the development stand-in', () => {
+  test('opens what it sealed, and what is stored does not show the secret', async () => {
     const secret = JSON.stringify({ accessToken: 'ya29.secret' })
-    const sealed = await cipher.encrypt(secret)
+    const sealed = await standInCipher.encrypt(secret)
     expect(sealed).not.toContain('ya29')
-    expect(sealed).toMatch(/^v1\.[\w-]{8}\.[\w-]{16}\.[\w-]+$/)
-    expect(await cipher.decrypt(sealed)).toBe(secret)
+    expect(sealed).toMatch(/^dev\.[\w-]{16}\.[\w-]+$/)
+    expect(await standInCipher.decrypt(sealed)).toBe(secret)
   })
 
   test('the same value is never sealed the same way twice', async () => {
-    const cipher = await aesCipher(key())
-    const sealed = await Promise.all(Array.from({ length: 50 }, () => cipher.encrypt('same')))
+    const sealed = await Promise.all(
+      Array.from({ length: 50 }, () => standInCipher.encrypt('same')),
+    )
+
     expect(new Set(sealed).size).toBe(50)
-    expect(new Set(sealed.map((s) => s.split('.')[2])).size).toBe(50)
   })
 
   test('a change to any part is refused', async () => {
-    const cipher = await aesCipher(key())
-    const sealed = await cipher.encrypt('secret')
+    const sealed = await standInCipher.encrypt('secret')
     const parts = sealed.split('.')
 
     const flipped = (i: number) => {
-      const bytes = Buffer.from(parts[i] as string, 'base64url')
-      bytes[0] = (bytes[0] as number) ^ 1
+      const bytes = Buffer.from(parts[i] ?? '', 'base64url')
+      bytes[0] = (bytes[0] ?? 0) ^ 1
       return parts.map((p, at) => (at === i ? bytes.toString('base64url') : p)).join('.')
     }
 
-    for (const i of [1, 2, 3]) {
-      await expect(cipher.decrypt(flipped(i))).rejects.toBeInstanceOf(VaultError)
+    for (const i of [1, 2]) {
+      await expect(standInCipher.decrypt(flipped(i))).rejects.toBeInstanceOf(VaultError)
     }
 
-    for (const odd of ['', '{}', 'v2.a.b.c', `${sealed}.x`, parts.slice(0, 3).join('.')]) {
-      await expect(cipher.decrypt(odd)).rejects.toThrow('not one this vault sealed')
+    for (const odd of ['', '{}', 'v1.a.b.c', `${sealed}.x`, parts.slice(0, 2).join('.')]) {
+      await expect(standInCipher.decrypt(odd)).rejects.toThrow('not sealed on this machine')
+    }
+  })
+})
+
+describe('CipherStash is the vault', () => {
+  const credentials = {
+    CS_WORKSPACE_CRN: 'crn:test',
+    CS_CLIENT_ID: 'id',
+    CS_CLIENT_KEY: 'key',
+    CS_CLIENT_ACCESS_KEY: 'access',
+  }
+
+  test('with its credentials it is CipherStash, in production and out of it', () => {
+    expect(vaultFor(credentials)).toBe('cipherstash')
+    expect(vaultFor({ ...credentials, NODE_ENV: 'production' })).toBe('cipherstash')
+  })
+
+  test('without them the stand-in seals, but never in production', () => {
+    expect(vaultFor({})).toBe('stand-in')
+    expect(vaultFor({ NODE_ENV: 'test' })).toBe('stand-in')
+    expect(vaultFor({ NODE_ENV: 'production' })).toBe('none')
+    // Some of the four is none of them.
+    expect(vaultFor({ CS_CLIENT_ID: 'id', NODE_ENV: 'production' })).toBe('none')
+  })
+
+  test('a production server is told which variables are missing, and does not start', () => {
+    const saved = process.env['NODE_ENV']
+    process.env['NODE_ENV'] = 'production'
+
+    try {
+      const requires = cipherstash().requires ?? []
+
+      expect(environmentProblems(requires, { CS_CLIENT_ID: 'id' })).toEqual([
+        'CS_WORKSPACE_CRN is not set',
+        'CS_CLIENT_KEY is not set',
+        'CS_CLIENT_ACCESS_KEY is not set',
+      ])
+
+      expect(environmentProblems(requires, credentials)).toEqual([])
+    } finally {
+      process.env['NODE_ENV'] = saved
     }
   })
 
-  test("another key can't open it; a replaced key still can when it is kept", async () => {
-    const [first, second] = [key(), key()]
-    const sealed = await (await aesCipher(first)).encrypt('secret')
-    await expect((await aesCipher(second)).decrypt(sealed)).rejects.toThrow('no longer has')
-    const rotated = await aesCipher(second, [first])
-    expect(await rotated.decrypt(sealed)).toBe('secret')
-    // New values are sealed with the new key.
-    expect((await rotated.encrypt('secret')).split('.')[1]).not.toBe(sealed.split('.')[1])
-  })
+  const runtimeWith = (env: Record<string, string>) => {
+    const saved = { ...process.env }
 
-  test("a key that isn't 32 bytes is refused, without being repeated in the message", async () => {
-    for (const bad of ['short', Buffer.alloc(16).toString('base64'), 'not base64 at all !!']) {
-      const error = await aesCipher(bad).catch((e: unknown) => e as Error)
-      expect((error as Error).message).toContain('VAULT_KEY must be 32 random bytes')
-      expect((error as Error).message).not.toContain(bad)
+    for (const name of Object.keys(credentials)) {
+      delete process.env[name]
     }
-  })
 
-  test('without a key nothing is sealed, and it says what to set', async () => {
-    const saved = process.env['VAULT_KEY']
-    delete process.env['VAULT_KEY']
+    Object.assign(process.env, env)
 
     const rt = testRuntime(
-      aes().layer.pipe(
+      cipherstash().layer.pipe(
         Layer.provide(spool().database.layer),
         Layer.provide(httpLayer()),
         Layer.provide(withEnv({})),
       ),
     )
 
+    return {
+      rt,
+      async restore() {
+        await rt.dispose()
+
+        for (const name of [...Object.keys(credentials), 'NODE_ENV']) {
+          if (saved[name] === undefined) {
+            delete process.env[name]
+          } else {
+            process.env[name] = saved[name]
+          }
+        }
+      },
+    }
+  }
+
+  test('in production without credentials nothing is sealed, and it says what to set', async () => {
+    const world = runtimeWith({ NODE_ENV: 'production' })
+
     try {
-      expect(await rt.runPromise(Vault.use((v) => v.problem))).toContain('VAULT_KEY is not set')
+      expect(await world.rt.runPromise(Vault.use((v) => v.problem))).toContain('CS_* variables')
 
       await expect(
-        rt.runPromise(Vault.use((v) => v.seal({ token: 'x' }, 'row 1'))),
-      ).rejects.toThrow("Encryption isn't set up")
+        world.rt.runPromise(Vault.use((v) => v.seal({ token: 'x' }, 'row 1'))),
+      ).rejects.toThrow('CS_WORKSPACE_CRN')
+    } finally {
+      await world.restore()
+    }
+  })
 
-      process.env['VAULT_KEY'] = key()
-      const sealed = await rt.runPromise(Vault.use((v) => v.seal({ token: 'x' }, 'row 1')))
+  test("on a developer's machine the stand-in seals and opens", async () => {
+    const world = runtimeWith({ NODE_ENV: 'development' })
+
+    try {
+      expect(await world.rt.runPromise(Vault.use((v) => v.problem))).toBeNull()
+      const sealed = await world.rt.runPromise(Vault.use((v) => v.seal({ token: 'x' }, 'row 1')))
       const Token = z.object({ token: z.string() })
+      expect(sealed.startsWith('dev.')).toBe(true)
 
-      expect(await rt.runPromise(Vault.use((v) => v.open(sealed, 'row 1', Token)))).toEqual({
+      expect(await world.rt.runPromise(Vault.use((v) => v.open(sealed, 'row 1', Token)))).toEqual({
         value: { token: 'x' },
         bound: true,
       })
     } finally {
-      await rt.dispose()
-
-      if (saved === undefined) {
-        delete process.env['VAULT_KEY']
-      } else {
-        process.env['VAULT_KEY'] = saved
-      }
+      await world.restore()
     }
+  })
+
+  test('a server with CipherStash does not open what the stand-in sealed', async () => {
+    const client = {
+      encrypt: async () => ({ data: {} }),
+      decrypt: async () => ({ data: 'never asked' }),
+    }
+
+    const cipher = cipherOver(client, { table: null, column: null })
+
+    await expect(cipher.decrypt(await standInCipher.encrypt('secret'))).rejects.toThrow(
+      'sealed by the development stand-in',
+    )
   })
 })
 
@@ -120,7 +182,7 @@ describe('a secret and its owner', () => {
   const Token = z.object({ token: z.string() })
 
   const vault = async () => {
-    const cipher = await aesCipher(key())
+    const cipher = standInCipher
     const rt = testRuntime(Vault.layerTest(cipher))
     return { cipher, rt }
   }

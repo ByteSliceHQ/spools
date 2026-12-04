@@ -6,7 +6,6 @@ import { databaseUrl } from '@swirls/spools/database/postgres'
 import { prisma } from '@swirls/spools/database/prisma'
 import { resend } from '@swirls/spools/email/resend'
 import { flashdrive } from '@swirls/spools/files/flashdrive'
-import { aes } from '@swirls/spools/vault/aes'
 import { cipherstash } from '@swirls/spools/vault/cipherstash'
 
 import { approvals } from '../../../examples/modules/approvals/approvals.server'
@@ -76,8 +75,8 @@ export default defineSpool({
   database: databaseUrl(process.env) ? prisma({ contract }) : pglite(),
   files: flashdrive(),
   email: resend(),
-  // With a key of its own (the browser tests set one) accounts can be connected without CipherStash.
-  vault: process.env['VAULT_KEY'] ? aes() : cipherstash(),
+  // With no CipherStash credentials (the browser tests clear them) its development stand-in seals.
+  vault: cipherstash(),
   agents: process.env['E2E_ASSISTANT'] === 'stub' ? stubAgents() : swirls(),
   auth: { ...dev, session },
 })

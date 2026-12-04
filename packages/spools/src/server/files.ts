@@ -7,7 +7,7 @@ import { LIBRARY_LABEL, MAX_UPLOAD_BYTES, safeName } from '../crm/files'
 import { EVERY_SCOPE, type ScopeAccess } from '../crm/scopes'
 import { canEdit, editsNothing, hiddenObjects, mustSee, readOnlyMessage } from './object-access'
 import { addActivity, getRecord, valueText } from './records'
-import { CurrentAccess, CurrentObjectAccess } from './runtime/access'
+import { CurrentAccess, CurrentObjectAccess, ReadOnlyCaller } from './runtime/access'
 import { FilesError, fromHook, NotFound, type StaffError } from './runtime/errors'
 import { type FileChange, FileStore, type FolderChange, type StoredFolder } from './runtime/files'
 import { asSystem, hungScope, mustWrite, recordScope, scopesOn } from './scopes'
@@ -605,7 +605,8 @@ export const listFolder = Effect.fn('files.listFolder')(function* (folderId: str
     return yield* new NotFound({ what: 'Folder' })
   }
 
-  if (folderId === null) {
+  // Made the first time the top level is shown, but never for a caller that may only read.
+  if (folderId === null && !(yield* ReadOnlyCaller)) {
     yield* ensureLibrary()
   }
 

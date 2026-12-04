@@ -278,6 +278,10 @@ with two of that name. Folders, and moves, are settled between them.
 
 ## Who can see what
 
+A [headless](headless.md) Spool has the same files behind the `files.*` operations and
+`/api/files/*`, with the same checks. A read-only API key can list and search them, and its
+first look does not make the library's folders.
+
 Anyone who may use the CRM can see, add, rename, move and delete every file, as they can
 notes and tasks, unless [role access](roles.md#access) or [record scopes](#with-record-scopes)
 say otherwise. Folders give no separate permissions: a record's folder is the record's.

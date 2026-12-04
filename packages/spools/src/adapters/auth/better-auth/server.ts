@@ -1,5 +1,6 @@
 import { APIError } from 'better-auth/api'
 import { betterAuth as createAuth } from 'better-auth/minimal'
+import { bearer } from 'better-auth/plugins/bearer'
 import { magicLink } from 'better-auth/plugins/magic-link'
 import { Effect, Layer, Option, Schema } from 'effect'
 
@@ -13,6 +14,7 @@ import {
   type Timeout,
 } from '../../../server/runtime/errors'
 import { policies, withPolicy } from '../../../server/runtime/policies'
+import { Tokens } from '../../../server/runtime/tokens'
 import { asc, desc, oneOf } from '../../../server/store/query'
 import { Store } from '../../../server/store/store'
 import { isAllowed } from '../../../server/users'
@@ -42,6 +44,17 @@ export type BetterAuthAdapterOptions = {
    * takes the same time, so it doesn't tell whether a link was sent. Default 800.
    */
   answerAfter?: number
+  /**
+   * Lets a session be carried as `Authorization: Bearer <token>` in place of
+   * the cookie, for a front end that can't keep one: a phone app, a desktop
+   * app. Off unless this says. With it, the answer that signs someone in also
+   * carries their session's token in a `set-auth-token` header, which the app
+   * keeps and sends. The token is the session: signing out ends it, it lasts
+   * as long as the session does, and whoever holds it is that person. Leave it
+   * off for a front end that is pages in a browser, where a script on the page
+   * has no need of the token and the cookie is kept from it.
+   */
+  bearer?: boolean
 }
 
 /**
@@ -65,7 +78,7 @@ export function admit(user: { email: string; emailVerified: boolean }): void {
   }
 }
 
-const build = (current: Settings, answerAfter: number) =>
+const build = (current: Settings, answerAfter: number, tokens: boolean) =>
   createAuth({
     secret: current.secret,
     baseURL: current.origin,
@@ -84,6 +97,8 @@ const build = (current: Settings, answerAfter: number) =>
           await new Promise((resolve) => setTimeout(resolve, answerAfter))
         },
       }),
+      // Only a token this server signed is looked up: a made-up one costs a hash and no read.
+      ...(tokens ? [bearer({ requireSignature: true })] : []),
     ],
     socialProviders: socialProviders(current),
     session: {
@@ -347,8 +362,20 @@ const ANSWERED = new Set([
   'POST /sign-out',
 ])
 
+/** A session token as Better Auth signs one: the token, a dot, its signature. */
+const SIGNED = /^[^.\s]{16,256}\.[^.\s]{16,256}$/
+
+const withoutAuthorization = (headers: Headers) => {
+  const kept = new Headers(headers)
+  kept.delete('authorization')
+  return kept
+}
+
 /** Sign-in with Better Auth, kept in the Spool's own database. */
-export function betterAuth({ answerAfter = 800 }: BetterAuthAdapterOptions = {}): AuthAdapter {
+export function betterAuth({
+  answerAfter = 800,
+  bearer: tokens = false,
+}: BetterAuthAdapterOptions = {}): AuthAdapter {
   let built: { key: string; auth: Instance } | undefined
 
   // Made on first use, and again if the settings change: a build reads no variables, and a value fixed
@@ -358,13 +385,13 @@ export function betterAuth({ answerAfter = 800 }: BetterAuthAdapterOptions = {})
     const key = JSON.stringify(current)
 
     if (built?.key !== key) {
-      built = { key, auth: build(current, answerAfter) }
+      built = { key, auth: build(current, answerAfter, tokens) }
     }
 
     return built.auth
   }
 
-  return {
+  const adapter: AuthAdapter = {
     id: 'better-auth',
     label: 'Better Auth',
     tables: authTables,
@@ -373,7 +400,8 @@ export function betterAuth({ answerAfter = 800 }: BetterAuthAdapterOptions = {})
     layer: directory(instance),
     session: async (request) => {
       const found = await instance().api.getSession({
-        headers: request.headers,
+        // Without `bearer`, a session is its cookie and an `Authorization` header says nothing.
+        headers: tokens ? request.headers : withoutAuthorization(request.headers),
         query: { disableRefresh: true },
       })
 
@@ -393,7 +421,54 @@ export function betterAuth({ answerAfter = 800 }: BetterAuthAdapterOptions = {})
         return new Response('Not found', { status: 404 })
       }
 
+      // A link is spent by the sign-in page's own button, on this site. Opened from another site
+      // it would sign whoever follows it in as the person the link was sent to, and what they
+      // then did (connecting a mailbox) would be that person's. A caller that is no browser page
+      // (an app) says nothing of where it is, and is let through.
+      const from = request.headers.get('sec-fetch-site')
+
+      if (path === '/magic-link/verify' && from !== null && from !== 'same-origin') {
+        return Response.redirect(`${settings().origin}${SIGN_IN}`, 302)
+      }
+
       return instance().fetch(request)
     },
+  }
+
+  if (!tokens) {
+    return adapter
+  }
+
+  // A session's own token, sent as a bearer token. This server issued it, to someone it signed
+  // in itself, so there is no other front end's token to tell apart: the origins a caller names
+  // are not read. Its signature is checked before anything is read, so a stranger's guess costs
+  // no query.
+  const verify = (token: string) =>
+    Effect.tryPromise({
+      try: () =>
+        instance().api.getSession({
+          headers: new Headers({ authorization: `Bearer ${token}` }),
+          query: { disableRefresh: true },
+        }),
+      catch: (cause) => new AuthError({ message: messageOf(cause), kind: 'unavailable' }),
+    }).pipe(
+      Effect.map((found) => found?.user.id ?? null),
+      Effect.catch((error) =>
+        Effect.as(
+          Effect.logWarning(`[auth] A session token could not be checked: ${error.message}`),
+          null,
+        ),
+      ),
+    )
+
+  return {
+    ...adapter,
+    tokens: Layer.succeed(
+      Tokens,
+      Tokens.of({
+        own: true,
+        verify: (token) => (SIGNED.test(token) ? verify(token) : Effect.succeed(null)),
+      }),
+    ),
   }
 }

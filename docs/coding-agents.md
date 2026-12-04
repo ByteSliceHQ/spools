@@ -23,6 +23,9 @@ bun run db:seed
 bun run dev
 ```
 
+For the backend alone, with a front end you design yourself, add `--headless`
+([Headless](headless.md)). Its `AGENTS.md` tells the agent the same things without the pages.
+
 Then open the folder in your agent and ask:
 
 > Build our CRM. We sell commercial insurance, and we track companies, the people at them, policies
@@ -44,6 +47,7 @@ Most changes are a few lines in one of these places.
 | Email people on a schedule                    | `campaigns` in `crm.config.json`                                                                                            |
 | When something happens, do something          | `automations` in the config, or a hook in `src/app/extensions.ts`                                                           |
 | A page or an endpoint nobody else needs       | A file in `src/routes`                                                                                                      |
+| A front end of your own, or a script          | The [HTTP API](headless.md) and its typed client, with `src/crm.types.ts` for your fields                                   |
 | An endpoint for people who are not teammates  | A file in `src/routes/api` behind `publicRoute`, built as [your own door](extending.md#building-your-own-door)              |
 | A feature set to use in more than one Spool   | A [module](modules.md), listed in `src/spool.server.ts` and `src/spool.ui.ts`                                               |
 | Use a different sign-in, database, or service | `src/spool.server.ts`                                                                                                       |

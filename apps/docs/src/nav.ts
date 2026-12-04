@@ -30,6 +30,7 @@ export const docsNav = [
       { to: '/docs/configuration', label: 'Configuration' },
       { to: '/docs/extending', label: 'Extending' },
       { to: '/docs/modules', label: 'Modules' },
+      { to: '/docs/headless', label: 'Headless' },
       { to: '/docs/search-and-filters', label: 'Search & filters' },
       { to: '/docs/campaigns', label: 'Email sequences' },
       { to: '/docs/mailbox', label: 'Mailbox & calendar' },

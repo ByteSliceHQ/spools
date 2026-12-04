@@ -1,29 +1,20 @@
 import { createServerFn } from '@tanstack/react-start'
-import { Effect } from 'effect'
 
-import * as guides from './guides'
+import * as guides from './operations/guides'
 import { crmHandler } from './runtime/boundary'
 
 /**
- * What the browser may change about guides: its own progress, and nothing
- * else. Neither function takes a user id; it is always the signed-in person's.
- * What they have seen arrives with the session (`getCrmSession`).
+ * The interface's way in to a person's own progress through the guides. What
+ * each does is an operation (src/server/operations/guides.ts), shared with the
+ * HTTP API; here it is only bound to TanStack Start.
  */
 
 /** A guide was finished or dismissed: don't offer it to this person again. */
 export const markGuideFn = createServerFn({ method: 'POST' })
-  .validator(guides.markInput)
-  .handler(
-    crmHandler('markGuide', ({ data, user }) =>
-      guides.markGuide(user.id, data.id, data.outcome).pipe(Effect.as({ ok: true })),
-    ),
-  )
+  .validator(guides.markGuide.input)
+  .handler(crmHandler(guides.markGuide.name, guides.markGuide.run))
 
 /** Stop offering this person guides, or start again. */
 export const setGuideOffersFn = createServerFn({ method: 'POST' })
-  .validator(guides.offersInput)
-  .handler(
-    crmHandler('setGuideOffers', ({ data, user }) =>
-      guides.setGuideOffers(user.id, data.on).pipe(Effect.as({ ok: true })),
-    ),
-  )
+  .validator(guides.setGuideOffers.input)
+  .handler(crmHandler(guides.setGuideOffers.name, guides.setGuideOffers.run))

@@ -50,6 +50,7 @@ that nobody has to patch the framework.
 
 ```
 Browser ── server functions (server/*.functions.ts) ─┐
+Your own front end ─ HTTP API (server/http.ts) ──────┤   both run the same operations (server/operations)
 Swirls ─── tool API (server/tools.ts) ───────────────┤
 Scheduler ─ cron routes (api/*) ─────────────────────┤
 Outsiders ─ your own endpoints (publicRoute) ────────┤
@@ -72,6 +73,11 @@ Outsiders ─ your own endpoints (publicRoute) ────────┤
 Paths on this page are inside `packages/spools/src` unless they start with the name of
 one of your own files.
 
+- **Operations** are what the CRM does for whoever asks, each defined once
+  (`server/operations`): its name, what it takes, who may ask, and the program that
+  answers. The interface's server functions only bind them to TanStack Start, and the
+  [HTTP API](headless.md) answers the same ones for a front end of your own. Nothing on
+  the server's side imports a web framework but those bindings and `src/start.ts`.
 - **The boundary** is where a request becomes an [Effect](https://effect.website)
   program. A server function's handler is `crmHandler(...)` and a route uses an
   adapter (`apiRoute`, `cronRoute`, `publicRoute`, `toolRoute`). It asks the auth adapter for the session and reads the request before the

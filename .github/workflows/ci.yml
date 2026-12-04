@@ -51,7 +51,7 @@ jobs:
         working-directory: apps/starter
         run: |
           bun run crm:gen
-          git diff --exit-code -- prisma crm.config.schema.json \
+          git diff --exit-code -- prisma crm.config.schema.json src/crm.types.ts \
             || (echo "::error::Run 'bun run crm:gen' in apps/starter and commit the result" && exit 1)
       # The scope tests run on a Spool of their own, whose Prisma schema is generated too.
       - name: Check the scope tests' generated schema

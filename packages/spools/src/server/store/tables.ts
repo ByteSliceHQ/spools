@@ -511,6 +511,41 @@ repeat. Not a CRM object: no page, search or assistant reads it.`,
   indexes: [['caller', 'expiresAt']],
 })
 
+// ── API keys (src/server/api-keys.ts) ───────────────────────────────────────
+
+export const ApiKey = defineTable({
+  model: 'ApiKey',
+  name: 'api_keys',
+  doc: `A key a script or another service calls the HTTP API with, in place of a
+person's session. It acts as one teammate, with their access and no more, for as
+long as they are on the access list. Not a CRM object: no page, search or assistant
+reads it.`,
+  columns: {
+    id: id(),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+    name: text({ doc: 'What it is for, as whoever made it said: "nightly export".' }),
+    userId: text({ doc: 'The teammate it acts as: their id at the auth provider.' }),
+    digest: text({
+      doc: "The key's seal, made by the vault for this row: the hash of its secret half and what the key may do. The secret is shown once and never kept. Empty once revoked.",
+    }),
+    readOnly: withDefault(
+      boolean({
+        doc: 'A key that may only read: every operation that changes something refuses it.',
+      }),
+      false,
+    ),
+    expiresAt: optional(timestamp({ doc: 'When it stops working, if it ever does.' })),
+    revokedAt: optional(
+      timestamp({ doc: 'When it was revoked. A revoked key never works again.' }),
+    ),
+    lastUsedAt: optional(
+      timestamp({ doc: 'When it last opened the API, to within a few minutes.' }),
+    ),
+  },
+  indexes: [['userId']],
+})
+
 // ── Change signals (src/server/signals.ts) ──────────────────────────────────
 
 /**
@@ -551,5 +586,6 @@ export const systemTables: readonly AnyTable[] = [
   MarketingPost,
   MarketingAd,
   IdempotentRequest,
+  ApiKey,
   ChangeSignal,
 ]

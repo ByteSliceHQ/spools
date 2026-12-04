@@ -41,6 +41,8 @@ export default defineSpool({
   and server-only fields) hold for every writer. A role can be denied an object or left to
   read it, and a branch kept to its own records.
 - **Your own code.** Hooks, handlers, pages, endpoints, and services.
+- **Your own front end.** Run the server [headless](headless.md), with no interface, and build
+  the design you want on its HTTP API and typed client. Every rule above holds there too.
 - **Modules.** Feature sets that plug into a Spool: objects, code, tables of their own,
   panels and pages.
 
@@ -50,6 +52,7 @@ export default defineSpool({
 | ---------------------------------------- | ------------------------------------------------------------- |
 | Build one with your agent                | [Build with coding agents](coding-agents.md)                  |
 | See one running                          | [Quickstart](quickstart.md)                                   |
+| Build your own front end on it           | [Headless](headless.md)                                       |
 | Decide whether it suits you              | [When to use Spools](when-to-use.md)                          |
 | Describe your business                   | [Configuration](configuration.md)                             |
 | Choose sign-in, a database, and the rest | [Adapters](adapters.md)                                       |

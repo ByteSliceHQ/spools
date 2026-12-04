@@ -416,6 +416,10 @@ export const Route = createFileRoute('/_crm/tasks')({ ...tasksPage, component: M
 
 ## Pages and endpoints of your own
 
+This section is about a Spool with its interface. In a [headless](headless.md) Spool there
+are no route files: a page is your front end's, and an endpoint of your own is a branch in
+`src/server.ts` before the Spool is asked.
+
 A page is a route file. Inside `src/routes/_crm` it gets the CRM's shell, and only signed-in
 teammates can open it. The framework's parts are in `@swirls/spools/ui/*` (`kit` for buttons and
 dialogs, `shell` for the top bar, `workspace`, `views`).
@@ -476,6 +480,10 @@ away, and shows the page the message of an error you throw. A new Spool's `bun r
 server function or endpoint that goes without one.
 
 ## Building your own door
+
+A front end or a script that acts as a teammate needs none of this: it calls the
+[HTTP API](headless.md), which checks the access list, roles and scopes for it. This section
+is for callers who are not teammates.
 
 Spools has no built-in door for people who are not teammates (installation crews, clients,
 vendors). Your app builds its own endpoints for them behind `publicRoute`, from small pieces in
@@ -634,6 +642,9 @@ says; larger is 413 `too_large`).
   answer is never kept in the clear. **What a front end does with one:** take the status as the
   outcome of its write (it was made, once), and read what it needs back; never parse the
   withheld body as the first answer.
+- An answer is kept for the caller as they were: their record scopes and what their roles
+  keep from them. A repeat by someone whose access has changed since gets the withheld
+  answer too, because what the first answer showed may no longer be theirs to see.
 - Once your code has answered, nothing fails the request: keeping the answer is tried again
   if the database stumbles, and an answer that can't be kept is logged and still sent. Only
   if the database refuses every try is the key left to go stale, when a repeat would run again.

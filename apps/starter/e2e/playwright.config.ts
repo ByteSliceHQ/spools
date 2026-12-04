@@ -39,7 +39,8 @@ const client = { E2E_OAUTH_CLIENT_ID: 'e2e-client', E2E_OAUTH_CLIENT_SECRET: 'e2
 
 /**
  * What connecting an account needs, for the server at one port: the stand-in provider, where the
- * provider sends the browser back to, and a vault key. None of it is a secret: it is used here
+ * provider sends the browser back to, and no CipherStash credentials, so the vault's development
+ * stand-in seals whatever a developer's own .env says. None of it is a secret: it is used here
  * and nowhere else.
  */
 const connecting = (port: number) => ({
@@ -47,7 +48,10 @@ const connecting = (port: number) => ({
   E2E_PROVIDER_URL: origin(providerPort),
   APP_URL: origin(port),
   APP_SECRET: 'browser-tests-only-'.padEnd(40, '0'),
-  VAULT_KEY: Buffer.alloc(32, 1).toString('base64'),
+  CS_WORKSPACE_CRN: '',
+  CS_CLIENT_ID: '',
+  CS_CLIENT_KEY: '',
+  CS_CLIENT_ACCESS_KEY: '',
 })
 
 const scopedPort = firstPort + 4

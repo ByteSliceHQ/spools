@@ -17,7 +17,11 @@ the links lead to the source.
 | `@swirls/spools/config-schema` | [The config's schema](../packages/spools/src/crm/config-schema.ts), for checking a `crm.config.json`                                                                                        |
 | `@swirls/spools/server`        | [`serveSpool`](../packages/spools/src/server/entry.ts), for `src/server.ts`                                                                                                                 |
 | `@swirls/spools/server/*`      | The server's own modules, for code written with Effect. See [Writing server code](server-code.md)                                                                                           |
-| `@swirls/spools/start`         | [The request middleware](../packages/spools/src/server/middleware.ts), for `src/start.ts`                                                                                                   |
+| `@swirls/spools/http`          | [`httpApi`](../packages/spools/src/server/http.ts): the CRM over HTTP as one `Request` to `Response` handler, for a server with no interface. See [Headless](headless.md)                   |
+| `@swirls/spools/headless`      | [`headlessServer`](../packages/spools/src/headless.ts): a whole Spool with no interface and no web framework, as one handler                                                                |
+| `@swirls/spools/client`        | [`createClient`](../packages/spools/src/client.ts): a typed client for that API (`createClient<Crm>()` knows your objects), and `SpoolsError`                                               |
+| `@swirls/spools/operations`    | [Every operation](../packages/spools/src/server/operations/index.ts) by name, and `callAs` and `callOpen` to run one from the server's own code                                             |
+| `@swirls/spools/start`         | [The binding to TanStack Start](../packages/spools/src/start.ts): the request middleware, for `src/start.ts`                                                                                |
 | `@swirls/spools/vite`          | [`vercel`](../packages/spools/src/vite.ts), the Vercel build, for `vite.config.ts`                                                                                                          |
 | `@swirls/spools/testing`       | [What tests use](../packages/spools/src/testing/index.ts): `run`, `failure`, `installStandIns`, `createFakeStore`, and the `Tokens` and `RateLimiter` stand-ins                             |
 | `@swirls/spools/theme.css`     | The styles, for `src/styles.css`                                                                                                                                                            |
@@ -86,6 +90,7 @@ See [Pages and endpoints of your own](extending.md#pages-and-endpoints-of-your-o
 | Import                              | Exports                                         |
 | ----------------------------------- | ----------------------------------------------- |
 | `@swirls/spools/auth/clerk`         | `clerk`                                         |
+| `@swirls/spools/auth/clerk/backend` | `clerk`, for a Spool with no web framework      |
 | `@swirls/spools/auth/better-auth`   | `betterAuth`                                    |
 | `@swirls/spools/auth/dev`           | `devAuth`                                       |
 | `@swirls/spools/auth/<name>/ui`     | The browser half of each, for `src/spool.ui.ts` |
@@ -95,7 +100,6 @@ See [Pages and endpoints of your own](extending.md#pages-and-endpoints-of-your-o
 | `@swirls/spools/files/drive`        | `drive`, `localBlobs`, `s3Blobs`                |
 | `@swirls/spools/files/flashdrive`   | `flashdrive`                                    |
 | `@swirls/spools/email/resend`       | `resend`                                        |
-| `@swirls/spools/vault/aes`          | `aes`                                           |
 | `@swirls/spools/vault/cipherstash`  | `cipherstash`                                   |
 | `@swirls/spools/agents/swirls`      | `swirls`                                        |
 | `@swirls/spools/rate-limits/memory` | `memoryRateLimits`                              |
@@ -141,19 +145,20 @@ export const Route = createFileRoute('/_crm/tasks')(tasksPage)
 
 Run in a Spool's folder. The scripts in `package.json` call it for you.
 
-| Command                  | What it does                                                                                                                                                                                         |
-| ------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `spools gen`             | Checks `crm.config.json`, with the modules' parts in it, and regenerates `prisma/schema.prisma` and `crm.config.schema.json`, then emits Prisma's contract (`--no-emit` leaves that step out)        |
-| `spools init`            | First run: names the CRM, sets who may use it, writes `.env` with fresh secrets                                                                                                                      |
-| `spools harden`          | Takes Supabase's Data API roles off the tables, and fails if row-level security is off anywhere                                                                                                      |
-| `spools stats`           | Recomputes the last activity, last contact, and next task dates on every record                                                                                                                      |
-| `spools scopes backfill` | Gives the rows that hang off records their record's scope. Run after every change to `scopes.objects`. See [Security](security.md#record-scopes)                                                     |
-| `spools modules`         | Lists what each module adds and the route files they expect. Exits 1 while one is missing, printing what to put in it                                                                                |
-| `spools rules [object]`  | Lists the records that already break a `unique` rule, by id. Exits 1 while any do. Run before `db:push` or `db:plan`. See [Database](database.md#uniqueness-rules)                                   |
-| `spools timeline redact` | Rewrites old timeline lines that name records of an object someone is now kept from. See [Roles](roles.md#access)                                                                                    |
-| `spools ui check`        | Says what is wrong with each layout (`ui` in the config). Exits 1 when one will not draw; `--strict` also refuses a component the kit hasn't. See [Layouts](layouts.md#checking-and-writing-layouts) |
-| `spools ui prompt`       | Prints what a coding agent needs to write a layout: the language, the kit, the tools, and this Spool's objects and fields                                                                            |
-| `spools check-client`    | Fails if Effect, which server code runs on, reached the browser bundle                                                                                                                               |
+| Command                  | What it does                                                                                                                                                                                                      |
+| ------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `spools gen`             | Checks `crm.config.json`, with the modules' parts in it, and regenerates `prisma/schema.prisma`, `crm.config.schema.json` and `src/crm.types.ts`, then emits Prisma's contract (`--no-emit` leaves that step out) |
+| `spools keys`            | `create --name <name> --as <email> [--read-only] [--days <n> \| --never-expires]`, `list`, `revoke <id>`: API keys for scripts and services that call the HTTP API. See [Headless](headless.md#api-keys)          |
+| `spools init`            | First run: names the CRM, sets who may use it, writes `.env` with fresh secrets                                                                                                                                   |
+| `spools harden`          | Takes Supabase's Data API roles off the tables, and fails if row-level security is off anywhere                                                                                                                   |
+| `spools stats`           | Recomputes the last activity, last contact, and next task dates on every record                                                                                                                                   |
+| `spools scopes backfill` | Gives the rows that hang off records their record's scope. Run after every change to `scopes.objects`. See [Security](security.md#record-scopes)                                                                  |
+| `spools modules`         | Lists what each module adds and the route files they expect. Exits 1 while one is missing, printing what to put in it                                                                                             |
+| `spools rules [object]`  | Lists the records that already break a `unique` rule, by id. Exits 1 while any do. Run before `db:push` or `db:plan`. See [Database](database.md#uniqueness-rules)                                                |
+| `spools timeline redact` | Rewrites old timeline lines that name records of an object someone is now kept from. See [Roles](roles.md#access)                                                                                                 |
+| `spools ui check`        | Says what is wrong with each layout (`ui` in the config). Exits 1 when one will not draw; `--strict` also refuses a component the kit hasn't. See [Layouts](layouts.md#checking-and-writing-layouts)              |
+| `spools ui prompt`       | Prints what a coding agent needs to write a layout: the language, the kit, the tools, and this Spool's objects and fields                                                                                         |
+| `spools check-client`    | Fails if Effect, which server code runs on, reached the browser bundle                                                                                                                                            |
 
 A new Spool's `package.json` has a script for most of them: `crm:gen`, `init`, `db:harden`,
 `db:stats`, `db:scopes`, `db:rules`. `bun run build` ends with `spools check-client`.

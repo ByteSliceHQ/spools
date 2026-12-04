@@ -1,0 +1,30 @@
+{
+  "jsPlugins": [
+    {
+      "name": "spools",
+      "specifier": "@swirls/spools/oxlint"
+    }
+  ],
+  "categories": {
+    "correctness": "error"
+  },
+  "ignorePatterns": ["dist/**", "migrations/**", "prisma/schema.d.ts", "src/crm.types.ts"],
+  "overrides": [
+    {
+      "files": ["src/app/**"],
+      "rules": {
+        "no-restricted-imports": [
+          "error",
+          {
+            "patterns": [
+              {
+                "group": ["@swirls/spools/server/*"],
+                "message": "src/app reaches the framework through @swirls/spools/extensions, which returns promises. The modules themselves return Effects, and awaiting one does nothing."
+              }
+            ]
+          }
+        ]
+      }
+    }
+  ]
+}

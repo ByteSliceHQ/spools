@@ -5,6 +5,8 @@ import { $ } from 'bun'
  *   - prisma/schema.prisma        (Prisma 8 data contract: system tables, one table
  *                                  per object, one per many-to-many relation)
  *   - crm.config.schema.json      (JSON Schema for editor autocomplete)
+ *   - src/crm.types.ts            (each object's record and values, for a front end
+ *                                  of the app's own: `createClient<Crm>()`)
  * then run `prisma contract emit`.
  *
  * The config is the app's with its modules' parts in it (src/crm/compose.ts),
@@ -15,6 +17,7 @@ import { $ } from 'bun'
 import { z } from 'zod'
 
 import { generatePrisma } from '../crm/codegen'
+import { generateTypes } from '../crm/codegen-types'
 import { crmConfigSchema } from '../crm/config-schema'
 import { ModuleConflict, spool, tableKeepersOf } from '../server/spool'
 import { linkTables } from '../server/store/objects'
@@ -96,6 +99,9 @@ console.log(
 )
 
 console.log('✓ crm.config.schema.json')
+
+await Bun.write(`${root}src/crm.types.ts`, generateTypes(config))
+console.log('✓ src/crm.types.ts')
 
 for (const w of warnings) {
   console.warn(`⚠ ${w}`)

@@ -1,4 +1,5 @@
-import { getRequest, setResponseHeader, setResponseStatus } from '@tanstack/react-start/server'
+import { createHash } from 'node:crypto'
+
 import { Cause, Duration, Effect, Exit, type ManagedRuntime, Option } from 'effect'
 
 import { grantNow } from '../../crm/scopes'
@@ -16,17 +17,20 @@ import {
 } from '../scopes'
 import { spool } from '../spool'
 import { type CrmUser, Users } from '../users'
+import { CurrentAccess, CurrentObjectAccess } from './access'
 import { type AppServices, CurrentRequest, runtime, type Services } from './app'
 import type { Session } from './auth'
 import { bearerMatches } from './bearer'
 import * as config from './config'
 import { cronSecret, reveal } from './config'
 import { Invalid, type StaffError, Unauthorized } from './errors'
+import { host } from './host'
 import { isCount } from './rate-limit'
 
 /**
- * Where TanStack Start hands a request to an Effect program, and gets back
- * what the browser sees. Every server function and API route goes through one
+ * Where a request becomes an Effect program, and its answer what the caller
+ * sees. Nothing here imports a web framework: a route is handed its `Request`,
+ * and a server function asks the installed host for it (runtime/host.ts). Every server function and API route goes through one
  * of these (lint refuses one that doesn't; see docs/server-code.md). An app's
  * own use the same, as promises (server/handlers.ts):
  *
@@ -55,11 +59,12 @@ const SLOW_MS = 1000
 
 const reference = () => crypto.randomUUID().slice(0, 8)
 
-/** The request TanStack Start is serving, read outside Effect. */
-function currentRequest(session: Session | null): CurrentRequest['Service'] {
-  const request = getRequest()
-  return { headers: request.headers, signal: request.signal, session }
-}
+/** A request as a program is given it. */
+const currentRequest = (request: Request, session: Session | null): CurrentRequest['Service'] => ({
+  headers: request.headers,
+  signal: request.signal,
+  session,
+})
 
 /** The session of the request being served, from the Spool's auth adapter, read outside Effect. */
 const sessionOf = (request: Request): Promise<Session | null> => spool().auth.session(request)
@@ -82,6 +87,22 @@ export const signedIn = Effect.fn('signedIn')(function* (userId: string | null |
 
   return user
 })
+
+/**
+ * A program as a teammate runs it, whichever way they came in: on the access
+ * list (`Unauthorized` otherwise), in the record scope they asked to work in
+ * out of the ones they hold, and with what their roles let them reach. The
+ * HTTP API and the server's own calls go through this; a server function and a
+ * route do the same in `crmHandler` and `apiRoute`.
+ */
+export const forStaff = <A, E, R>(
+  userId: string | null | undefined,
+  scope: string | null | undefined,
+  program: (user: CrmUser) => Effect.Effect<A, E, R>,
+) =>
+  signedIn(userId).pipe(
+    Effect.flatMap((user) => asUser(user, scope)(asPerson(user)(program(user)))),
+  )
 
 /**
  * Runs a program for one request and settles it the way the browser expects.
@@ -152,7 +173,7 @@ const refusedPage = (request: Request) => (error: StaffError) =>
       error.reason === 'not-allowed' &&
       !request.headers.has('x-tsr-serverFn')
     ) {
-      setResponseStatus(403)
+      host().setStatus(403)
     }
   })
 
@@ -166,13 +187,14 @@ export function crmHandler<I, A, E extends StaffError>(
   options: { headers?: Record<string, string> } = {},
 ): (ctx: { data: I }) => Promise<A> {
   return async ({ data }) => {
-    const asked = getRequest()
+    const serving = host()
+    const asked = serving.request()
     const session = await sessionOf(asked)
-    const request = currentRequest(session)
+    const request = currentRequest(asked, session)
 
     // Response headers belong to the request too: set here, never from inside the program.
     for (const [header, value] of Object.entries(options.headers ?? {})) {
-      setResponseHeader(header, value)
+      serving.setHeader(header, value)
     }
 
     return serve(
@@ -224,13 +246,16 @@ export function publicHandler<I, A, E extends StaffError>(
   name: string,
   program: (input: { data: I }) => Program<A, E>,
 ): (ctx: { data: I }) => Promise<A> {
-  return async ({ data }) =>
-    serve(
+  return async ({ data }) => {
+    const asked = host().request()
+
+    return serve(
       runtime(),
       name,
-      currentRequest(await sessionOf(getRequest())),
+      currentRequest(asked, await sessionOf(asked)),
       forStrangers(name, program({ data })),
     )
+  }
 }
 
 /** The CRM user signed in to this request, or null (signed out, or not on the access list). */
@@ -331,13 +356,13 @@ export function publicRoute<E extends StaffError>(
 }
 
 /** A request body larger than a route takes, by default (1 MB). */
-const BODY_LIMIT = 1_000_000
+export const BODY_LIMIT = 1_000_000
 
 /**
  * A request's body as text, read a chunk at a time and given up on as soon as
  * it passes `limit` bytes, whatever its length header said. Null when too large.
  */
-const readBody = (request: Request, limit: number) =>
+export const readBody = (request: Request, limit: number) =>
   Effect.tryPromise({
     try: async (): Promise<string | null> => {
       const declared = Number(request.headers.get('content-length') ?? '0')
@@ -407,6 +432,35 @@ export type IdempotentOptions = {
   readonly bodyLimit?: number | undefined
 }
 
+const sorted = (scopes: 'all' | readonly string[]) =>
+  scopes === 'all' ? scopes : scopes.toSorted()
+
+/**
+ * What the program running may reach, as one short mark: its record scopes and
+ * what role access keeps from it. A kept answer is sealed for the mark its
+ * caller had (src/server/idempotency.ts), so once someone's access changes, a
+ * repeat of their own request no longer shows them what the first answer did.
+ */
+export const accessMark = Effect.gen(function* () {
+  const scopes = yield* CurrentAccess
+  const objects = yield* CurrentObjectAccess
+
+  const held = {
+    scopes: scopes && {
+      read: sorted(scopes.read),
+      write: sorted(scopes.write),
+      active: scopes.active,
+      system: scopes.system === true,
+    },
+    objects: objects && {
+      hidden: objects.hidden.toSorted(),
+      readOnly: objects.readOnly.toSorted(),
+    },
+  }
+
+  return createHash('sha256').update(JSON.stringify(held)).digest('base64url')
+})
+
 /**
  * Runs a write once per `Idempotency-Key` for `caller` (src/server/idempotency.ts):
  * its body is read here, bounded, and the program is handed a request that
@@ -453,11 +507,17 @@ export const idempotent = <E, R>(
     const url = new URL(request.url)
     const endpoint = `${request.method} ${url.pathname}${url.search}`
 
-    return yield* read === 'none'
-      ? program(again, body)
-      : replayable({ caller, endpoint, key: read.key, body }, program(again, body), {
-          keepFor: options.keepFor,
-        })
+    if (read === 'none') {
+      return yield* program(again, body)
+    }
+
+    const access = yield* accessMark
+
+    return yield* replayable(
+      { caller, endpoint, key: read.key, body, access },
+      program(again, body),
+      { keepFor: options.keepFor },
+    )
   })
 
 /** Whether a request is from Swirls: `SWIRLS_APP_TOKEN` set (32+ characters) and sent as a bearer token. */

@@ -16,6 +16,10 @@ TypeScript.
   in your repository.
 - **You have already chosen your services.** You use a certain sign-in provider, mail
   provider, or cloud, and the CRM should use them too.
+- **The front end is your own design.** A Spool runs [headless](headless.md): the records,
+  rules, roles and automations behind an HTTP API, with a typed client that knows your
+  fields. Use it for a portal, a mobile app or a tool on another framework, and keep the
+  interface Spools comes with for the back office or leave it out.
 - **You want agents working on records.** The assistant and your Swirls workflows go through
   the same checks, hooks, and timeline as your team.
 - **Some records are not for everyone.** A [role](roles.md#access) can be denied an object or
@@ -41,8 +45,12 @@ TypeScript.
 - **You need a ready-made portal for customers.** Spools has no sign-in or pages for people
   who are not teammates. You can build endpoints for them from
   [small helpers](extending.md#building-your-own-door), and the checks are yours to write.
+  The [HTTP API](headless.md) is for teammates and the scripts that act as them: everyone
+  who calls it is on the access list.
 - **You need a stable API today.** Spools is in its 0.x releases, and minor versions may
-  include breaking changes.
+  include breaking changes. The names of the [HTTP API](headless.md)'s operations and the
+  shape of what they take and answer are treated as a public contract, and a change to one
+  is called out as breaking.
 
 ## What you need to run one
 
@@ -51,10 +59,12 @@ TypeScript.
 | Runtime  | [Bun](https://bun.sh) 1.4 or newer, in a container, on a VM, or on Vercel |
 | Database | Postgres 15 or newer (tested on 17)                                       |
 | Sign-in  | Clerk, or Better Auth in your own database                                |
-| Optional | A mail provider, a place for files, a key for the vault, a Swirls project |
+| Vault    | A CipherStash workspace, in production                                    |
+| Optional | A mail provider, a place for files, a Swirls project                      |
 
 Spools is written with [TanStack Start](https://tanstack.com/start) and
-[Effect](https://effect.website). You can configure a Spool and write hooks and pages without knowing either. You need Effect to write
+[Effect](https://effect.website). A [headless](headless.md) Spool loads neither React nor
+TanStack Start. You can configure a Spool and write hooks and pages without knowing either. You need Effect to write
 an adapter or to work on the framework.
 
 ## Compared with a template

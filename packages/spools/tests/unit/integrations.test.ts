@@ -55,7 +55,19 @@ const withCipher = testRuntime(
 
 const withoutCipher = testRuntime(appLayer({ auth: Auth.layerTest([]) }))
 const run = <A, E>(program: Effect.Effect<A, E, AppServices>) => withCipher.runPromise(program)
-const bare = <A, E>(program: Effect.Effect<A, E, AppServices>) => withoutCipher.runPromise(program)
+
+/** As a production server with no CipherStash credentials: anywhere else the vault's stand-in seals. */
+const bare = async <A, E>(program: Effect.Effect<A, E, AppServices>) => {
+  const saved = process.env['NODE_ENV']
+  process.env['NODE_ENV'] = 'production'
+
+  try {
+    return await withoutCipher.runPromise(program)
+  } finally {
+    process.env['NODE_ENV'] = saved
+  }
+}
+
 const env = () => process.env
 
 beforeAll(() => {
@@ -100,7 +112,7 @@ describe('vault', () => {
     })
   })
 
-  test("refuses to store anything when encryption isn't configured: no plaintext fallback", async () => {
+  test("a production server refuses to store anything when CipherStash isn't set up: no plaintext fallback", async () => {
     expect(cipherStashConfigured(process.env)).toBe(false)
 
     await expect(
@@ -108,7 +120,7 @@ describe('vault', () => {
     ).rejects.toBeInstanceOf(VaultError)
 
     await expect(bare(Vault.use((v) => v.open('{}', 'row', z.unknown())))).rejects.toThrow(
-      "Encryption isn't set up",
+      'CipherStash is not set up',
     )
 
     expect(await bare(setupProblems)).toContain(

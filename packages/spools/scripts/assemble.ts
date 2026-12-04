@@ -99,7 +99,7 @@ await writeFile(
   `${JSON.stringify(
     {
       ...kept,
-      sideEffects: ['./crm/ui/theme.css', './cli/*.js'],
+      sideEffects: ['./crm/ui/theme.css', './start.js', './cli/*.js'],
       bin: { spools: './cli/main.js' },
       publishConfig,
       exports: Object.fromEntries(

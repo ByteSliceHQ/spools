@@ -68,6 +68,17 @@ export const SystemWork = Context.Reference<boolean>('spools/access/system-work'
 })
 
 /**
+ * Whether the program running is for a caller that may only read: an API key
+ * made read-only (src/server/api-keys.ts). The HTTP API refuses such a key
+ * every operation that writes; this is for the little a read does on the side
+ * outside its database, such as making the file library the first time it is
+ * shown, which a read-only caller leaves undone.
+ */
+export const ReadOnlyCaller = Context.Reference<boolean>('spools/access/read-only', {
+  defaultValue: () => false,
+})
+
+/**
  * An app's own code (a hook, a handler, a run target) is plain promises: it
  * calls back in through `@swirls/spools/extensions`, which starts a new program
  * that knows nothing of the one that called the hook. So the access is carried

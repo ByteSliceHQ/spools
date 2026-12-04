@@ -10,15 +10,16 @@ whose roles must each reach only some kinds of record gives them [role access](#
 
 These are the boundaries the code enforces:
 
-| Who                                       | Can do                                                                                                                                       | Enforced by                                                                                                                                                |
-| ----------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Anyone                                    | See the sign-in page, unsubscribe with a valid signed link                                                                                   | The only public routes; the unsubscribe token is signed with `APP_SECRET`                                                                                  |
-| Signed-in person **not** on the allowlist | Nothing in the CRM                                                                                                                           | The boundary checks a _verified_ email against `access` in `crm.config.json`. An auth adapter hands over an address only when its provider has verified it |
-| CRM user                                  | Read and write every record, run actions, use the assistant, unless [role access](#role-access) or [record scopes](#record-scopes) narrow it | Every CRM server function and API route goes through the boundary (`crmHandler`, `apiRoute`); lint refuses one that doesn't                                |
-| Swirls (workflows, assistant tools)       | Call `/api/swirls/tools/*`                                                                                                                   | Bearer `SWIRLS_APP_TOKEN` (32+ chars, constant-time compare). Fails closed when unset                                                                      |
-| An outside caller of your own door        | Call the endpoints you build behind `publicRoute`. See [Your own door](#your-own-door)                                                       | Nothing of the framework's: your endpoint's own checks, in the order [Building your own door](extending.md#building-your-own-door) gives                   |
-| A cron job                                | Run one pass of the mailbox sync, the sequences or the scheduled posts, or keep the server warm, through `/api/cron/*`                       | Bearer `CRON_SECRET` (16+ chars, constant-time compare). Fails closed when unset                                                                           |
-| The email provider                        | Report bounces and complaints to `/api/webhooks/email`                                                                                       | The email adapter checks the signature (Resend: Svix, with `RESEND_WEBHOOK_SECRET`). Refused when no secret is set                                         |
+| Who                                       | Can do                                                                                                                                       | Enforced by                                                                                                                                                     |
+| ----------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Anyone                                    | See the sign-in page, unsubscribe with a valid signed link                                                                                   | The only public routes; the unsubscribe token is signed with `APP_SECRET`                                                                                       |
+| Signed-in person **not** on the allowlist | Nothing in the CRM                                                                                                                           | The boundary checks a _verified_ email against `access` in `crm.config.json`. An auth adapter hands over an address only when its provider has verified it      |
+| CRM user                                  | Read and write every record, run actions, use the assistant, unless [role access](#role-access) or [record scopes](#record-scopes) narrow it | Every CRM server function and API route goes through the boundary (`crmHandler`, `apiRoute`); lint refuses one that doesn't                                     |
+| A caller of the [HTTP API](#the-http-api) | What the teammate it is could do in the interface, and nothing more                                                                          | The same boundary and the same operations. A session cookie from the API's own site, a sign-in token from a front end you named, or an API key the vault sealed |
+| Swirls (workflows, assistant tools)       | Call `/api/swirls/tools/*`                                                                                                                   | Bearer `SWIRLS_APP_TOKEN` (32+ chars, constant-time compare). Fails closed when unset                                                                           |
+| An outside caller of your own door        | Call the endpoints you build behind `publicRoute`. See [Your own door](#your-own-door)                                                       | Nothing of the framework's: your endpoint's own checks, in the order [Building your own door](extending.md#building-your-own-door) gives                        |
+| A cron job                                | Run one pass of the mailbox sync, the sequences or the scheduled posts, or keep the server warm, through `/api/cron/*`                       | Bearer `CRON_SECRET` (16+ chars, constant-time compare). Fails closed when unset                                                                                |
+| The email provider                        | Report bounces and complaints to `/api/webhooks/email`                                                                                       | The email adapter checks the signature (Resend: Svix, with `RESEND_WEBHOOK_SECRET`). Refused when no secret is set                                              |
 
 Without `scopes` in `crm.config.json`, and without [role access](#role-access), every allowed
 user has the same access: they read and write every record. With scopes, see
@@ -390,9 +391,41 @@ refusal for it.
   adapter of your own inherits the guard; run the integration tests on it (`TEST_STORE`)
   before relying on it.
 
+## The HTTP API
+
+A [headless](headless.md) Spool, or any Spool that mounts `httpApi()`, answers the CRM's
+operations over HTTP. It is the interface's own server functions by another route: each
+operation is defined once, and the access list, [role access](#role-access),
+[record scopes](#record-scopes) and record rules are checked in the same place for both.
+There is no operation that runs as the system, and none that makes a key.
+
+| Caller says who they are with | Taken when                                                                                                                                                                             |
+| ----------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| The session cookie            | The request comes from the API's own site. A browser on another site is refused (`cross_site`) before anything runs, so another site's page can't act through a signed-in teammate     |
+| A sign-in token (bearer)      | You named the front end it was issued to (`tokens.authorizedParties`). With none named, no token opens the API in production. A cookie sent beside a token counts for nothing          |
+| An API key (bearer, `spk_`)   | The server was started with `keys: true`, the vault opens the key's seal for its own row, and the seal agrees with the row. It acts as one teammate, and that teammate's access is its |
+
+What to know about keys:
+
+- **The database holds no key.** A row keeps a seal the vault made for that row: the hash of
+  the secret, whose key it is, whether it only reads and when it ends. Reading the table
+  yields nothing that works, and a row someone writes, copies or edits by hand is refused,
+  because the seal is what a key is judged by. A Spool with no vault has no keys.
+- **A key ends.** After 90 days unless it was made with another number or `--never-expires`.
+  Revoking wipes the seal, and takes effect on the next request.
+- **A read-only key changes nothing.** It is refused every operation that writes, and a read
+  made with it does nothing on the side outside the database either.
+- **Whoever can run `spools keys` can make one** as any teammate. That is someone with the
+  app's folder and its environment, who could already read the database.
+
+A browser on another site may call only from the `origins` you name (CORS), a body over
+1 MB is refused, and a write with an `Idempotency-Key` runs once. Its kept answer is sealed
+for its caller and their access at the time, so a repeat after their access changed gets the
+status without the body.
+
 ## Your own door
 
-Spools has no door for people who are not teammates: an app builds its own behind `publicRoute`
+The HTTP API above is for teammates. Spools has no door for people who are not teammates: an app builds its own behind `publicRoute`
 from small helpers ([Building your own door](extending.md#building-your-own-door)). The
 framework enforces nothing about who such a caller is or what they reach; each helper does one
 thing, and stands on its own:
@@ -489,8 +522,9 @@ code passes) and that it was a system removal.
   are sealed by the vault in the app before they are stored; the database
   holds only ciphertext and there is no plaintext fallback. Each is sealed for the row it is
   stored on, and is refused anywhere else, so someone who can write to the database can't
-  move one teammate's tokens onto a connection of their own. The vault's keys (`CS_*`, or
-  `VAULT_KEY`) together with the database are access to those accounts.
+  move one teammate's tokens onto a connection of their own. The vault is CipherStash: its
+  credentials (`CS_*`) together with the database are access to those accounts, and a
+  production server does not start without them.
   The OAuth flow uses PKCE and a `state` signed with `APP_SECRET` that names the
   teammate and is tied to their browser by a cookie. A teammate removed from
   `access` keeps their stored tokens until they are deleted, but their mailboxes

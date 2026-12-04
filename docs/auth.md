@@ -38,6 +38,18 @@ Set `CLERK_PUBLISHABLE_KEY` and `CLERK_SECRET_KEY`, and install
 `@clerk/tanstack-react-start`. Under Restrictions in the Clerk dashboard, limit sign-ups
 to your team; the access list is checked either way.
 
+A [headless](headless.md#sign-in) Spool imports `clerk` from
+`@swirls/spools/auth/clerk/backend` and installs `@clerk/backend` instead: the same adapter,
+reading the session from the request itself, with no TanStack Start and no browser half.
+Both adapters take a session only from your own front end. On TanStack Start, Clerk's
+middleware is told the origin of `APP_URL` on a production server (or the origins in
+`clerk({ authorizedParties: [...] })`, in any mode), so a session token Clerk issued to
+another app on the same instance is nobody. The headless adapter
+takes a session cookie only when Clerk issued it to your own front end: the origin of
+`APP_URL`, or the origins you name with `clerk({ authorizedParties: [...] })` when the front
+end lives at another address. A production server that has neither takes no session, so a
+token made for another app on the same Clerk instance never opens the CRM.
+
 Clerk holds the Google and Microsoft tokens of the accounts people sign in with, which is
 how their [mail and calendar](mailbox.md) are read. It can also make the token that signs
 each person in to [Swirls](swirls.md) without an API key.
@@ -193,11 +205,11 @@ capability of an auth adapter (`tokens` on the adapter, the `Tokens` port in
 })` in `@swirls/spools/extensions`: the user id it was issued to, or null, never a failure.
 Without it every token is null.
 
-| Adapter        | Tokens                                                                                                                                                                                                                                                                                                                                                                    |
-| -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `clerk()`      | A session token of the same Clerk instance, issued to one of the origins you name (`azp`), checked with Clerk's `authenticateRequest` on a request that carries only the bearer header. `CLERK_JWT_KEY` lets it check offline; without it a token naming a key the instance doesn't have is refused before Clerk is asked, and the keys are fetched at most once a minute |
-| `devAuth()`    | The tokens of `outsiders: [{ id, name, email, token }]`, people the directory knows who are never on the team list. Origins are not checked                                                                                                                                                                                                                               |
-| `betterAuth()` | None. Its session tokens are the session cookie's value, with no audience: a teammate's token from the CRM itself would count, and nothing ties one to your front end. `verifyToken` gets null for every token                                                                                                                                                            |
+| Adapter        | Tokens                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
+| -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `clerk()`      | A session token of the same Clerk instance, issued to one of the origins you name (`azp`), checked with Clerk's `authenticateRequest` on a request that carries only the bearer header. `CLERK_JWT_KEY` lets it check offline; without it a token naming a key the instance doesn't have is refused before Clerk is asked, and the keys are fetched at most once a minute                                                                               |
+| `devAuth()`    | The tokens of `outsiders: [{ id, name, email, token }]`, people the directory knows who are never on the team list. Origins are not checked                                                                                                                                                                                                                                                                                                             |
+| `betterAuth()` | None unless you ask: `betterAuth({ bearer: true })` takes a session's own token, which the answer that signs someone in then carries in a `set-auth-token` header. It is the session, with no front end to name, so `authorizedParties` is not read: a token from the CRM's own pages would count. Its signature is checked before anything is read. Without `bearer`, `verifyToken` gets null for every token and an `Authorization` header is ignored |
 
 A session cookie sent with such a request counts for nothing: only the bearer token is checked.
 

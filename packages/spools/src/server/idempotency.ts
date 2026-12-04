@@ -104,6 +104,12 @@ export type Claim = {
   readonly key: string
   /** The request's body, as it was read. */
   readonly body: string
+  /**
+   * What the caller could reach when they asked (`accessMark` in boundary.ts). A kept answer is
+   * sealed for it, so a repeat by the same caller whose access has since changed gets the first
+   * answer's status and not its body: what they were shown then may not be theirs to see now.
+   */
+  readonly access?: string | undefined
 }
 
 const PENDING = 0
@@ -117,7 +123,8 @@ const answer = (body: Refusal, status: number, headers: Record<string, string> =
 const inProgress = () => answer({ error: 'in_progress' }, 409, { 'Retry-After': '2' })
 
 /** What an answer is sealed for: its own row, caller and key, so it opens nowhere else. */
-const ownerOf = (id: string, claim: Claim) => `idempotent:${id}:${claim.caller}:${claim.key}`
+const ownerOf = (id: string, claim: Claim) =>
+  `idempotent:${id}:${claim.caller}:${claim.key}${claim.access === undefined ? '' : `:${claim.access}`}`
 
 const digest = (text: string) => createHash('sha256').update(text).digest('hex')
 
@@ -160,11 +167,23 @@ const replayOf = Effect.fn('idempotency.replay')(function* (row: Row, claim: Cla
     return new Response(bodiless ? null : JSON.stringify(WITHHELD), { status: row.status, headers })
   }
 
-  const body = row.sealed
-    ? (yield* (yield* Vault).open(row.answer, ownerOf(row.id, claim), z.string())).value
-    : row.answer
+  const withheld = () => {
+    headers.set('Idempotent-Body', 'withheld')
+    headers.set('Content-Type', 'application/json')
+    return new Response(JSON.stringify(WITHHELD), { status: row.status, headers })
+  }
 
-  return new Response(body, { status: row.status, headers })
+  // Nothing is kept in the clear, so an answer that says it was is not given.
+  if (!row.sealed) {
+    return withheld()
+  }
+
+  // Sealed for the caller as they were. One whose access has changed since can't open it, and gets
+  // the status alone: the change was made, and what it showed is no longer theirs for the asking.
+  return yield* (yield* Vault).open(row.answer, ownerOf(row.id, claim), z.string()).pipe(
+    Effect.map((opened) => new Response(opened.value, { status: row.status, headers })),
+    Effect.catchTag('VaultError', () => Effect.succeed(withheld())),
+  )
 })
 
 /**

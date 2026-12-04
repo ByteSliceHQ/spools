@@ -4,6 +4,7 @@
  *
  *   bun create @swirls/spools my-crm
  *   bun create @swirls/spools my-crm --name "Acme" --domain acme.com --yes
+ *   bun create @swirls/spools my-crm --headless     the backend alone, for a front end of your own
  *
  * Nothing it makes needs an account: the new CRM keeps its records in a Postgres
  * inside the server and signs you straight in until you choose real services.
@@ -23,6 +24,7 @@ const { values: args, positionals } = parseArgs({
     domain: { type: 'string' },
     email: { type: 'string' },
     yes: { type: 'boolean', short: 'y' },
+    headless: { type: 'boolean' },
     'no-install': { type: 'boolean' },
     help: { type: 'boolean', short: 'h' },
   },
@@ -34,6 +36,7 @@ if (args.help || positionals.length > 1) {
   --name <text>      your business, as the CRM shows it
   --domain <domain>  who may use the CRM: everyone with an address here
   --email <address>  or one person
+  --headless         the backend alone: an API for a front end of your own, and no pages
   --yes              take the defaults instead of asking
   --no-install       don't install packages (or run the first-time setup)`)
 
@@ -56,7 +59,7 @@ if (existsSync(target) && readdirSync(target).length > 0) {
   process.exit(1)
 }
 
-const template = join(import.meta.dir, '../template')
+const template = join(import.meta.dir, args.headless ? '../template-headless' : '../template')
 
 if (!existsSync(template)) {
   console.error(
@@ -112,7 +115,9 @@ if (args['no-install']) {
 
 steps.push(
   'bun run db:seed   # demo companies, contacts and deals',
-  'bun run dev       # http://localhost:3000',
+  args.headless
+    ? 'bun run dev       # the API on http://localhost:3000/api/v1'
+    : 'bun run dev       # http://localhost:3000',
 )
 
 console.log(`\n${steps.map((s) => `  ${s}`).join('\n')}\n`)

@@ -137,13 +137,7 @@ The sign-in mailbox needs none of this. To let teammates connect more accounts:
 
 ### 1. The vault
 
-With `vault: aes()` there is one thing to set, a key of your own:
-`VAULT_KEY=$(openssl rand -base64 32)`. Keep it somewhere other than the database:
-whoever has both can read every connected account. To change it, put the old key in
-`VAULT_OLD_KEYS` so what it sealed still opens.
-
-With `vault: cipherstash()`:
-
+The vault is [CipherStash](adapters.md#the-vault-is-cipherstash) (`vault: cipherstash()`).
 Create a workspace and an access key, then set:
 
 ```sh
@@ -152,6 +146,9 @@ CS_CLIENT_ID=
 CS_CLIENT_KEY=
 CS_CLIENT_ACCESS_KEY=
 ```
+
+A production server does not start without them. On your own machine a stand-in seals
+until they are set, which is enough to try connecting an account and protects nothing.
 
 `APP_URL` (the public address of the app) and `APP_SECRET` (32+ characters; signs
 the OAuth `state`) must be set too.

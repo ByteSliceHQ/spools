@@ -15,7 +15,7 @@ this repository is the business's own.
   `access.default` for someone with no role, `assistant.deny` for the assistant. The server
   enforces it, and your hooks and handlers run with the access of the teammate they run for.
   A hook that must write an object that person is kept from wraps the write in `asSystem`.
-- **Never hand-edit** `prisma/schema.*`, `crm.config.schema.json` or
+- **Never hand-edit** `prisma/schema.*`, `crm.config.schema.json`, `src/crm.types.ts` or
   `src/routeTree.gen.ts`: they're generated.
 - **Code goes in `src/app/extensions.ts`**: handlers (`"run": "local:<name>"`), hooks,
   run-target kinds, integration providers. It is plain TypeScript with promises, and

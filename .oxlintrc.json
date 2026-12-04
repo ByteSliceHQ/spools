@@ -17,8 +17,11 @@
     "**/.flox/**",
     "**/routeTree.gen.ts",
     "**/prisma/schema.d.ts",
+    "**/crm.types.ts",
     "**/migrations/**",
     "packages/create-spools/template/**",
+    "packages/create-spools/template-headless/**",
+    "packages/create-spools/overrides-headless/**",
     ".agent/**",
     ".agents/**",
     ".claude/**",
@@ -261,8 +264,50 @@
         "packages/spools/src/server/env.ts",
         "packages/spools/src/server/entry.ts",
         "packages/spools/src/server/spool.ts",
-        "packages/spools/src/server/store/sql.ts"
+        "packages/spools/src/server/store/sql.ts",
+        "packages/spools/src/server/*.functions.ts"
       ],
+      "rules": {
+        "spools/effect-modules": "error",
+        "no-restricted-imports": [
+          "error",
+          {
+            "patterns": [
+              {
+                "group": ["@tanstack/**", "react", "react/**", "react-dom", "react-dom/**"],
+                "message": "The server is free of any web framework, so a Spool can run with none (docs/headless.md). TanStack Start is bound in packages/spools/src/start.ts, and a server function in a *.functions.ts file that only binds an operation (packages/spools/src/server/operations)."
+              },
+              {
+                "group": ["**/app/extensions", "**/spool.server"],
+                "message": "The framework never imports the app. Read it from the Spool (packages/spools/src/server/spool.ts)."
+              },
+              {
+                "group": ["**/adapters/**"],
+                "message": "The framework never imports an adapter. It asks for the port, and the Spool provides the adapter; see docs/adapters.md."
+              },
+              {
+                "group": ["@prisma/**", "@effect/sql-*", "@electric-sql/**"],
+                "message": "Only an adapter (packages/spools/src/adapters/database) talks to a database. Ask for the Store service (packages/spools/src/server/store/store.ts), so reads get a time limit and failures a type."
+              },
+              {
+                "group": [
+                  "@clerk/**",
+                  "resend",
+                  "@swirls/sdk",
+                  "@swirls/sdk/*",
+                  "@cipherstash/**",
+                  "better-auth",
+                  "better-auth/*"
+                ],
+                "message": "Only an adapter (packages/spools/src/adapters) talks to a vendor's SDK. Ask for the port; see docs/adapters.md."
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "files": ["packages/spools/src/server/*.functions.ts"],
       "rules": {
         "spools/effect-modules": "error",
         "no-restricted-imports": [
@@ -311,6 +356,10 @@
           "error",
           {
             "patterns": [
+              {
+                "group": ["@tanstack/**", "react", "react/**", "react-dom", "react-dom/**"],
+                "message": "The server is free of any web framework, so a Spool can run with none (docs/headless.md). TanStack Start is bound in packages/spools/src/start.ts, and a server function in a *.functions.ts file that only binds an operation (packages/spools/src/server/operations)."
+              },
               {
                 "group": ["**/app/extensions", "**/spool.server"],
                 "message": "The framework never imports the app. Read it from the Spool (packages/spools/src/server/spool.ts)."

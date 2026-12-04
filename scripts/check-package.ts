@@ -96,6 +96,11 @@ try {
       'extensions.js',
       'cli/main.js',
       'server/entry.js',
+      // What a Spool with no interface is made of.
+      'headless.js',
+      'client.js',
+      'server/http.js',
+      'adapters/auth/clerk/backend.js',
       'crm/ui/theme.css',
       'package.json',
       'README.md',
@@ -114,6 +119,8 @@ try {
       'template/package.json',
       'template/_gitignore',
       'template/src/spool.server.ts',
+      'template-headless/package.json',
+      'template-headless/src/server.ts',
     ],
     forbidden: (path) =>
       /(^|\/)\.env$|\.data\/|node_modules\/|routeTree\.gen\.ts\.|e2e\//.test(path),
@@ -174,8 +181,10 @@ try {
     throw new Error('It started')
   }
 
-  if (!refused.stderr.toString().includes('CLERK_SECRET_KEY is not set')) {
-    throw new Error(`It failed otherwise:\n${refused.stderr.toString()}`)
+  for (const missing of ['CLERK_SECRET_KEY is not set', 'CS_WORKSPACE_CRN is not set']) {
+    if (!refused.stderr.toString().includes(missing)) {
+      throw new Error(`It failed otherwise:\n${refused.stderr.toString()}`)
+    }
   }
 
   if (process.argv.includes('--image')) {
@@ -193,6 +202,11 @@ try {
       'DATABASE_URL=postgresql://postgres:postgres@127.0.0.1:5432/postgres',
       'CLERK_PUBLISHABLE_KEY=pk_test_ZXhhbXBsZS5jbGVyay5hY2NvdW50cy5kZXYk',
       'CLERK_SECRET_KEY=sk_test_placeholder',
+      // Nor a real CipherStash workspace: nothing is sealed here.
+      'CS_WORKSPACE_CRN=crn:placeholder',
+      'CS_CLIENT_ID=placeholder',
+      'CS_CLIENT_KEY=placeholder',
+      'CS_CLIENT_ACCESS_KEY=placeholder',
     ].flatMap((variable) => ['--env', variable])
 
     const container = (
@@ -266,6 +280,84 @@ try {
     // A page of the CRM may not be put in another site's frame (server/headers.ts).
     if (headers.get('x-frame-options') !== 'SAMEORIGIN') {
       throw new Error(`${path} answered without the headers every answer carries`)
+    }
+
+    console.log(`✓ ${path}`)
+  }
+
+  server.kill()
+  await server.exited
+
+  // ── A Spool with no interface, from the same packed packages ──────────────
+  step('Create a headless Spool')
+  const api = join(temporaryRoot, 'my-api')
+
+  await $`bun ${join(temporaryRoot, 'package/src/main.ts')} ${api} --headless --no-install --yes`
+    .cwd(temporaryRoot)
+    .env(env)
+
+  const apiManifestFile = Bun.file(join(api, 'package.json'))
+  const apiManifest = await apiManifestFile.json()
+  apiManifest.dependencies['@swirls/spools'] = `file:./${spools.tarball}`
+  await cp(join(temporaryRoot, spools.tarball), join(api, spools.tarball))
+  await Bun.write(apiManifestFile, JSON.stringify(apiManifest, null, 2))
+  await $`bun install`.cwd(api).env(env).quiet()
+
+  // No web framework is installed, so nothing it loads may ask for one. (React itself still
+  // arrives with the interface's own dependencies, which the package keeps until it is split.)
+  for (const name of ['@tanstack/react-start', '@tanstack/react-router', 'vite']) {
+    if (await Bun.file(join(api, 'node_modules', name, 'package.json')).exists()) {
+      throw new Error(`A headless Spool installed ${name}`)
+    }
+  }
+
+  step('Check the headless Spool')
+  await $`bun run check`.cwd(api).env(env).quiet()
+
+  step('Serve the headless Spool')
+  const apiPort = 3900 + Math.floor(Math.random() * 90)
+
+  server = Bun.spawn(['bun', 'src/server.ts'], {
+    cwd: api,
+    env: { ...env, PORT: String(apiPort) },
+    stdout: 'ignore',
+    stderr: 'inherit',
+  })
+
+  async function askApi(path: string) {
+    for (let tries = 0; tries < 60; tries++) {
+      const response = await fetch(`http://localhost:${apiPort}${path}`).catch(() => null)
+
+      if (response) {
+        return { status: response.status, body: await response.text() }
+      }
+
+      await Bun.sleep(500)
+    }
+
+    throw new Error('The headless server never answered')
+  }
+
+  for (const { path, status, holds } of [
+    { path: '/healthz', status: 200, holds: '' },
+    { path: '/api/v1', status: 200, holds: 'records.list' },
+    { path: '/api/v1/openapi.json', status: 200, holds: '"openapi":"3.1.0"' },
+    { path: '/api/v1/brand.get', status: 200, holds: '"data"' },
+    // The development sign-in is whoever asks, so a teammate's read is answered.
+    {
+      path: `/api/v1/records.list?input=${encodeURIComponent('{"objectKey":"contacts"}')}`,
+      status: 200,
+      holds: '"rows"',
+    },
+    // It has no pages.
+    { path: '/', status: 404, holds: '' },
+  ]) {
+    const answer = await askApi(path)
+
+    if (answer.status !== status || !answer.body.includes(holds)) {
+      throw new Error(
+        `${path} answered ${answer.status} without "${holds}": ${answer.body.slice(0, 300)}`,
+      )
     }
 
     console.log(`✓ ${path}`)

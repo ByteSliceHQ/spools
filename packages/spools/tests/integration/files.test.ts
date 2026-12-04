@@ -21,6 +21,7 @@ import {
 } from '../../src/server/files'
 import { withObjectAccess } from '../../src/server/object-access'
 import * as records from '../../src/server/records'
+import { ReadOnlyCaller } from '../../src/server/runtime/access'
 import type { AppServices } from '../../src/server/runtime/app'
 import { crmConfig } from '../../src/server/spool'
 import { FileUpload, RecordFolder } from '../../src/server/store/tables'
@@ -732,6 +733,20 @@ test("a record's folder is changed only by whoever may change the record: a read
   await run(writer(deleteFolder(inside.id)))
   await run(writer(deleteFile(plan.id, company.folderId)))
   await run(records.deleteRecord('companies', fresh.id))
+})
+
+test('a caller that may only read (a read-only API key) lists the top level and makes nothing there', async () => {
+  const before = crmConfig().files
+  crmConfig().files = { label: `Reader files ${tag}`, folders: ['Kept'] }
+
+  try {
+    const asReader = Effect.provideService(listFolder(null), ReadOnlyCaller, true)
+    expect(names((await run(asReader)).folders)).not.toContain(`Reader files ${tag}`)
+    // Anyone else's first look makes it.
+    expect(names((await run(listFolder(null))).folders)).toContain(`Reader files ${tag}`)
+  } finally {
+    crmConfig().files = before
+  }
 })
 
 test('a role that may change no record (`readOnly: true`) changes nothing in the shared library either', async () => {

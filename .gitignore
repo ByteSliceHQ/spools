@@ -42,6 +42,7 @@ test-results/
 
 # Built from apps/starter when the package is packed
 packages/create-spools/template/
+packages/create-spools/template-headless/
 
 # Flox
 .flox/.cache/

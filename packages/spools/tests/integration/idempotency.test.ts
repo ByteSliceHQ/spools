@@ -544,15 +544,9 @@ describe('kept answers', () => {
       { caller: `app:outside:${users.ben.id}` },
     )
 
-    const original = console.error
-    console.error = () => undefined
-
-    try {
-      const moved = await send(key, { note: 'hi' }, users.ben.id)
-      expect(moved.status).toBe(500)
-    } finally {
-      console.error = original
-    }
+    const moved = await send(key, { note: 'hi' }, users.ben.id)
+    expect(moved.headers.get('idempotent-body')).toBe('withheld')
+    expect(await moved.text()).not.toContain('kept')
   })
 })
 
@@ -985,4 +979,22 @@ describe('apiRoute', () => {
     expect(await again.json()).toEqual({ ran: 1 })
     expect(ran).toBe(1)
   })
+})
+
+test("a repeat by a caller whose access has changed gets the first answer's status and not its body", async () => {
+  const claim = { caller: 'app:narrowed', endpoint: 'POST /narrowed', key: freshKey(), body: '{}' }
+  const work = Effect.sync(() => Response.json({ secret: 'north' }, { status: 201 }))
+
+  expect((await run(replayable({ ...claim, access: 'north' }, work))).status).toBe(201)
+
+  // The same access: the answer as it was.
+  const same = await run(replayable({ ...claim, access: 'north' }, work))
+  expect(await same.json()).toEqual({ secret: 'north' })
+
+  // Narrowed since: the change was made once, and what it showed is withheld.
+  const narrowed = await run(replayable({ ...claim, access: 'none' }, work))
+  expect(narrowed.status).toBe(201)
+  expect(narrowed.headers.get('idempotent-replayed')).toBe('true')
+  expect(narrowed.headers.get('idempotent-body')).toBe('withheld')
+  expect(await narrowed.text()).not.toContain('north')
 })

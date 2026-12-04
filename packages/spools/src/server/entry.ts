@@ -31,6 +31,32 @@ const abort = z.object({ name: z.literal('AbortError') })
  * and prod), after src/spool.server.ts has defined the Spool.
  */
 export function serveSpool(start: Handler): Handler {
+  bootSpool()
+
+  return {
+    async fetch(request) {
+      try {
+        return withSecurityHeaders(await start.fetch(request))
+      } catch (err) {
+        // The browser went away mid-request (a navigation cancels in-flight loads).
+        // Nobody is waiting for a response, so this is not an error worth logging.
+        if (request.signal.aborted && abort.safeParse(err).success) {
+          return new Response(null, { status: 499 })
+        }
+
+        throw err
+      }
+    },
+  }
+}
+
+/**
+ * What a Spool does once as its server starts, whatever serves its requests:
+ * reports the environment, checks the config's run targets, and starts the
+ * schedules. `serveSpool` calls it on TanStack Start, `headlessServer`
+ * (src/headless.ts) with no web framework.
+ */
+export function bootSpool(): void {
   logEnvironment()
 
   // Fail loudly if the config references a workflow kind, campaign or handler that doesn't exist.
@@ -67,20 +93,4 @@ export function serveSpool(start: Handler): Handler {
     .catch((cause: unknown) => {
       console.error('[server] The record scopes check did not run', cause)
     })
-
-  return {
-    async fetch(request) {
-      try {
-        return withSecurityHeaders(await start.fetch(request))
-      } catch (err) {
-        // The browser went away mid-request (a navigation cancels in-flight loads).
-        // Nobody is waiting for a response, so this is not an error worth logging.
-        if (request.signal.aborted && abort.safeParse(err).success) {
-          return new Response(null, { status: 499 })
-        }
-
-        throw err
-      }
-    },
-  }
 }

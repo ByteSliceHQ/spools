@@ -18,6 +18,10 @@ to look at.
 Records are in a Postgres inside the server, which keeps its data in `.data/pglite`. The development
 sign-in lets you straight in. A production build refuses to start with it.
 
+This is a Spool with its interface. To start with the backend alone, for a front end of your
+own, run `bun create @swirls/spools my-crm --headless` and read [Headless](headless.md). The
+config, hooks and services on this page are the same in both.
+
 ## Look around
 
 | File                    | What it holds                                                         |
@@ -118,7 +122,8 @@ bun add @clerk/tanstack-react-start @effect/sql-pg
 ```
 
 The server says at startup which services are on and what the others still need. Create the
-tables with `bun run db:push`.
+tables with `bun run db:push`. In production it also needs the vault's keys
+([CipherStash](adapters.md#the-vault-is-cipherstash)), which seal every secret the CRM keeps.
 
 ## Next
 
@@ -131,4 +136,5 @@ tables with `bun run db:push`.
 - Read about [signing in](auth.md), [databases](database.md), and
   [writing an adapter](adapters.md#write-your-own).
 - Add [workflows and the assistant](swirls.md).
+- Call it from a front end or a script of your own through the [HTTP API](headless.md).
 - [Deploy it](deployment.md).

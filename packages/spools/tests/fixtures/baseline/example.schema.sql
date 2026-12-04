@@ -260,6 +260,18 @@ ALTER TABLE "public"."idempotent_requests" ADD COLUMN IF NOT EXISTS "content_typ
 ALTER TABLE "public"."idempotent_requests" ADD COLUMN IF NOT EXISTS "claim" text;
 ALTER TABLE "public"."idempotent_requests" ADD COLUMN IF NOT EXISTS "expires_at" timestamptz(3);
 ALTER TABLE "public"."idempotent_requests" ENABLE ROW LEVEL SECURITY;
+CREATE TABLE IF NOT EXISTS "public"."api_keys" ("id" text NOT NULL PRIMARY KEY, "created_at" timestamptz(3) NOT NULL DEFAULT now(), "updated_at" timestamptz(3) NOT NULL, "name" text NOT NULL, "user_id" text NOT NULL, "digest" text NOT NULL, "read_only" boolean NOT NULL DEFAULT false, "expires_at" timestamptz(3), "revoked_at" timestamptz(3), "last_used_at" timestamptz(3));
+ALTER TABLE "public"."api_keys" ADD COLUMN IF NOT EXISTS "id" text;
+ALTER TABLE "public"."api_keys" ADD COLUMN IF NOT EXISTS "created_at" timestamptz(3) DEFAULT now();
+ALTER TABLE "public"."api_keys" ADD COLUMN IF NOT EXISTS "updated_at" timestamptz(3);
+ALTER TABLE "public"."api_keys" ADD COLUMN IF NOT EXISTS "name" text;
+ALTER TABLE "public"."api_keys" ADD COLUMN IF NOT EXISTS "user_id" text;
+ALTER TABLE "public"."api_keys" ADD COLUMN IF NOT EXISTS "digest" text;
+ALTER TABLE "public"."api_keys" ADD COLUMN IF NOT EXISTS "read_only" boolean DEFAULT false;
+ALTER TABLE "public"."api_keys" ADD COLUMN IF NOT EXISTS "expires_at" timestamptz(3);
+ALTER TABLE "public"."api_keys" ADD COLUMN IF NOT EXISTS "revoked_at" timestamptz(3);
+ALTER TABLE "public"."api_keys" ADD COLUMN IF NOT EXISTS "last_used_at" timestamptz(3);
+ALTER TABLE "public"."api_keys" ENABLE ROW LEVEL SECURITY;
 CREATE TABLE IF NOT EXISTS "public"."change_signals" ("id" text NOT NULL PRIMARY KEY, "key" text NOT NULL, "stamp" text NOT NULL, "updated_at" timestamptz(3) NOT NULL);
 ALTER TABLE "public"."change_signals" ADD COLUMN IF NOT EXISTS "id" text;
 ALTER TABLE "public"."change_signals" ADD COLUMN IF NOT EXISTS "key" text;
@@ -489,6 +501,17 @@ END $$;
 DO $$ DECLARE stale record; BEGIN
   FOR stale IN
     SELECT c.relname AS name FROM pg_index i JOIN pg_class c ON c.oid = i.indexrelid
+    WHERE i.indrelid = '"public"."api_keys"'::regclass
+      AND NOT i.indisprimary
+      AND NOT EXISTS (SELECT 1 FROM pg_constraint k WHERE k.conindid = i.indexrelid)
+      AND c.relname <> ALL (ARRAY['api_keys_user_id_idx']::text[])
+  LOOP
+    EXECUTE format('DROP INDEX "public".%I', stale.name);
+  END LOOP;
+END $$;
+DO $$ DECLARE stale record; BEGIN
+  FOR stale IN
+    SELECT c.relname AS name FROM pg_index i JOIN pg_class c ON c.oid = i.indexrelid
     WHERE i.indrelid = '"public"."change_signals"'::regclass
       AND NOT i.indisprimary
       AND NOT EXISTS (SELECT 1 FROM pg_constraint k WHERE k.conindid = i.indexrelid)
@@ -531,6 +554,7 @@ CREATE INDEX IF NOT EXISTS "marketing_posts_created_at_idx" ON "public"."marketi
 CREATE UNIQUE INDEX IF NOT EXISTS "marketing_ads_account_external_id_key" ON "public"."marketing_ads" ("account", "external_id");
 CREATE UNIQUE INDEX IF NOT EXISTS "idempotent_requests_caller_endpoint_key_key" ON "public"."idempotent_requests" ("caller", "endpoint", "key");
 CREATE INDEX IF NOT EXISTS "idempotent_requests_caller_expires_at_idx" ON "public"."idempotent_requests" ("caller", "expires_at");
+CREATE INDEX IF NOT EXISTS "api_keys_user_id_idx" ON "public"."api_keys" ("user_id");
 CREATE UNIQUE INDEX IF NOT EXISTS "change_signals_key_key" ON "public"."change_signals" ("key");
 DO $$ BEGIN
   IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'contacts_company_id_fkey' AND conrelid = '"public"."contacts"'::regclass) THEN

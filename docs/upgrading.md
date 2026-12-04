@@ -51,6 +51,53 @@ back up first and nothing to delete.
 - New pages and endpoints are new route files. The changelog gives them to you to copy;
   until you do, the feature is off.
 
+## Headless, API keys and record types (0.13)
+
+This version adds a table, so it [changes the tables](#when-an-update-changes-the-tables):
+
+- **`api_keys`** holds the keys scripts and services call the HTTP API with
+  ([API keys](headless.md#api-keys)). Run `bun run crm:gen`, then `bun run db:push` or your
+  migration. It is empty until someone runs `spools keys create`, and never read unless
+  the HTTP API is given `keys: true`.
+
+Nothing else changes for an app that uses the interface. Three things to know:
+
+- `bun run crm:gen` now also writes `src/crm.types.ts`, the types of your records for a
+  front end of your own. Commit it with the other generated files, and add it to what your
+  formatter and linter leave alone. If CI checks that generated files are up to date, add
+  it there too.
+- The spans of server functions are named after their operations (`records.get` where it
+  was `crm.getRecord`). A dashboard or alert that reads span names needs the new ones.
+- `@swirls/spools/auth/clerk` is unchanged. A Spool with no interface imports Clerk's
+  adapter from `@swirls/spools/auth/clerk/backend` instead, which needs `@clerk/backend`
+  and `APP_URL` set to the address of your front end (or `authorizedParties`).
+
+**CipherStash is the vault, and production needs it.** `@swirls/spools/vault/aes` is gone,
+with `VAULT_KEY` and `VAULT_OLD_KEYS`. Use `vault: cipherstash()` in `src/spool.server.ts`
+and set `CS_WORKSPACE_CRN`, `CS_CLIENT_ID`, `CS_CLIENT_KEY` and `CS_CLIENT_ACCESS_KEY`: a
+production server no longer starts without them. Nothing the AES vault sealed is opened by
+CipherStash, so teammates connect their accounts again. On your own machine, with the
+variables unset, a stand-in seals with a key that is in the framework's source: it lets you
+work, protects nothing, and what it sealed is refused by a server with CipherStash
+([Adapters](adapters.md#the-vault-is-cipherstash)).
+
+Three changes can sign people out or change an answer, on an app that uses the interface too:
+
+- **Clerk checks which front end a session was issued to.** On a production server,
+  `clerk()` now takes a session only when Clerk issued it to the origin of `APP_URL`. If
+  people use the CRM at another address than `APP_URL` (a second domain, `www`), name every
+  one: `clerk({ authorizedParties: ['https://crm.example.com', 'https://www.example.com'] })`.
+  A deployment whose `APP_URL` is still a localhost address is left as it was.
+- **A sign-in link is spent only from your own site.** With Better Auth,
+  `/api/auth/magic-link/verify` opened from another site goes to `/sign-in` and signs nobody
+  in. The sign-in page's own button is unaffected.
+- **A repeated write shows less once access changes.** An `Idempotency-Key` repeat by
+  someone whose scopes or role access changed since the first answer gets its status with
+  `Idempotent-Body: withheld`, as a Spool with no vault always answers.
+
+To serve the HTTP API from a Spool that has the interface as well, mount `httpApi()` at a
+route of your own. To start one with no interface, see [Headless](headless.md).
+
 ## Layouts (0.9)
 
 Nothing changes until `crm.config.json` has a `ui` key. To use [layouts](layouts.md):

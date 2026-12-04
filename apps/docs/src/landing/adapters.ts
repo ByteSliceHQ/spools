@@ -120,15 +120,7 @@ export const ports = [
   {
     id: 'vault',
     label: 'Vault',
-    optional: true,
     choices: [
-      {
-        label: 'AES',
-        call: 'aes()',
-        module: '@swirls/spools/vault/aes',
-        names: ['aes'],
-        variables: ['VAULT_KEY'],
-      },
       {
         label: 'CipherStash',
         call: 'cipherstash()',

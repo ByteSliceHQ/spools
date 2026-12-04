@@ -211,7 +211,7 @@ describe('server code written the old way fails the lint', () => {
       'packages/spools/src/server/reaching.ts',
       'never imports an adapter',
       'never imports the app',
-      'belongs to the boundary',
+      'free of any web framework',
     )
   })
 

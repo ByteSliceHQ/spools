@@ -29,6 +29,7 @@ import { Auth } from '../../src/server/runtime/auth'
 import { Email, type OutboundEmail } from '../../src/server/runtime/email'
 import { DatabaseError } from '../../src/server/runtime/errors'
 import { httpLayer } from '../../src/server/runtime/http'
+import { Tokens } from '../../src/server/runtime/tokens'
 import { defineSpool, type Spool, spool } from '../../src/server/spool'
 import { allTables, schemaSql } from '../../src/server/store/schema-sql'
 import { makeStore, Store } from '../../src/server/store/store'
@@ -1877,5 +1878,90 @@ describe('the browser half', () => {
     }
 
     expect(explain('<script>')).toBe('Something went wrong. Try again.')
+  })
+})
+
+describe('a link opened from another site', () => {
+  test('signs nobody in, and is still there for the sign-in page to spend', async () => {
+    const ana = browser()
+    await ask(ana, 'ana@acme.test')
+    const token = tokenIn((await emails(1))[0])
+    const address = `/magic-link/verify?${new URLSearchParams({ token, callbackURL: '/' })}`
+
+    for (const from of ['cross-site', 'same-site', 'none']) {
+      const refused = await ana.send(address, undefined, { 'sec-fetch-site': from })
+      expect(refused.status).toBe(302)
+      expect(goesTo(refused)).toBe('/sign-in')
+      expect(await ana.session()).toBeNull()
+    }
+
+    const opened = await ana.send(address, undefined, { 'sec-fetch-site': 'same-origin' })
+    expect(goesTo(opened)).toBe('/')
+    expect(await ana.session()).not.toBeNull()
+  })
+})
+
+describe('a session carried as a bearer token', () => {
+  const withBearer = betterAuth({ answerAfter: 20, bearer: true })
+
+  const checked = (auth: typeof adapter, token: string) =>
+    auth.tokens
+      ? Effect.runPromise(
+          Tokens.use((tokens) => tokens.verify(token, { authorizedParties: [] })).pipe(
+            Effect.provide(auth.tokens),
+          ),
+        )
+      : Promise.resolve('no token check')
+
+  const bearing = (auth: typeof adapter, token: string) =>
+    auth.session(new Request(ORIGIN, { headers: { authorization: `Bearer ${token}` } }))
+
+  const signedIn = async (auth: typeof adapter) => {
+    const app = browser(auth)
+    await ask(app, 'ana@acme.test')
+    const opened = await open(app, tokenIn((await emails(1))[0]))
+    return { app, opened }
+  }
+
+  test('is off unless the adapter says: no token is handed out, and none is taken', async () => {
+    const { app, opened } = await signedIn(adapter)
+    expect(opened.headers.get('set-auth-token')).toBeNull()
+    expect(adapter.tokens).toBeUndefined()
+
+    // The cookie's own value, sent as a bearer token, says nothing.
+    const [value = ''] = [...app.cookies.values()]
+    expect(await bearing(adapter, decodeURIComponent(value))).toBeNull()
+  })
+
+  test('with it, signing in hands the app its token, and the token is the session', async () => {
+    const { app, opened } = await signedIn(withBearer)
+    const token = opened.headers.get('set-auth-token') ?? ''
+    const session = await app.session()
+    expect(token).toContain('.')
+
+    expect((await bearing(withBearer, token))?.userId).toBe(session!.userId)
+    expect(await checked(withBearer, token)).toBe(session!.userId)
+
+    // Signing out ends the token with the session.
+    await app.send('/sign-out', {})
+    expect(await checked(withBearer, token)).toBeNull()
+    expect(await bearing(withBearer, token)).toBeNull()
+  })
+
+  test('a token this server did not sign is nobody, and is never looked up', async () => {
+    const { opened } = await signedIn(withBearer)
+    const real = opened.headers.get('set-auth-token') ?? ''
+    const [id = ''] = real.split('.')
+    const reads = spyOn(client, 'query')
+
+    for (const forged of [id, `${id}.${'A'.repeat(43)}`, 'not a token', '', 'a.b']) {
+      expect(await checked(withBearer, forged)).toBeNull()
+    }
+
+    expect(reads).not.toHaveBeenCalled()
+    // The one it did sign is.
+    expect(await checked(withBearer, real)).not.toBeNull()
+    expect(reads).toHaveBeenCalled()
+    reads.mockRestore()
   })
 })

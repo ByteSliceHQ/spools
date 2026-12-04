@@ -1,4 +1,3 @@
-import type { AnyRequestMiddleware } from '@tanstack/react-start'
 import { Context, Effect, Layer } from 'effect'
 
 import type { Roles } from '../roles'
@@ -98,10 +97,23 @@ export class Auth extends Context.Service<
     )
 }
 
+/**
+ * What a request middleware is, by web framework. The port names none: a
+ * framework's binding adds its own here (src/start.ts adds TanStack Start's),
+ * so the server's types need no web framework to be installed.
+ */
+// oxlint-disable-next-line typescript/no-empty-object-type, typescript/consistent-type-definitions -- an interface, and empty, so that a binding can add to it
+export interface HostMiddleware {}
+
 /** An auth provider behind the `Auth` port, with the half of it that belongs to a request. */
 export type AuthAdapter = Adapter<Auth> & {
-  /** Middleware the provider needs on every request, if any. */
-  readonly middleware?: AnyRequestMiddleware
+  /**
+   * Middleware the provider needs on every request, if any, in the shape of the
+   * web framework the Spool is mounted in (`HostMiddleware`). The binding runs
+   * it (src/start.ts, for TanStack Start); a Spool with no web framework has
+   * no use for one.
+   */
+  readonly middleware?: HostMiddleware[keyof HostMiddleware]
   /**
    * The session of the request being served, or null. Called in the request's
    * own async context, after the middleware, and never from inside an Effect.

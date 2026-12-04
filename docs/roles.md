@@ -105,6 +105,9 @@ role, use [`access`](#access). A required field is never left off a new-record f
 
 ## Access
 
+What a role is denied holds for every way in: the interface, the [HTTP API](headless.md), an
+API key made as someone with that role, the assistant and your own code.
+
 ```json
 "roles": {
   "office": { "label": "Office" },

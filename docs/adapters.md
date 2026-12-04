@@ -11,7 +11,7 @@ import { clerk } from '@swirls/spools/auth/clerk'
 import { postgres } from '@swirls/spools/database/postgres'
 import { resend } from '@swirls/spools/email/resend'
 import { drive, s3Blobs } from '@swirls/spools/files/drive'
-import { aes } from '@swirls/spools/vault/aes'
+import { cipherstash } from '@swirls/spools/vault/cipherstash'
 
 import crm from '../crm.config.json' with { type: 'json' }
 import extensions from './app/extensions'
@@ -23,7 +23,7 @@ export default defineSpool({
   database: postgres(),
   files: drive({ blobs: s3Blobs() }),
   email: resend(),
-  vault: aes(),
+  vault: cipherstash(),
   agents: swirls(),
 })
 ```
@@ -45,14 +45,29 @@ an adapter can't do without stops a production server from starting.
 | Files       | `@swirls/spools/files/drive`        | A `Blobs`: `localBlobs()` or `s3Blobs()`. See [Files](files.md)            |
 |             | `@swirls/spools/files/flashdrive`   | `FLASHDRIVE_API_KEY`, `FLASHDRIVE_DRIVE_ID`                                |
 | Email       | `@swirls/spools/email/resend`       | `RESEND_API_KEY`, `EMAIL_FROM`, `resend`                                   |
-| Vault       | `@swirls/spools/vault/cipherstash`  | The `CS_*` variables, `@cipherstash/stack`                                 |
-|             | `@swirls/spools/vault/aes`          | `VAULT_KEY` (`openssl rand -base64 32`)                                    |
+| Vault       | `@swirls/spools/vault/cipherstash`  | The `CS_*` variables, `@cipherstash/stack`. See below                      |
 | Agents      | `@swirls/spools/agents/swirls`      | `SWIRLS_PROJECT_ID`. See [Swirls](swirls.md)                               |
 | Rate limits | `@swirls/spools/rate-limits/memory` | Nothing. The default: counts per server instance                           |
 |             | `@swirls/spools/rate-limits/store`  | The `rate_limit_slots` table. Counts the same on every instance            |
 
 The packages named here are optional peer dependencies: install the ones your
 adapters use.
+
+### The vault is CipherStash
+
+Everything a Spool keeps that must stay secret is sealed by the vault before it reaches
+the database: the tokens of accounts teammates connect, the seal of an
+[API key](headless.md#api-keys), an answer kept for a repeated request, and whatever your
+own code seals with `sealText`. There is one vault, [CipherStash](https://cipherstash.com),
+which gives each value a key of its own and keeps the root of them outside your database
+and your server's environment.
+
+A production server does not start without the four `CS_*` variables. On your own machine
+and in tests, where they are not set, a stand-in seals instead, with a key that is in the
+framework's source. It protects nothing and the server says so when it starts
+(`[env] Encryption of stored secrets (CipherStash): ...`). What the stand-in sealed is
+not opened by a server with CipherStash, so nothing sealed on a laptop is trusted in
+production.
 
 ### Changing one
 

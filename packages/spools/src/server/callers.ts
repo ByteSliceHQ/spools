@@ -88,9 +88,13 @@ export const verifyToken = Effect.fn('callers.verifyToken')(function* (
     .map((party) => party.trim().replace(/\/+$/, ''))
     .filter((party) => party.length > 0)
 
-  if (parties.length === 0 && !(yield* isDevelopment())) {
+  const tokens = yield* Tokens
+
+  // A provider's token says which front end it was issued to, and production takes none unless
+  // the app names whose count. A server's own session token has no such front end to name.
+  if (parties.length === 0 && !tokens.own && !(yield* isDevelopment())) {
     return null
   }
 
-  return yield* (yield* Tokens).verify(token, { authorizedParties: parties })
+  return yield* tokens.verify(token, { authorizedParties: parties })
 })

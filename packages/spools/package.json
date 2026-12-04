@@ -29,6 +29,7 @@
   "type": "module",
   "sideEffects": [
     "./src/crm/ui/theme.css",
+    "./src/start.ts",
     "./src/cli/*.ts"
   ],
   "exports": {
@@ -40,7 +41,11 @@
     "./server": "./src/server/entry.ts",
     "./server/runtime": "./src/server/runtime/index.ts",
     "./server/*": "./src/server/*.ts",
-    "./start": "./src/server/middleware.ts",
+    "./start": "./src/start.ts",
+    "./headless": "./src/headless.ts",
+    "./http": "./src/server/http.ts",
+    "./client": "./src/client.ts",
+    "./operations": "./src/server/operations/index.ts",
     "./vite": "./src/vite.ts",
     "./guides": "./src/crm/guides.ts",
     "./testing": "./src/testing/index.ts",
@@ -52,6 +57,7 @@
     "./ui/brand": "./src/crm/ui/brand.ts",
     "./ui/*": "./src/crm/ui/*.tsx",
     "./theme.css": "./src/crm/ui/theme.css",
+    "./auth/clerk/backend": "./src/adapters/auth/clerk/backend.ts",
     "./auth/*/ui": "./src/adapters/auth/*/client.tsx",
     "./auth/*": "./src/adapters/auth/*/server.ts",
     "./database/*": "./src/adapters/database/*/server.ts",
@@ -87,6 +93,7 @@
   },
   "peerDependencies": {
     "@cipherstash/stack": "1.2.1",
+    "@clerk/backend": "^3.27.0",
     "@clerk/tanstack-react-start": "^1.7.11",
     "@effect/sql-pg": "^4.1.5",
     "@effect/sql-pglite": "^4.1.5",
@@ -104,7 +111,22 @@
     "vite": "^8.0.0"
   },
   "peerDependenciesMeta": {
+    "@tanstack/react-router": {
+      "optional": true
+    },
+    "@tanstack/react-start": {
+      "optional": true
+    },
+    "react": {
+      "optional": true
+    },
+    "react-dom": {
+      "optional": true
+    },
     "@cipherstash/stack": {
+      "optional": true
+    },
+    "@clerk/backend": {
       "optional": true
     },
     "@clerk/tanstack-react-start": {
