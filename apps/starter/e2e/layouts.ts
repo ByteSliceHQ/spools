@@ -12,7 +12,7 @@
 import { TAGGER } from './sections'
 
 export const PIPELINE_PAGE = [
-  'root = Page([stats, Card([Funnel(byStage.groups, "deals", "currency", ["closeDate"])], "By stage"), Row([Input("q", "Search deals", "search", $q), NewRecord("deals")], "between"), Card([Records("deals", deals.rows, ["value", "stage", "closeDate"], "No deals match.")], "Deals")], "wide")',
+  'root = Page([stats, Card([Funnel(byStage.groups, "deals", "currency", ["closeDate"])], "By stage"), Row([Input("q", "Search deals", "search", $q), NewRecord("deals")], "between"), Card([Records("deals", deals.rows, ["value", "stage", "closeDate"], "No deals match.")], "Deals"), SignOff()], "wide")',
   '$q = ""',
   'deals = Query("records", {object: "deals", q: $q, sort: {field: "closeDate", dir: "asc"}}, {rows: [], total: 0})',
   'won = Query("records", {object: "deals", where: {stage: "won"}, limit: 1}, {rows: [], total: 0})',

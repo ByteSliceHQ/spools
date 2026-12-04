@@ -108,7 +108,7 @@ function trimmed(raised: readonly Raised[]): readonly Raised[] {
   return trimmed(raised.filter((one) => one !== passing))
 }
 
-/** Holds the alerts that are up and draws them over the page. The shell has one. */
+/** Holds the alerts that are up and draws them over a corner of the page. The shell has one. */
 export function AlertsProvider({ children }: { children: ReactNode }) {
   const [raised, setRaised] = useState<readonly Raised[]>([])
   const { onAlert } = useSpoolUi()
@@ -187,10 +187,15 @@ export function AlertsProvider({ children }: { children: ReactNode }) {
   return (
     <AlertsContext value={alerts}>
       {children}
+      {/*
+        In the top right corner, under the top bar: most of what people act on is at the foot of a
+        page (a form's buttons, a pinned panel, the last rows of a list, the bar of a selection) and
+        down its middle, and an alert that stays must not be over any of it.
+      */}
       <section
         aria-label="Alerts"
         data-alerts=""
-        className="pointer-events-none fixed bottom-4 left-1/2 z-50 flex w-96 max-w-[calc(100vw-2rem)] -translate-x-1/2 flex-col gap-2"
+        className="pointer-events-none fixed top-13 right-4 z-50 flex w-80 max-w-[calc(100vw-2rem)] flex-col gap-2"
       >
         {raised.map(({ id, alert }) => (
           <AlertCard key={id} alert={alert} onDismiss={() => alerts.dismiss(id)} />
