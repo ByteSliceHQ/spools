@@ -42,9 +42,11 @@
     "./server/runtime": "./src/server/runtime/index.ts",
     "./server/*": "./src/server/*.ts",
     "./start": "./src/start.ts",
+    "./start/client": "./src/start-client.ts",
     "./headless": "./src/headless.ts",
     "./http": "./src/server/http.ts",
     "./client": "./src/client.ts",
+    "./query": "./src/query.ts",
     "./operations": "./src/server/operations/index.ts",
     "./vite": "./src/vite.ts",
     "./guides": "./src/crm/guides.ts",
@@ -90,6 +92,9 @@
     "react-markdown": "10.1.0",
     "remark-gfm": "4.0.1",
     "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@tanstack/query-core": "^5.108.4"
   },
   "peerDependencies": {
     "@cipherstash/stack": "1.2.1",

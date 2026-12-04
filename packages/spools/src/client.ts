@@ -118,13 +118,15 @@ export const createClient = <C extends Objects = AnyObjects>(options: ClientOpti
   const base = options.baseUrl.replace(/\/+$/, '')
   const send = options.fetch ?? ((input: string, init: RequestInit) => fetch(input, init))
 
-  /** Runs an operation, and gives its answer or throws a `SpoolsError`. */
-  const call = async <N extends OperationName>(
+  /**
+   * Runs an operation, and gives its answer or throws a `SpoolsError`. `call`
+   * with its input always in second place, for code that passes one on
+   * (src/query.ts).
+   */
+  const ask = async <N extends OperationName>(
     name: N,
-    // An operation that takes nothing is called with the name alone.
-    ...[input, more]: undefined extends InputOf<N>
-      ? [input?: InputOf<N>, more?: CallOptions]
-      : [input: InputOf<N>, more?: CallOptions]
+    input: InputOf<N> | undefined,
+    more?: CallOptions,
   ): Promise<AnswerOf<N>> => {
     const headers = new Headers({ 'Content-Type': 'application/json' })
     const token = await options.token?.()
@@ -179,6 +181,15 @@ export const createClient = <C extends Objects = AnyObjects>(options: ClientOpti
     return data
   }
 
+  /** Runs an operation, and gives its answer or throws a `SpoolsError`. */
+  const call = <N extends OperationName>(
+    name: N,
+    // An operation that takes nothing is called with the name alone.
+    ...[input, more]: undefined extends InputOf<N>
+      ? [input?: InputOf<N>, more?: CallOptions]
+      : [input: InputOf<N>, more?: CallOptions]
+  ): Promise<AnswerOf<N>> => ask(name, input, more)
+
   /** The records of one object, typed by its fields. Each is the operation of the same name. */
   const records = <K extends keyof C & string>(objectKey: K) => ({
     /** A record with its timeline, related records, tasks and notes. */
@@ -208,7 +219,7 @@ export const createClient = <C extends Objects = AnyObjects>(options: ClientOpti
     delete: (id: string, more?: CallOptions) => call('records.delete', { objectKey, id }, more),
   })
 
-  return { call, records }
+  return { ask, call, records }
 }
 
 /** What `records.get` answers, with the record as its object's type. */

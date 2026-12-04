@@ -90,6 +90,7 @@ Each page and endpoint is a small file in `src/routes`. Delete one to drop a pag
 | `@swirls/spools/auth/*`, `database/*`, `files/*`, `email/*`, `vault/*`, `agents/*`, `rate-limits/*` | The adapters that ship with it                                                                     |
 | `@swirls/spools/adapter`                                                                            | What an adapter is written with                                                                    |
 | `@swirls/spools/pages/*`, `api/*`, `ui/*`                                                           | Pages, endpoints, and interface parts for your route files                                         |
+| `@swirls/spools/query`, `start/client`, `api/http`                                                  | Query options for TanStack Query, and a Spool inside a TanStack Start app of your own              |
 | `@swirls/spools/headless`, `http`, `client`, `operations`                                           | A [headless](https://spools.codes/docs/headless) Spool: its server, the HTTP API, the typed client |
 
 ## Parts

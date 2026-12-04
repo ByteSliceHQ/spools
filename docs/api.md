@@ -6,25 +6,28 @@ the links lead to the source.
 
 ## Your Spool
 
-| Import                         | Exports                                                                                                                                                                                     |
-| ------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `@swirls/spools`               | [`defineSpool`](../packages/spools/src/server/spool.ts), and the types `Spool` and `SpoolOptions`                                                                                           |
-| `@swirls/spools/extensions`    | [`defineExtensions`](../packages/spools/src/crm/extensions.ts), and the framework's functions as promises, for hooks, handlers and your own endpoints. See [below](#swirlsspoolsextensions) |
-| `@swirls/spools/handlers`      | [Handlers](../packages/spools/src/server/handlers.ts) for your own server functions and endpoints. See [below](#handlers)                                                                   |
-| `@swirls/spools/module`        | What a [module](modules.md) is written with: [`defineModule`, `defineModuleSettings`, `moduleTable`](../packages/spools/src/crm/modules.ts), and `table`, the column helpers                |
-| `@swirls/spools/ui/slots`      | The browser half of modules: [`defineSpoolUi`, `defineModuleUi`, `SpoolUiProvider`](../packages/spools/src/crm/ui/slots.tsx), for `src/spool.ui.ts` and `src/routes/__root.tsx`             |
-| `@swirls/spools/oxlint`        | [Lint rules](../packages/spools/src/oxlint/index.ts) that refuse a server function or endpoint without a handler                                                                            |
-| `@swirls/spools/config-schema` | [The config's schema](../packages/spools/src/crm/config-schema.ts), for checking a `crm.config.json`                                                                                        |
-| `@swirls/spools/server`        | [`serveSpool`](../packages/spools/src/server/entry.ts), for `src/server.ts`                                                                                                                 |
-| `@swirls/spools/server/*`      | The server's own modules, for code written with Effect. See [Writing server code](server-code.md)                                                                                           |
-| `@swirls/spools/http`          | [`httpApi`](../packages/spools/src/server/http.ts): the CRM over HTTP as one `Request` to `Response` handler, for a server with no interface. See [Headless](headless.md)                   |
-| `@swirls/spools/headless`      | [`headlessServer`](../packages/spools/src/headless.ts): a whole Spool with no interface and no web framework, as one handler                                                                |
-| `@swirls/spools/client`        | [`createClient`](../packages/spools/src/client.ts): a typed client for that API (`createClient<Crm>()` knows your objects), and `SpoolsError`                                               |
-| `@swirls/spools/operations`    | [Every operation](../packages/spools/src/server/operations/index.ts) by name, and `callAs` and `callOpen` to run one from the server's own code                                             |
-| `@swirls/spools/start`         | [The binding to TanStack Start](../packages/spools/src/start.ts): the request middleware, for `src/start.ts`                                                                                |
-| `@swirls/spools/vite`          | [`vercel`](../packages/spools/src/vite.ts), the Vercel build, for `vite.config.ts`                                                                                                          |
-| `@swirls/spools/testing`       | [What tests use](../packages/spools/src/testing/index.ts): `run`, `failure`, `installStandIns`, `createFakeStore`, and the `Tokens` and `RateLimiter` stand-ins                             |
-| `@swirls/spools/theme.css`     | The styles, for `src/styles.css`                                                                                                                                                            |
+| Import                         | Exports                                                                                                                                                                                          |
+| ------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `@swirls/spools`               | [`defineSpool`](../packages/spools/src/server/spool.ts), and the types `Spool` and `SpoolOptions`                                                                                                |
+| `@swirls/spools/extensions`    | [`defineExtensions`](../packages/spools/src/crm/extensions.ts), and the framework's functions as promises, for hooks, handlers and your own endpoints. See [below](#swirlsspoolsextensions)      |
+| `@swirls/spools/handlers`      | [Handlers](../packages/spools/src/server/handlers.ts) for your own server functions and endpoints. See [below](#handlers)                                                                        |
+| `@swirls/spools/module`        | What a [module](modules.md) is written with: [`defineModule`, `defineModuleSettings`, `moduleTable`](../packages/spools/src/crm/modules.ts), and `table`, the column helpers                     |
+| `@swirls/spools/ui/slots`      | The browser half of modules: [`defineSpoolUi`, `defineModuleUi`, `SpoolUiProvider`](../packages/spools/src/crm/ui/slots.tsx), for `src/spool.ui.ts` and `src/routes/__root.tsx`                  |
+| `@swirls/spools/oxlint`        | [Lint rules](../packages/spools/src/oxlint/index.ts) that refuse a server function or endpoint without a handler                                                                                 |
+| `@swirls/spools/config-schema` | [The config's schema](../packages/spools/src/crm/config-schema.ts), for checking a `crm.config.json`                                                                                             |
+| `@swirls/spools/server`        | [`serveSpool`](../packages/spools/src/server/entry.ts), for `src/server.ts`                                                                                                                      |
+| `@swirls/spools/server/*`      | The server's own modules, for code written with Effect. See [Writing server code](server-code.md)                                                                                                |
+| `@swirls/spools/http`          | [`httpApi`](../packages/spools/src/server/http.ts): the CRM over HTTP as one `Request` to `Response` handler, for a server with no interface. See [Headless](headless.md)                        |
+| `@swirls/spools/headless`      | [`headlessServer`](../packages/spools/src/headless.ts): a whole Spool with no interface and no web framework, as one handler                                                                     |
+| `@swirls/spools/client`        | [`createClient`](../packages/spools/src/client.ts): a typed client for that API (`createClient<Crm>()` knows your objects), and `SpoolsError`                                                    |
+| `@swirls/spools/query`         | [`createQueries`](../packages/spools/src/query.ts): every operation as query and mutation options for TanStack Query, made from that client. See [Headless](headless.md#in-a-tanstack-start-app) |
+| `@swirls/spools/api/http`      | [`serveApi`](../packages/spools/src/api/http.ts): the HTTP API as the handlers of two route files, for an app on TanStack Start                                                                  |
+| `@swirls/spools/start/client`  | [`startClient`](../packages/spools/src/start-client.ts): the typed client for an app on TanStack Start, which asks the API in-process on the server and over HTTP in the browser                 |
+| `@swirls/spools/operations`    | [Every operation](../packages/spools/src/server/operations/index.ts) by name, and `callAs` and `callOpen` to run one from the server's own code                                                  |
+| `@swirls/spools/start`         | [The binding to TanStack Start](../packages/spools/src/start.ts): the request middleware, for `src/start.ts`                                                                                     |
+| `@swirls/spools/vite`          | [`vercel`](../packages/spools/src/vite.ts), the Vercel build, for `vite.config.ts`                                                                                                               |
+| `@swirls/spools/testing`       | [What tests use](../packages/spools/src/testing/index.ts): `run`, `failure`, `installStandIns`, `createFakeStore`, and the `Tokens` and `RateLimiter` stand-ins                                  |
+| `@swirls/spools/theme.css`     | The styles, for `src/styles.css`                                                                                                                                                                 |
 
 `defineSpool` takes:
 

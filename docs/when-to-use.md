@@ -18,7 +18,8 @@ TypeScript.
   provider, or cloud, and the CRM should use them too.
 - **The front end is your own design.** A Spool runs [headless](headless.md): the records,
   rules, roles and automations behind an HTTP API, with a typed client that knows your
-  fields. Use it for a portal, a mobile app or a tool on another framework, and keep the
+  fields. Use it for a portal, a mobile app, a tool on another framework or a
+  [TanStack Start app you already have](headless.md#in-a-tanstack-start-app), and keep the
   interface Spools comes with for the back office or leave it out.
 - **You want agents working on records.** The assistant and your Swirls workflows go through
   the same checks, hooks, and timeline as your team.

@@ -23,6 +23,7 @@ import { Route as CrmTasksRouteImport } from './routes/_crm/tasks'
 import { Route as CrmTeamRouteImport } from './routes/_crm/team'
 import { Route as CrmWorkflowsRouteImport } from './routes/_crm/workflows'
 import { Route as ApiAssistantRouteImport } from './routes/api/assistant'
+import { Route as ApiV1RouteImport } from './routes/api/v1'
 import { Route as CrmSplatRouteImport } from './routes/crm.$'
 import { Route as SignInSplatRouteImport } from './routes/sign-in.$'
 import { Route as CrmObjectIndexRouteImport } from './routes/_crm/$object/index'
@@ -34,6 +35,7 @@ import { Route as ApiCronMarketingRouteImport } from './routes/api/cron/marketin
 import { Route as ApiCronSequencesRouteImport } from './routes/api/cron/sequences'
 import { Route as ApiCronWarmRouteImport } from './routes/api/cron/warm'
 import { Route as ApiFilesIdRouteImport } from './routes/api/files/$id'
+import { Route as ApiV1SplatRouteImport } from './routes/api/v1.$'
 import { Route as ApiWebhooksEmailRouteImport } from './routes/api/webhooks/email'
 import { Route as ApiWebhooksResendRouteImport } from './routes/api/webhooks/resend'
 import { Route as ApiAssistantSessionIdStreamRouteImport } from './routes/api/assistant.$sessionId.stream'
@@ -111,6 +113,11 @@ const ApiAssistantRoute = ApiAssistantRouteImport.update({
   path: '/api/assistant',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ApiV1Route = ApiV1RouteImport.update({
+  id: '/api/v1',
+  path: '/api/v1',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const CrmSplatRoute = CrmSplatRouteImport.update({
   id: '/crm/$',
   path: '/crm/$',
@@ -166,6 +173,11 @@ const ApiFilesIdRoute = ApiFilesIdRouteImport.update({
   path: '/api/files/$id',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ApiV1SplatRoute = ApiV1SplatRouteImport.update({
+  id: '/$',
+  path: '/$',
+  getParentRoute: () => ApiV1Route,
+} as any)
 const ApiWebhooksEmailRoute = ApiWebhooksEmailRouteImport.update({
   id: '/api/webhooks/email',
   path: '/api/webhooks/email',
@@ -219,6 +231,7 @@ export interface FileRoutesByFullPath {
   '/team': typeof CrmTeamRoute
   '/workflows': typeof CrmWorkflowsRoute
   '/api/assistant': typeof ApiAssistantRouteWithChildren
+  '/api/v1': typeof ApiV1RouteWithChildren
   '/crm/$': typeof CrmSplatRoute
   '/sign-in/$': typeof SignInSplatRoute
   '/$object/$id': typeof CrmObjectIdRoute
@@ -229,6 +242,7 @@ export interface FileRoutesByFullPath {
   '/api/cron/sequences': typeof ApiCronSequencesRoute
   '/api/cron/warm': typeof ApiCronWarmRoute
   '/api/files/$id': typeof ApiFilesIdRoute
+  '/api/v1/$': typeof ApiV1SplatRoute
   '/api/webhooks/email': typeof ApiWebhooksEmailRoute
   '/api/webhooks/resend': typeof ApiWebhooksResendRoute
   '/$object/': typeof CrmObjectIndexRoute
@@ -250,6 +264,7 @@ export interface FileRoutesByTo {
   '/team': typeof CrmTeamRoute
   '/workflows': typeof CrmWorkflowsRoute
   '/api/assistant': typeof ApiAssistantRouteWithChildren
+  '/api/v1': typeof ApiV1RouteWithChildren
   '/crm/$': typeof CrmSplatRoute
   '/sign-in/$': typeof SignInSplatRoute
   '/': typeof CrmIndexRoute
@@ -261,6 +276,7 @@ export interface FileRoutesByTo {
   '/api/cron/sequences': typeof ApiCronSequencesRoute
   '/api/cron/warm': typeof ApiCronWarmRoute
   '/api/files/$id': typeof ApiFilesIdRoute
+  '/api/v1/$': typeof ApiV1SplatRoute
   '/api/webhooks/email': typeof ApiWebhooksEmailRoute
   '/api/webhooks/resend': typeof ApiWebhooksResendRoute
   '/$object': typeof CrmObjectIndexRoute
@@ -285,6 +301,7 @@ export interface FileRoutesById {
   '/_crm/team': typeof CrmTeamRoute
   '/_crm/workflows': typeof CrmWorkflowsRoute
   '/api/assistant': typeof ApiAssistantRouteWithChildren
+  '/api/v1': typeof ApiV1RouteWithChildren
   '/crm/$': typeof CrmSplatRoute
   '/sign-in/$': typeof SignInSplatRoute
   '/_crm/': typeof CrmIndexRoute
@@ -296,6 +313,7 @@ export interface FileRoutesById {
   '/api/cron/sequences': typeof ApiCronSequencesRoute
   '/api/cron/warm': typeof ApiCronWarmRoute
   '/api/files/$id': typeof ApiFilesIdRoute
+  '/api/v1/$': typeof ApiV1SplatRoute
   '/api/webhooks/email': typeof ApiWebhooksEmailRoute
   '/api/webhooks/resend': typeof ApiWebhooksResendRoute
   '/_crm/$object/': typeof CrmObjectIndexRoute
@@ -321,6 +339,7 @@ export interface FileRouteTypes {
     | '/team'
     | '/workflows'
     | '/api/assistant'
+    | '/api/v1'
     | '/crm/$'
     | '/sign-in/$'
     | '/$object/$id'
@@ -331,6 +350,7 @@ export interface FileRouteTypes {
     | '/api/cron/sequences'
     | '/api/cron/warm'
     | '/api/files/$id'
+    | '/api/v1/$'
     | '/api/webhooks/email'
     | '/api/webhooks/resend'
     | '/$object/'
@@ -352,6 +372,7 @@ export interface FileRouteTypes {
     | '/team'
     | '/workflows'
     | '/api/assistant'
+    | '/api/v1'
     | '/crm/$'
     | '/sign-in/$'
     | '/'
@@ -363,6 +384,7 @@ export interface FileRouteTypes {
     | '/api/cron/sequences'
     | '/api/cron/warm'
     | '/api/files/$id'
+    | '/api/v1/$'
     | '/api/webhooks/email'
     | '/api/webhooks/resend'
     | '/$object'
@@ -386,6 +408,7 @@ export interface FileRouteTypes {
     | '/_crm/team'
     | '/_crm/workflows'
     | '/api/assistant'
+    | '/api/v1'
     | '/crm/$'
     | '/sign-in/$'
     | '/_crm/'
@@ -397,6 +420,7 @@ export interface FileRouteTypes {
     | '/api/cron/sequences'
     | '/api/cron/warm'
     | '/api/files/$id'
+    | '/api/v1/$'
     | '/api/webhooks/email'
     | '/api/webhooks/resend'
     | '/_crm/$object/'
@@ -411,6 +435,7 @@ export interface RootRouteChildren {
   CrmRouteRoute: typeof CrmRouteRouteWithChildren
   UnsubscribeRoute: typeof UnsubscribeRoute
   ApiAssistantRoute: typeof ApiAssistantRouteWithChildren
+  ApiV1Route: typeof ApiV1RouteWithChildren
   CrmSplatRoute: typeof CrmSplatRoute
   SignInSplatRoute: typeof SignInSplatRoute
   ApiAuthSplatRoute: typeof ApiAuthSplatRoute
@@ -527,6 +552,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ApiAssistantRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/api/v1': {
+      id: '/api/v1'
+      path: '/api/v1'
+      fullPath: '/api/v1'
+      preLoaderRoute: typeof ApiV1RouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/crm/$': {
       id: '/crm/$'
       path: '/crm/$'
@@ -603,6 +635,13 @@ declare module '@tanstack/react-router' {
       fullPath: '/api/files/$id'
       preLoaderRoute: typeof ApiFilesIdRouteImport
       parentRoute: typeof rootRouteImport
+    }
+    '/api/v1/$': {
+      id: '/api/v1/$'
+      path: '/$'
+      fullPath: '/api/v1/$'
+      preLoaderRoute: typeof ApiV1SplatRouteImport
+      parentRoute: typeof ApiV1Route
     }
     '/api/webhooks/email': {
       id: '/api/webhooks/email'
@@ -716,10 +755,21 @@ const ApiAssistantRouteWithChildren = ApiAssistantRoute._addFileChildren(
   ApiAssistantRouteChildren,
 )
 
+interface ApiV1RouteChildren {
+  ApiV1SplatRoute: typeof ApiV1SplatRoute
+}
+
+const ApiV1RouteChildren: ApiV1RouteChildren = {
+  ApiV1SplatRoute: ApiV1SplatRoute,
+}
+
+const ApiV1RouteWithChildren = ApiV1Route._addFileChildren(ApiV1RouteChildren)
+
 const rootRouteChildren: RootRouteChildren = {
   CrmRouteRoute: CrmRouteRouteWithChildren,
   UnsubscribeRoute: UnsubscribeRoute,
   ApiAssistantRoute: ApiAssistantRouteWithChildren,
+  ApiV1Route: ApiV1RouteWithChildren,
   CrmSplatRoute: CrmSplatRoute,
   SignInSplatRoute: SignInSplatRoute,
   ApiAuthSplatRoute: ApiAuthSplatRoute,

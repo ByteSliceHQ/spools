@@ -112,6 +112,10 @@ const probes: Record<string, string> = {
     export const Route = createFileRoute('/api/fine')({
       server: { handlers: { ...fileHandlers, ...mine, POST: ping, DELETE: apiRoute('del', () => program) } },
     })`,
+  'apps/starter/src/routes/api/fine-api.ts': `
+    import { createFileRoute } from '@tanstack/react-router'
+    import { serveApi } from '@swirls/spools/api/http'
+    export const Route = createFileRoute('/api/fine-api')({ server: { handlers: serveApi({ keys: true }) } })`,
   'apps/starter/src/routes/fine.tsx': `
     import { createFileRoute } from '@tanstack/react-router'
     import { unsubscribeHandlers } from '@swirls/spools/api/unsubscribe'
@@ -278,6 +282,7 @@ describe('what passes', () => {
   test("a route's handlers: the framework's, the file's own, and the two together", () => {
     saysAll('apps/starter/src/routes/api/fine.ts')
     saysAll('apps/starter/src/routes/fine.tsx')
+    saysAll('apps/starter/src/routes/api/fine-api.ts')
   })
 
   test('a .handler(...) that is not a server function', () => {

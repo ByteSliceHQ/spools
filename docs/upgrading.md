@@ -72,6 +72,27 @@ Nothing else changes for an app that uses the interface. Three things to know:
   adapter from `@swirls/spools/auth/clerk/backend` instead, which needs `@clerk/backend`
   and `APP_URL` set to the address of your front end (or `authorizedParties`).
 
+**Two route files serve the HTTP API from a Spool with the interface.** Add them to have
+`/api/v1` beside your pages; without them nothing changes:
+
+```ts
+// src/routes/api/v1.ts
+import { createFileRoute } from '@tanstack/react-router'
+
+import { serveApi } from '@swirls/spools/api/http'
+
+export const Route = createFileRoute('/api/v1')({ server: { handlers: serveApi() } })
+```
+
+```ts
+// src/routes/api/v1.$.ts
+import { createFileRoute } from '@tanstack/react-router'
+
+import { serveApi } from '@swirls/spools/api/http'
+
+export const Route = createFileRoute('/api/v1/$')({ server: { handlers: serveApi() } })
+```
+
 **CipherStash is the vault, and production needs it.** `@swirls/spools/vault/aes` is gone,
 with `VAULT_KEY` and `VAULT_OLD_KEYS`. Use `vault: cipherstash()` in `src/spool.server.ts`
 and set `CS_WORKSPACE_CRN`, `CS_CLIENT_ID`, `CS_CLIENT_KEY` and `CS_CLIENT_ACCESS_KEY`: a

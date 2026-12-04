@@ -71,7 +71,8 @@ It takes the options of `httpApi`:
 
 To put the API alone beside routes of another server, mount `httpApi()` from
 `@swirls/spools/http` instead: it is one handler that answers only paths under `basePath`.
-A Spool with the interface can mount it too, and then has both.
+A Spool with the interface has it too, at `/api/v1`, and an app on TanStack Start mounts it
+with two route files ([below](#in-a-tanstack-start-app)).
 
 ## Calling it
 
@@ -283,6 +284,134 @@ Keys are managed with the command, by whoever can run commands in the app's fold
 environment: there is no operation that makes one, so no caller of the API can mint more
 access than they have.
 
+## In a TanStack Start app
+
+An app already on TanStack Start brings a Spool in as its backend and keeps its own pages.
+The Spool is the same three things as anywhere: `crm.config.json`, `src/spool.server.ts`
+with its services, and the tables `bun run crm:gen` and `bun run db:push` make. The app
+adds four small files.
+
+The Spool's middleware, in the app's `src/start.ts`, and its start-up in `src/server.ts`:
+
+```ts
+// src/start.ts
+import { createStart } from '@tanstack/react-start'
+
+import { authMiddleware, csrfMiddleware } from '@swirls/spools/start'
+
+export const startInstance = createStart(() => ({
+  requestMiddleware: [csrfMiddleware, authMiddleware],
+}))
+```
+
+```ts
+// src/server.ts
+import './spool.server'
+import handler, { createServerEntry } from '@tanstack/react-start/server-entry'
+
+import { serveSpool } from '@swirls/spools/server'
+
+export default createServerEntry(serveSpool(handler))
+```
+
+The API, as two route files, one for the list of operations and one for everything under
+it. `serveApi` takes the options of `httpApi`:
+
+```ts
+// src/routes/api/v1.ts
+import { createFileRoute } from '@tanstack/react-router'
+
+import { serveApi } from '@swirls/spools/api/http'
+
+export const Route = createFileRoute('/api/v1')({ server: { handlers: serveApi() } })
+```
+
+```ts
+// src/routes/api/v1.$.ts
+import { createFileRoute } from '@tanstack/react-router'
+
+import { serveApi } from '@swirls/spools/api/http'
+
+export const Route = createFileRoute('/api/v1/$')({ server: { handlers: serveApi() } })
+```
+
+The other endpoints a Spool answers (files, the assistant, webhooks, cron) are route files
+too, each three lines, and you add the ones you use: copy them from
+[the starter](../apps/starter/src/routes/api). A Spool made with `bun create` already has
+all of these, the API included.
+
+### The client, on the server and in the browser
+
+`startClient` is the [typed client](#the-typed-client) for an app that has its Spool in the
+same process. In the browser it calls `/api/v1` and the session cookie says who is asking.
+On the server, in a loader or a server function, it asks the API in-process as whoever the
+request being served is from, so a page drawn on the server makes no second HTTP request
+and needs no address or token to find its own API.
+
+```ts
+// src/crm.ts
+import { startClient } from '@swirls/spools/start/client'
+
+import type { Crm } from './crm.types'
+
+export const crm = startClient<Crm>()
+```
+
+Either way it is the API that answers, with the checks it always makes: the access list,
+roles, record scopes and record rules.
+
+### Queries and mutations
+
+`createQueries` turns the client into options for [TanStack Query](https://tanstack.com/query):
+plain objects with a `queryKey` and a `queryFn`, or a `mutationFn`, which `useQuery`,
+`useSuspenseQuery`, `ensureQueryData` and `useMutation` take as they are. It imports neither
+TanStack Query nor React, so it works with Query on any framework, and over `createClient`
+for a front end on another server.
+
+```ts
+// src/crm.ts
+import { createQueries } from '@swirls/spools/query'
+
+export const queries = createQueries(crm, { queryClient })
+```
+
+```tsx
+// src/routes/deals.tsx
+const deals = queries.records('deals')
+
+export const Route = createFileRoute('/deals')({
+  loader: ({ context }) => context.queryClient.ensureQueryData(deals.list({ q: 'renewal' })),
+  component: Deals,
+})
+
+function Deals() {
+  const { data } = useSuspenseQuery(deals.list({ q: 'renewal' }))
+  const save = useMutation(deals.update())
+
+  return data.rows.map((deal) => (
+    <button key={deal.id} onClick={() => save.mutate({ id: deal.id, values: { stage: 'won' } })}>
+      {deal.title}
+    </button>
+  ))
+}
+```
+
+|                                                                  |                                                                            |
+| ---------------------------------------------------------------- | -------------------------------------------------------------------------- |
+| `queries.records(key).list(query)`, `.get(id)`                   | Query options, typed by the object's fields                                |
+| `queries.records(key).create()`, `.update()`, `.delete()`        | Mutation options: `mutate(values)`, `mutate({ id, values })`, `mutate(id)` |
+| `queries.query(name, input)`                                     | Any operation that reads, as query options                                 |
+| `queries.mutation(name)`                                         | Any operation that writes, as mutation options: `mutate(input)`            |
+| `queries.keys.all()`, `.operation(name, input?)`, `.object(key)` | The keys answers are kept under                                            |
+| `queries.changed()`                                              | Marks everything read from the Spool stale                                 |
+
+Given the app's `queryClient`, every mutation made here marks everything read from the
+Spool stale once it succeeds, so the lists and records on screen are read again. A change
+to one record can show in any list, count or related record, which is why it is all of it,
+as the CRM's own pages do. Leave `queryClient` out to decide that yourself with `keys`.
+`create()`, `update()`, `delete()` and `mutation()` take `{ idempotencyKey }` for a write
+that must run once.
+
 ## In production
 
 `bun run start` runs the server with `NODE_ENV=production`. It refuses to start with the
@@ -321,5 +450,9 @@ adapter read or a token it verified, never from the request's own say-so.
   `records.deleteMany`, `records.titles`, `records.searchTitles` and `brand.get`. A record
   is described by what every record has; its own fields are in `src/crm.types.ts`. The
   other answers are in the TypeScript types only.
-- **React hooks** for a front end (lists, a record, filters, inline editing as state without
-  markup) are not there yet. The typed client is what a front end calls today.
+- **React hooks** for the harder interface state (a list's filters, sort and paging kept in
+  the address, a record form with its field rules, a relation picker that searches as you
+  type) are not there yet. The typed client and the [query options](#queries-and-mutations)
+  are what a front end is built on today.
+- **The stock pages in an app of your own.** The pages a Spool comes with are made for its
+  own routes. An app that brings a Spool in draws its own pages.

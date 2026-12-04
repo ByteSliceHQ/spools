@@ -256,6 +256,16 @@ const routeAdapters = defineRule({
         }
       }
 
+      // The framework's, made with options: handlers: serveApi({ keys: true })
+      if (
+        handlers.type === 'CallExpression' &&
+        handlers.callee.type === 'Identifier' &&
+        !scope.declared.has(handlers.callee.name) &&
+        scope.imports.get(handlers.callee.name)?.source.startsWith(API)
+      ) {
+        return
+      }
+
       context.report({ node: handlers, messageId: 'elsewhere' })
     }
 

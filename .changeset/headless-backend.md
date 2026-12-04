@@ -24,6 +24,13 @@ A Spool can run headless: the CRM's server with no interface, behind a front end
   otherwise. What is kept is sealed by the vault: the hash of the key and what
   it may do, so neither reading the table nor writing to it yields a working key. A Spool
   with no vault has no keys.
+- **In a TanStack Start app.** `serveApi` from `@swirls/spools/api/http` mounts the API
+  as two route files, `startClient` from `@swirls/spools/start/client` is the typed client
+  that asks the API in-process on the server and over HTTP in the browser, and
+  `createQueries` from `@swirls/spools/query` gives every operation as query and mutation
+  options for TanStack Query. A new Spool serves the API at `/api/v1`. To have it in an
+  existing one, add `src/routes/api/v1.ts` and `src/routes/api/v1.$.ts`
+  (docs/upgrading.md).
 - **CipherStash is the vault.** `@swirls/spools/vault/aes`, `VAULT_KEY` and `VAULT_OLD_KEYS`
   are removed. `vault: cipherstash()` seals everything a Spool keeps secret, and a production
   server does not start without the `CS_*` variables. Without them outside production a

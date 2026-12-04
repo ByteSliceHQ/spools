@@ -138,3 +138,28 @@ test('the Start binding uses the server only where the browser copy drops it', a
     expect(outside.split(name).length - 1, name).toBe(1)
   }
 })
+
+// src/start-client.ts is loaded in the browser as well: the API it asks in-process on the
+// server must be named only inside `.server(...)`, or the whole server comes with it.
+test('the Start client names the server only where the browser copy drops it', async () => {
+  const text = await Bun.file(`${src}start-client.ts`).text()
+  const start = text.indexOf('.server(')
+  const end = text.indexOf('\n  })', start)
+
+  expect(start).toBeGreaterThan(0)
+  expect(end).toBeGreaterThan(start)
+
+  const outside = (text.slice(0, start) + text.slice(end)).replace(/^import .*$/gm, '')
+
+  for (const name of ['httpApi', 'getRequest']) {
+    expect(outside.includes(name), name).toBe(false)
+    expect(text.slice(start, end).includes(name), name).toBe(true)
+  }
+})
+
+test('the query options import no framework and nothing of the server', async () => {
+  const text = await Bun.file(`${src}query.ts`).text()
+  const imports = [...text.matchAll(/^import (type )?[^;]*? from '([^']+)'/gms)]
+
+  expect(imports.map((found) => [found[1] ?? '', found[2]])).toEqual([['type ', './client']])
+})

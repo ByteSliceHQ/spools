@@ -99,6 +99,9 @@ try {
       // What a Spool with no interface is made of.
       'headless.js',
       'client.js',
+      'query.js',
+      'start-client.js',
+      'api/http.js',
       'server/http.js',
       'adapters/auth/clerk/backend.js',
       'crm/ui/theme.css',
