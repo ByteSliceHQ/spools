@@ -5,6 +5,7 @@ import type { z } from 'zod'
 import type { CrmRecord } from '../../server/store/objects'
 import type { PublicCrmConfig } from '../config'
 import { duplicateKeys, panelsFor, type RecordScope, type SlotEntry, shownEntries } from '../slots'
+import type { Alert } from './alerts'
 
 /**
  * Slots: places in the CRM's pages that modules and the app fill from the
@@ -111,6 +112,8 @@ export type SpoolUi = {
   readonly home: readonly HomePanel[]
   readonly sidebar: readonly SidebarEntry[]
   readonly components: readonly LayoutComponent[]
+  /** Hears every alert the CRM raises (src/crm/ui/alerts.tsx), as it is raised. */
+  readonly onAlert?: ((alert: Alert) => void) | undefined
 }
 
 /** A module's browser half. */
@@ -121,7 +124,13 @@ export const defineModuleUi = (ui: ModuleUi): ModuleUi => ui
  * src/spool.server.ts), then the app's own. Throws when one owner uses a key
  * twice in a slot.
  */
-export function defineSpoolUi(ui: SlotFill & { readonly modules?: readonly ModuleUi[] }): SpoolUi {
+export function defineSpoolUi(
+  ui: SlotFill & {
+    readonly modules?: readonly ModuleUi[]
+    /** Called with every alert the CRM raises: to log them, or send them somewhere of the app's own. */
+    readonly onAlert?: (alert: Alert) => void
+  },
+): SpoolUi {
   const owners = [...(ui.modules ?? []), { ...ui, name: 'app' }]
 
   const slot = <E extends SlotEntry>(pick: (fill: SlotFill) => readonly E[] | undefined) => {
@@ -157,6 +166,7 @@ export function defineSpoolUi(ui: SlotFill & { readonly modules?: readonly Modul
     record: slot((fill) => fill.record),
     home: slot((fill) => fill.home),
     sidebar: slot((fill) => fill.sidebar),
+    onAlert: ui.onAlert,
   }
 }
 

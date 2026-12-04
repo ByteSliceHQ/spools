@@ -159,3 +159,110 @@ test('the role it is for gets the story, moves the deal along it, and can still 
   await expect(stages).toBeVisible()
   await expect(page.locator('[data-layout="errors"]')).toHaveCount(0)
 })
+
+/** The text of what `selector` finds while `during` ran, sampled every animation frame, without repeats in a row. */
+async function watched(page: Page, selector: string, during: () => Promise<void>) {
+  await page.evaluate((watching) => {
+    const seen: string[] = []
+
+    const frame = () => {
+      const text = document.querySelector(watching)?.textContent?.trim() ?? ''
+
+      if (seen.at(-1) !== text) {
+        seen.push(text)
+        document.documentElement.dataset['seenByTest'] = seen.join('\n')
+      }
+
+      requestAnimationFrame(frame)
+    }
+
+    frame()
+  }, selector)
+
+  await during()
+
+  const seen = await page.evaluate(() => document.documentElement.dataset['seenByTest'] ?? '')
+
+  return seen.split('\n')
+}
+
+test('a change on a laid-out record page shows at once and never goes back to the old value, however slow the server', async ({
+  page,
+}) => {
+  await asTess(page.context())
+  const title = unique('Slow deal')
+  await newDeal(page, title)
+
+  await main(page)
+    .getByRole('link', { name: new RegExp(title) })
+    .click()
+
+  const stages = page.locator('[data-layout="stages"]')
+
+  await expect(stages.getByRole('button', { name: 'Discovery' })).toHaveAttribute(
+    'aria-current',
+    'step',
+  )
+
+  // From here every call of the server takes its time: the save, the page's read and the layout's.
+  await page.route('**/_serverFn/**', async (route) => {
+    await new Promise((done) => setTimeout(done, 400))
+    await route.continue()
+  })
+
+  const stage = await watched(page, '[data-layout="stages"] [aria-current="step"]', async () => {
+    await stages.getByRole('button', { name: 'Negotiation' }).click()
+    await expect(main(page).getByText('changed Stage to Negotiation')).toBeVisible()
+  })
+
+  expect(stage).toEqual(['Discovery', 'Negotiation'])
+
+  // A field typed in place: what was typed is there from the moment it is entered.
+  const value = page.locator('[data-guide="field:value"]')
+  await value.getByRole('button').click()
+  await value.getByRole('spinbutton').fill('4200')
+
+  const shown = await watched(page, '[data-guide="field:value"] dd', async () => {
+    await page.keyboard.press('Enter')
+    await expect(page.locator('[data-layout="header"]')).toContainText('$4,200.00')
+  })
+
+  // The box it was typed in, then the amount: never the empty value the deal had before.
+  expect(shown.filter((text) => text !== '')).toEqual(['$4,200.00'])
+  expect(shown.at(-1)).toBe('$4,200.00')
+  await expect(page.locator('[data-layout="errors"]')).toHaveCount(0)
+})
+
+test('a change the server refuses goes back to the old value and says why', async ({ page }) => {
+  await asTess(page.context())
+  const title = unique('Refused deal')
+  await newDeal(page, title)
+
+  await main(page)
+    .getByRole('link', { name: new RegExp(title) })
+    .click()
+
+  const stages = page.locator('[data-layout="stages"]')
+
+  await expect(stages.getByRole('button', { name: 'Discovery' })).toHaveAttribute(
+    'aria-current',
+    'step',
+  )
+
+  // The save never arrives.
+  await page.route('**/_serverFn/**', (route) =>
+    route.request().method() === 'POST' ? route.abort() : route.continue(),
+  )
+
+  await stages.getByRole('button', { name: 'Negotiation' }).click()
+
+  // Said over the page, by the CRM's alerts (alerts.e2e.ts).
+  await expect(page.locator('[data-alerts]').getByRole('alert')).toContainText(
+    'Stage was not changed',
+  )
+
+  await expect(stages.getByRole('button', { name: 'Discovery' })).toHaveAttribute(
+    'aria-current',
+    'step',
+  )
+})

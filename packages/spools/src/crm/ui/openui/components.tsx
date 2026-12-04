@@ -77,12 +77,14 @@ import {
 import { stepAt, stepSchema, stopsSchema } from '../../openui/summary'
 import { OBJECT_KEY } from '../../openui/tools'
 import { allowedOptions } from '../../options'
+import { useAlerts } from '../alerts'
 import { Badge, FieldValue, type RecordData, textOf } from '../fields'
 import { FileBrowser } from '../files'
 import { fieldTypeIcons } from '../icons'
 import { InlineField } from '../inline-field'
 import { Avatar, Button, Count, cx, dotColor, inputClass } from '../kit'
 import { NewRecordDialog } from '../new-record-dialog'
+import { usePending } from '../pending'
 import { emailTarget } from '../record-email'
 import { RecordPanels } from '../slots'
 import { useCrmConfig } from '../use-crm'
@@ -117,6 +119,13 @@ export type LayoutPageState = {
   readonly refreshKey: unknown
   /** The names of the layout's Query statements. */
   readonly queries: readonly string[]
+  /**
+   * The record the page is for, as the page itself last read it. A layout's own
+   * copy of that record (its `record` Query) is read again only after the page's,
+   * so a component that draws the record takes this one: it never shows what was
+   * true before a save the page already knows about.
+   */
+  readonly record?: RecordData
 }
 
 export const LayoutPageContext = createContext<LayoutPageState>({ refreshKey: null, queries: [] })
@@ -224,15 +233,20 @@ const keyList = listOf(z.string())
  * reads it has answered (a layout draws once with its defaults), and for
  * anything that is not a record of this Spool.
  */
-function useHeld(record: RecordData | undefined, object?: string) {
+function useHeld(given: RecordData | undefined, object?: string) {
   const config = useCrmConfig()
-  const objectKey = object ?? textOf(record?.[OBJECT_KEY])
+  const page = useContext(LayoutPageContext).record
+  const objectKey = object ?? textOf(given?.[OBJECT_KEY])
   const obj = Object.hasOwn(config.objects, objectKey) ? config.objects[objectKey] : undefined
-  const id = textOf(record?.id)
+  const id = textOf(given?.id)
 
-  if (!record || !obj || id === '') {
+  if (!given || !obj || id === '') {
     return null
   }
+
+  // The page's own record: the page read it again before the layout's Query did.
+  const record =
+    page && textOf(page.id) === id && textOf(page[OBJECT_KEY]) === objectKey ? page : given
 
   return {
     config,
@@ -892,7 +906,7 @@ function RecordActionsView({ record }: { record: RecordData | undefined }) {
   const router = useRouter()
   const [dialog, setDialog] = useState<'email' | 'task' | 'note' | null>(null)
   const [logging, setLogging] = useState<LoggableKind | null>(null)
-  const [flash, setFlash] = useState<{ ok: boolean; text: string }>()
+  const alerts = useAlerts()
 
   // Whoever can't change the record is shown nothing that would.
   if (!held || !reach.record(held.objectKey, held.record)) {
@@ -902,25 +916,26 @@ function RecordActionsView({ record }: { record: RecordData | undefined }) {
   const link = { objectKey: held.objectKey, recordId: held.id, title: held.title }
   const email = emailTarget(held.config, held.objectKey, held.record)
 
-  const run = async (actionId: string, confirm: string | undefined) => {
-    if (confirm && !window.confirm(confirm)) {
+  const run = async (action: { id: string; label: string; confirm?: string | undefined }) => {
+    if (action.confirm && !window.confirm(action.confirm)) {
       return
     }
 
     try {
-      const result = await runActionFn({
-        data: { objectKey: held.objectKey, id: held.id, actionId },
-      })
+      // Said over the page (src/crm/ui/alerts.tsx): that it is running if it takes a while, then how it ended.
+      const result = await alerts.during(
+        runActionFn({ data: { objectKey: held.objectKey, id: held.id, actionId: action.id } }),
+        { doing: action.label, done: (ran) => ran.message },
+      )
 
-      setFlash({ ok: true, text: result.message })
       await router.invalidate()
 
       // What the action made (a conversion's new record): go to it.
       if (result.open !== undefined && isCrmPath(result.open)) {
         await router.navigate({ to: result.open })
       }
-    } catch (error) {
-      setFlash({ ok: false, text: messageOf(error, 'That did not work.') })
+    } catch {
+      // `during` has said why.
     }
   }
 
@@ -945,22 +960,11 @@ function RecordActionsView({ record }: { record: RecordData | undefined }) {
           <CheckSquare className="text-c-fg2 size-3.5" /> Task
         </Button>
         {held.obj.actions.map((action) => (
-          <Button key={action.id} onClick={() => run(action.id, action.confirm)}>
+          <Button key={action.id} onClick={() => run(action)}>
             <Zap className="text-c-fg2 size-3.5" /> {action.label}
           </Button>
         ))}
       </div>
-      {flash && (
-        <p
-          role="status"
-          className={cx(
-            'mt-2 text-xs',
-            flash.ok ? 'text-green-700 dark:text-green-300' : 'text-c-danger',
-          )}
-        >
-          {flash.text}
-        </p>
-      )}
       {email && (
         <ComposeEmailDialog
           open={dialog === 'email'}
@@ -1081,12 +1085,17 @@ const Value = defineComponent({
   ),
 })
 
+/** Nothing to hold a chosen value against yet: the Query has not answered. */
+const NO_RECORD: RecordData = {}
+
 function StagesView({ record, fieldKey }: { record: RecordData | undefined; fieldKey: string }) {
   const held = useHeld(record)
   const reach = useWriteReach()
   const router = useRouter()
-  const [saving, setSaving] = useState<string>()
-  const [error, setError] = useState<string>()
+  // The step just chosen is the current one until the page has read the record again.
+  const pending = usePending<string>(held?.record ?? NO_RECORD)
+  const [saving, setSaving] = useState(false)
+  const alerts = useAlerts()
   const field = held?.obj.fields[fieldKey]
 
   if (!held || field?.type !== 'select') {
@@ -1095,7 +1104,7 @@ function StagesView({ record, fieldKey }: { record: RecordData | undefined; fiel
 
   const options = allowedOptions(field, field.dependsOn ? held.record[field.dependsOn] : undefined)
 
-  const current = saving ?? textOf(held.record[fieldKey])
+  const current = pending.chosen ?? textOf(held.record[fieldKey])
   const at = options.findIndex((option) => option.value === current)
 
   const canMove =
@@ -1106,19 +1115,27 @@ function StagesView({ record, fieldKey }: { record: RecordData | undefined; fiel
       return
     }
 
-    setError(undefined)
-    setSaving(value)
+    setSaving(true)
+    pending.choose(value)
 
     try {
       await updateRecordFn({
         data: { objectKey: held.objectKey, id: held.id, values: { [fieldKey]: value } },
       })
 
+      // The chosen step stays until the page holds the record as it now is (usePending).
       await router.invalidate()
     } catch (caught) {
-      setError(messageOf(caught, 'That could not be saved.'))
+      // Not saved: back to the step it was on, and why is said.
+      pending.drop()
+
+      alerts.show({
+        tone: 'danger',
+        text: `${fieldLabel(fieldKey, field)} was not changed`,
+        detail: messageOf(caught, 'That could not be saved.'),
+      })
     } finally {
-      setSaving(undefined)
+      setSaving(false)
     }
   }
 
@@ -1132,7 +1149,7 @@ function StagesView({ record, fieldKey }: { record: RecordData | undefined; fiel
             <li key={option.value} className="min-w-24 flex-1">
               <button
                 type="button"
-                disabled={!canMove || saving !== undefined}
+                disabled={!canMove || saving}
                 aria-current={state === 'current' ? 'step' : undefined}
                 onClick={() => move(option.value)}
                 className={cx(
@@ -1150,11 +1167,6 @@ function StagesView({ record, fieldKey }: { record: RecordData | undefined; fiel
           )
         })}
       </ol>
-      {error && (
-        <p role="alert" className="text-c-danger mt-1.5 text-xs">
-          {error}
-        </p>
-      )}
     </div>
   )
 }

@@ -12,6 +12,7 @@ import { type ReactNode, useCallback, useMemo, useRef, useState } from 'react'
 import { z } from 'zod'
 
 import {
+  alertAction,
   dayFunction,
   kitGroups,
   moneyFunction,
@@ -19,11 +20,12 @@ import {
   refreshAction,
   ROOT,
 } from '../../openui/specs'
+import { useAlerts } from '../alerts'
 import type { LayoutComponent } from '../slots'
 import { useSpoolUi } from '../slots'
 import { useCrmConfig } from '../use-crm'
 import { isCrmPath, isWebAddress, kit, kitComponents, LayoutPageContext } from './components'
-import { layoutToolProvider, type RecordPayload } from './tools'
+import { layoutToolProvider, type RecordPayload, tagged } from './tools'
 
 /**
  * Draws a layout (`ui` in crm.config.json): the OpenUI Lang source, the Spools
@@ -32,7 +34,12 @@ import { layoutToolProvider, type RecordPayload } from './tools'
  * downloads the renderer.
  */
 
-const actions = [defineAction(navigateAction), defineAction(refreshAction)]
+const actions = [
+  defineAction(navigateAction),
+  defineAction(refreshAction),
+  defineAction(alertAction),
+]
+
 const functions = [defineFunction(moneyFunction), defineFunction(dayFunction)]
 
 /** The kit with the app's own components after it. One of the app's that takes a kit name is left out. */
@@ -69,6 +76,9 @@ const today = () => new Date().toISOString().slice(0, 10)
 /** Where `@Navigate` and `@OpenUrl` go. */
 const actionParams = z.object({ to: z.string().optional(), url: z.string().optional() })
 
+/** What `@Alert` says. */
+const alertParams = alertAction.params
+
 export type LayoutViewProps = {
   /** The layout's source, in OpenUI Lang. */
   readonly source: string
@@ -98,6 +108,7 @@ export function LayoutView({
   const router = useRouter()
   const { user, roles } = useRouteContext({ from: '/_crm' })
   const own = useSpoolUi().components
+  const alerts = useAlerts()
   const library = useMemo(() => libraryOf(own), [own])
   const [queries, setQueries] = useState<readonly string[]>([])
   const [errors, setErrors] = useState<readonly OpenUIError[]>([])
@@ -153,7 +164,11 @@ export function LayoutView({
       // A built-in step's name or one of the kit's own actions: text either way.
       const type = String(event.type)
 
-      if (type === navigateAction.name && isCrmPath(to)) {
+      const said = type === alertAction.name ? alertParams.safeParse(event.params).data : undefined
+
+      if (said) {
+        alerts.show(said.tone ? { text: said.text, tone: said.tone } : { text: said.text })
+      } else if (type === navigateAction.name && isCrmPath(to)) {
         void router.navigate({ to })
       } else if (type === refreshAction.name) {
         void router.invalidate()
@@ -163,10 +178,17 @@ export function LayoutView({
         window.open(url, '_blank', 'noopener,noreferrer')
       }
     },
-    [router],
+    [router, alerts],
   )
 
-  const pageState = useMemo(() => ({ refreshKey, queries }), [refreshKey, queries])
+  // The page's record in the shape the `record` tool gives it, for the components that draw it.
+  const record = useMemo(
+    () =>
+      held?.record && objectKey !== undefined ? tagged(config, objectKey, held.record) : undefined,
+    [config, objectKey, held],
+  )
+
+  const pageState = useMemo(() => ({ refreshKey, queries, record }), [refreshKey, queries, record])
 
   return (
     <LayoutPageContext value={pageState}>

@@ -7,7 +7,9 @@ import { heldLinksFn, updateRecordFn } from '../../server/crm.functions'
 import type { CrmField } from '../field-types'
 import { countKey } from '../links'
 import { heldState } from '../links-form'
+import { fieldLabel } from '../naming'
 import { allowedOptions } from '../options'
+import { useAlerts } from './alerts'
 import {
   Badge,
   CrmUsersContext,
@@ -21,7 +23,8 @@ import {
   toMoment,
 } from './fields'
 import { cx, useDismiss } from './kit'
-import { RelationPopover } from './relation-picker'
+import { usePending } from './pending'
+import { type Picked, RelationPopover } from './relation-picker'
 import { useWriteReach } from './write-reach'
 
 /**
@@ -79,7 +82,7 @@ function toInputValue(field: CrmField, value: FieldData): string {
 
 export function InlineField({
   objectKey,
-  record,
+  record: saved,
   fieldKey,
   field,
   titleFieldOf,
@@ -93,12 +96,31 @@ export function InlineField({
   // Not offered when the person can't change the record, or a record rule keeps the field from people
   // (readonly, immutable once made, a lock, an append-only object: src/crm/rules.ts).
   const locked =
-    readOnly ?? (!reach.record(objectKey, record) || !reach.field(objectKey, fieldKey, record))
+    readOnly ?? (!reach.record(objectKey, saved) || !reach.field(objectKey, fieldKey, saved))
 
   const [editing, setEditing] = useState(false)
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState<string>()
+  const alerts = useAlerts()
   const name = inputName(fieldKey, field)
+
+  /** A save the server refused: marked on the field, and said over the page (./alerts.tsx). */
+  const refused = (cause: unknown) => {
+    const reason = cause instanceof Error ? cause.message : 'Could not save'
+
+    setError(reason)
+
+    alerts.show({
+      tone: 'danger',
+      text: `${fieldLabel(fieldKey, field)} was not saved`,
+      detail: reason,
+    })
+  }
+
+  // What was just chosen, shown from the moment it is until the page has read the record again:
+  // the old value never comes back unless the save failed.
+  const pending = usePending<RecordData>(saved)
+  const record = pending.chosen ? { ...saved, ...pending.chosen } : saved
   const current = record[name]
 
   // A record brings the first of its links only. For one that holds more, what the server
@@ -139,30 +161,49 @@ export function InlineField({
       setAsked((now) => new Map([...now, [otherId, !held]]))
       await router.invalidate()
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Could not save')
+      refused(err)
     } finally {
       setSaving(false)
     }
   }
 
-  async function save(value: string | boolean) {
+  async function save(value: string | boolean, picked?: Picked | null) {
     setEditing(false)
 
-    if (value === current || (value === '' && (current === null || current === undefined))) {
+    if (
+      saving ||
+      value === current ||
+      (value === '' && (current === null || current === undefined))
+    ) {
       return
     }
 
+    const typed = value === '' ? null : value
+
+    // A relation is shown by the related record's title, which the picker gave.
+    const related =
+      field.type === 'relation' && picked
+        ? { id: picked.id, [titleFieldOf(field.to)]: picked.title }
+        : null
+
+    const chosen =
+      field.type === 'relation' ? { [name]: typed, [fieldKey]: related } : { [name]: typed }
+
     setSaving(true)
     setError(undefined)
+    pending.choose(chosen)
 
     try {
       await updateRecordFn({
-        data: { objectKey, id: textOf(record.id), values: { [name]: value } },
+        data: { objectKey, id: textOf(saved.id), values: { [name]: value } },
       })
 
+      // What was chosen stays until the page holds the record as it now is (usePending).
       await router.invalidate()
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Could not save')
+      // Not saved: the old value is back, and why is said.
+      pending.drop()
+      refused(err)
     } finally {
       setSaving(false)
     }
@@ -183,7 +224,7 @@ export function InlineField({
     'group/field relative flex w-full items-center text-left',
     variant === 'cell' ? 'h-full min-h-[29px]' : 'min-h-7',
     variant === 'cell' ? 'px-2.5' : 'rounded-lg px-2 hover:bg-c-hov',
-    saving && 'opacity-50',
+    saving && 'cursor-progress',
   )
 
   // Whoever can't change the record is shown the value, with nothing to click or type into.
@@ -264,7 +305,7 @@ export function InlineField({
           selectedTitle={relatedTitle}
           clearable={!field.required}
           align={variant === 'detail' ? 'right' : 'left'}
-          onPick={(picked) => save(picked?.id ?? '')}
+          onPick={(picked) => save(picked?.id ?? '', picked)}
           onClose={() => setEditing(false)}
         />
       </div>
@@ -340,7 +381,7 @@ export function InlineField({
           selected={textSchema.safeParse(current).data ?? ''}
           clearable={!field.required}
           align={variant === 'detail' ? 'right' : 'left'}
-          onPick={save}
+          onPick={(value) => save(value)}
           onClose={() => setEditing(false)}
         />
       </div>

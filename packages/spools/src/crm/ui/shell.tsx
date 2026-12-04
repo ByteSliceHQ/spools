@@ -34,6 +34,7 @@ import { orderNav, pagesFor } from '../layouts'
 import { requestedScopes } from '../mailbox'
 import { hiddenObjects, type ObjectAccess } from '../roles'
 import type { ScopeSession } from '../scopes'
+import { AlertsProvider } from './alerts'
 import { useAuth } from './auth'
 import { GuideHelp, type GuideProgress, GuideProvider } from './guides'
 import { iconNamed, ObjectIcon } from './icons'
@@ -221,187 +222,193 @@ export function CrmShell({
   return (
     <ShellContext value={shell}>
       <div className={cx('crm flex h-screen overflow-hidden', theme === 'dark' && 'dark')}>
-        <GuideProvider
-          config={config}
-          who={user.email}
-          progress={guides}
-          searchOpen={paletteOpen}
-          openSearch={openPalette}
-          onStart={clearForGuide}
-        >
-          {sidebarOpen && narrow && (
-            <button
-              type="button"
-              aria-label="Close sidebar"
-              onClick={toggleSidebar}
-              className="fixed inset-0 z-40 bg-black/35"
-            />
-          )}
-          {sidebarOpen && (
-            <aside
-              data-guide="sidebar"
-              className={cx(
-                'flex shrink-0 flex-col border-r border-c-line bg-c-panel',
-                narrow
-                  ? 'fixed inset-y-0 left-0 z-50 w-[260px] shadow-2xl'
-                  : ownSidebar
-                    ? 'w-[260px]'
-                    : 'w-[220px]',
-              )}
-            >
-              <div className="flex h-11 items-center gap-2 px-3">
-                <span className="bg-c-accent flex size-5 items-center justify-center rounded-md text-[11px] font-bold text-white">
-                  {config.app.name.charAt(0).toUpperCase()}
-                </span>
-                <span className="min-w-0 flex-1 truncate text-sm font-semibold">
-                  {config.app.name}
-                </span>
-                <IconButton label="Hide sidebar" className="size-6" onClick={toggleSidebar}>
-                  <PanelLeft className="size-3.5" />
-                </IconButton>
-              </div>
-
-              {scopes && scopes.held.length > 1 && (
-                <div className="px-3 pb-2">
-                  <select
-                    aria-label={config.scopes?.label ?? 'Scope'}
-                    data-scope-switcher=""
-                    className="border-c-line2 h-7 w-full rounded-lg border bg-transparent px-2 text-xs font-medium"
-                    value={scopes.active ?? '*'}
-                    onChange={(event) => {
-                      // Everything this tab remembered goes before anything is asked for again.
-                      switchScope(event.target.value === '*' ? null : event.target.value)
-                      void router.invalidate()
-                    }}
-                  >
-                    {scopes.held.map((scope) => (
-                      <option key={scope.key} value={scope.key}>
-                        {scope.label}
-                      </option>
-                    ))}
-                    <option value="*">
-                      All {(config.scopes?.labelPlural ?? 'scopes').toLowerCase()}
-                    </option>
-                  </select>
-                </div>
-              )}
-
-              {scopes && !scopes.canWrite && (
-                <p className="text-c-fg3 px-3 pb-2 text-[11px]" data-scope-read-only="">
-                  Read-only: you can look at these records, but not change them.
-                </p>
-              )}
-
-              {ownSidebar ? (
-                <div ref={setPanel} className="flex min-h-0 flex-1 flex-col" />
-              ) : (
-                <>
-                  <div className="px-2 pb-2">
-                    <button
-                      type="button"
-                      onClick={() => setPaletteOpen(true)}
-                      data-guide="nav-search"
-                      className="border-c-line2 bg-c-raised text-c-fg2 hover:text-c-fg flex h-7 w-full items-center gap-2 rounded-lg border px-2"
-                    >
-                      <Search className="size-3.5" />
-                      <span className="flex-1 text-left">Search</span>
-                      <Kbd>⌘K</Kbd>
-                    </button>
-                  </div>
-
-                  <nav className="flex-1 overflow-y-auto px-2 pb-3">
-                    {nav.map((item) => (
-                      <NavLink key={item.id} {...item} />
-                    ))}
-
-                    {favorites.length > 0 && (
-                      <Section title="Favorites" anchor="nav-favorites">
-                        {favorites.map((f) => (
-                          <Link
-                            key={`${f.objectKey}:${f.recordId}`}
-                            to="/$object/$id"
-                            params={{ object: f.objectKey, id: f.recordId }}
-                            className={navItem}
-                            activeProps={navActive}
-                          >
-                            <Star
-                              className="size-3.5 shrink-0 text-amber-500"
-                              fill="currentColor"
-                              strokeWidth={0}
-                            />
-                            <span className="truncate">{f.title}</span>
-                          </Link>
-                        ))}
-                      </Section>
-                    )}
-
-                    <Section title="Records" anchor="nav-records">
-                      {Object.entries(config.objects).map(([key, obj], i) =>
-                        // A role's sidebar leaves some out. Their lists are still there, by search and by link.
-                        hidden.includes(key) ? null : (
-                          <Link
-                            key={key}
-                            to="/$object"
-                            params={{ object: key }}
-                            data-guide={`nav:${key}`}
-                            className={navItem}
-                            activeProps={navActive}
-                          >
-                            <ObjectIcon icon={obj.icon} index={i} />
-                            <span className="truncate">{obj.labelPlural}</span>
-                          </Link>
-                        ),
-                      )}
-                    </Section>
-                  </nav>
-                </>
-              )}
-
-              <div className="border-c-line relative flex items-center gap-1.5 border-t px-3 py-2">
-                <AccountButton scopes={requestedScopes()} />
-                <div className="min-w-0 flex-1 leading-tight">
-                  <div className="truncate font-medium">{user.name}</div>
-                  <div className="text-c-fg3 truncate text-[11px]">{user.email}</div>
-                </div>
-                <GuideHelp />
-                <IconButton
-                  label="Your mailbox"
-                  className="size-6"
-                  data-guide="mailbox"
-                  onClick={() => setMailboxOpen(true)}
-                >
-                  <Mail className="size-3.5" />
-                </IconButton>
-                <IconButton
-                  label={theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}
-                  className="size-6"
-                  data-guide="theme"
-                  onClick={toggleTheme}
-                >
-                  {theme === 'dark' ? <Sun className="size-3.5" /> : <Moon className="size-3.5" />}
-                </IconButton>
-              </div>
-            </aside>
-          )}
-
-          {/* Focusable from code only: a guide that ends hands the keyboard back to the page. */}
-          <main
-            tabIndex={-1}
-            className="bg-c-bg relative flex min-w-0 flex-1 flex-col overflow-hidden outline-none"
+        <AlertsProvider>
+          <GuideProvider
+            config={config}
+            who={user.email}
+            progress={guides}
+            searchOpen={paletteOpen}
+            openSearch={openPalette}
+            onStart={clearForGuide}
           >
-            <LoadingBar />
-            {children}
-          </main>
+            {sidebarOpen && narrow && (
+              <button
+                type="button"
+                aria-label="Close sidebar"
+                onClick={toggleSidebar}
+                className="fixed inset-0 z-40 bg-black/35"
+              />
+            )}
+            {sidebarOpen && (
+              <aside
+                data-guide="sidebar"
+                className={cx(
+                  'flex shrink-0 flex-col border-r border-c-line bg-c-panel',
+                  narrow
+                    ? 'fixed inset-y-0 left-0 z-50 w-[260px] shadow-2xl'
+                    : ownSidebar
+                      ? 'w-[260px]'
+                      : 'w-[220px]',
+                )}
+              >
+                <div className="flex h-11 items-center gap-2 px-3">
+                  <span className="bg-c-accent flex size-5 items-center justify-center rounded-md text-[11px] font-bold text-white">
+                    {config.app.name.charAt(0).toUpperCase()}
+                  </span>
+                  <span className="min-w-0 flex-1 truncate text-sm font-semibold">
+                    {config.app.name}
+                  </span>
+                  <IconButton label="Hide sidebar" className="size-6" onClick={toggleSidebar}>
+                    <PanelLeft className="size-3.5" />
+                  </IconButton>
+                </div>
 
-          {paletteOpen && (
-            <SearchPalette
-              config={config}
-              favorites={favorites}
-              onClose={() => setPaletteOpen(false)}
-            />
-          )}
-          <MailboxDialog open={mailboxOpen} onClose={() => setMailboxOpen(false)} />
-        </GuideProvider>
+                {scopes && scopes.held.length > 1 && (
+                  <div className="px-3 pb-2">
+                    <select
+                      aria-label={config.scopes?.label ?? 'Scope'}
+                      data-scope-switcher=""
+                      className="border-c-line2 h-7 w-full rounded-lg border bg-transparent px-2 text-xs font-medium"
+                      value={scopes.active ?? '*'}
+                      onChange={(event) => {
+                        // Everything this tab remembered goes before anything is asked for again.
+                        switchScope(event.target.value === '*' ? null : event.target.value)
+                        void router.invalidate()
+                      }}
+                    >
+                      {scopes.held.map((scope) => (
+                        <option key={scope.key} value={scope.key}>
+                          {scope.label}
+                        </option>
+                      ))}
+                      <option value="*">
+                        All {(config.scopes?.labelPlural ?? 'scopes').toLowerCase()}
+                      </option>
+                    </select>
+                  </div>
+                )}
+
+                {scopes && !scopes.canWrite && (
+                  <p className="text-c-fg3 px-3 pb-2 text-[11px]" data-scope-read-only="">
+                    Read-only: you can look at these records, but not change them.
+                  </p>
+                )}
+
+                {ownSidebar ? (
+                  <div ref={setPanel} className="flex min-h-0 flex-1 flex-col" />
+                ) : (
+                  <>
+                    <div className="px-2 pb-2">
+                      <button
+                        type="button"
+                        onClick={() => setPaletteOpen(true)}
+                        data-guide="nav-search"
+                        className="border-c-line2 bg-c-raised text-c-fg2 hover:text-c-fg flex h-7 w-full items-center gap-2 rounded-lg border px-2"
+                      >
+                        <Search className="size-3.5" />
+                        <span className="flex-1 text-left">Search</span>
+                        <Kbd>⌘K</Kbd>
+                      </button>
+                    </div>
+
+                    <nav className="flex-1 overflow-y-auto px-2 pb-3">
+                      {nav.map((item) => (
+                        <NavLink key={item.id} {...item} />
+                      ))}
+
+                      {favorites.length > 0 && (
+                        <Section title="Favorites" anchor="nav-favorites">
+                          {favorites.map((f) => (
+                            <Link
+                              key={`${f.objectKey}:${f.recordId}`}
+                              to="/$object/$id"
+                              params={{ object: f.objectKey, id: f.recordId }}
+                              className={navItem}
+                              activeProps={navActive}
+                            >
+                              <Star
+                                className="size-3.5 shrink-0 text-amber-500"
+                                fill="currentColor"
+                                strokeWidth={0}
+                              />
+                              <span className="truncate">{f.title}</span>
+                            </Link>
+                          ))}
+                        </Section>
+                      )}
+
+                      <Section title="Records" anchor="nav-records">
+                        {Object.entries(config.objects).map(([key, obj], i) =>
+                          // A role's sidebar leaves some out. Their lists are still there, by search and by link.
+                          hidden.includes(key) ? null : (
+                            <Link
+                              key={key}
+                              to="/$object"
+                              params={{ object: key }}
+                              data-guide={`nav:${key}`}
+                              className={navItem}
+                              activeProps={navActive}
+                            >
+                              <ObjectIcon icon={obj.icon} index={i} />
+                              <span className="truncate">{obj.labelPlural}</span>
+                            </Link>
+                          ),
+                        )}
+                      </Section>
+                    </nav>
+                  </>
+                )}
+
+                <div className="border-c-line relative flex items-center gap-1.5 border-t px-3 py-2">
+                  <AccountButton scopes={requestedScopes()} />
+                  <div className="min-w-0 flex-1 leading-tight">
+                    <div className="truncate font-medium">{user.name}</div>
+                    <div className="text-c-fg3 truncate text-[11px]">{user.email}</div>
+                  </div>
+                  <GuideHelp />
+                  <IconButton
+                    label="Your mailbox"
+                    className="size-6"
+                    data-guide="mailbox"
+                    onClick={() => setMailboxOpen(true)}
+                  >
+                    <Mail className="size-3.5" />
+                  </IconButton>
+                  <IconButton
+                    label={theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}
+                    className="size-6"
+                    data-guide="theme"
+                    onClick={toggleTheme}
+                  >
+                    {theme === 'dark' ? (
+                      <Sun className="size-3.5" />
+                    ) : (
+                      <Moon className="size-3.5" />
+                    )}
+                  </IconButton>
+                </div>
+              </aside>
+            )}
+
+            {/* Focusable from code only: a guide that ends hands the keyboard back to the page. */}
+            <main
+              tabIndex={-1}
+              className="bg-c-bg relative flex min-w-0 flex-1 flex-col overflow-hidden outline-none"
+            >
+              <LoadingBar />
+              {children}
+            </main>
+
+            {paletteOpen && (
+              <SearchPalette
+                config={config}
+                favorites={favorites}
+                onClose={() => setPaletteOpen(false)}
+              />
+            )}
+            <MailboxDialog open={mailboxOpen} onClose={() => setMailboxOpen(false)} />
+          </GuideProvider>
+        </AlertsProvider>
       </div>
     </ShellContext>
   )
