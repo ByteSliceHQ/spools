@@ -15,13 +15,13 @@ export default defineExtensions({
 })
 ```
 
-The full contract, with types, is [`packages/spools/src/crm/extensions.ts`](../packages/spools/src/crm/extensions.ts).
+The full contract, with types, is [`packages/spools/src/core/extensions.ts`](../packages/spools/src/core/extensions.ts).
 
-A feature set others could use too (its objects, its code, its own tables, panels and pages)
+A feature set others could use too (its objects, its code, its own tables and endpoints)
 is better written as a [module](modules.md): a package any Spool lists in `modules`, whose
 hooks run before yours and whose clashes with yours are refused instead of silently won.
 
-## Handlers: run your own code from a button or automation
+## Handlers: run your own code from an action or automation
 
 ```ts
 handlers: {
@@ -37,9 +37,10 @@ handlers: {
 ```
 
 `ctx` is `{ objectKey, record, actor, trigger }`. Import `updateRecord` and friends
-from `@swirls/spools/extensions` so hooks and automations still run. The returned
-`message` is shown to the user. Return `open` as well (`{ message, open: "/deals/<id>" }`)
-and the record page goes to that page of the CRM once the handler has run.
+from `@swirls/spools/extensions` so hooks and automations still run. An action is run with
+the `records.runAction` operation, which answers what the handler returns: `message` is
+for the front end to show whoever ran it, and `open` (`{ message, open: "/deals/<id>" }`)
+is a path for it to go to once the handler has run.
 
 To make one record from another (a lead into a deal), reach for
 [`conversions`](configuration.md#conversions) in the config first: a handler is
@@ -47,7 +48,7 @@ for what a conversion can't say.
 
 ## Hooks: react to record changes
 
-Hooks run for every write, whether it comes from the CRM or the assistant.
+Hooks run for every write, whether it comes through the HTTP API or from the assistant.
 
 ```ts
 hooks: {
@@ -116,7 +117,7 @@ hooks: {
 
 - A hook that updates the record it is handling runs again for that update:
   compare with `previous` (as above) so it does its work once.
-- `actor` is `null` for scripts; a CSV import in the CRM has the teammate who ran it.
+- `actor` is `null` for scripts; a CSV import (`records.import`) has the teammate who ran it.
   Decide what a hand-off should do with no actor; bulk imports that call `records.createRecord` directly skip hooks.
 - To give the new record the old one's folder, see `shareRecordFolder` in [Files](files.md).
 
@@ -153,7 +154,7 @@ Three things follow from "whoever caused it":
   `createNote`, `recordFolder` and `runTarget` work when they are about that record, and
   `listRecords`, `countMatching`, `createRecord`, `updateTask`, `deleteTask` and
   `shareRecordFolder` are refused, with a message that says why. `asSystem` lifts the one
-  record with the scope. A change a person makes in the CRM is bound to no record.
+  record with the scope. A change a person makes through the HTTP API is bound to no record.
 - **Reaching past these functions is your own.** `@swirls/spools/server/*` exports the
   server's modules for code written with Effect. A program built from them and run with
   `runServer` inside a hook works with the caller's whole access, grant or not: the binding
@@ -162,7 +163,7 @@ Three things follow from "whoever caused it":
 ### Hooks and role access
 
 When the config gives a role [`access`](roles.md#access), the same holds for it, with or
-without record scopes: a hook, a handler, a run target, and your own `crmHandler` and
+without record scopes: a hook, a handler, a run target, and your own `staffHandler` and
 `apiRoute` code work through `@swirls/spools/extensions` with the role access of the teammate
 they run for. An object their roles deny is not found (`getRecord`, `listRecords` and `createRecord`
 reject with the `NotFound` error), and a change to one they only read is refused in words.
@@ -232,12 +233,12 @@ When your sign-in provider doesn't say which scopes a person holds, say it yours
 
 ```ts
 scopes: {
-  // Each scope this person holds, with a role from `scopes.roles` in crm.config.json.
+  // Each scope this person holds, with a role from `scopes.roles` in spool.config.json.
   async grants(user) {
     const rows = await myDirectory.branchesOf(user.email)
     return rows.map((row) => ({ scope: row.branch, role: row.manager ? 'member' : 'viewer' }))
   },
-  // Every scope there is, for the switcher of someone whose role reaches them all.
+  // Every scope there is, for someone whose role reaches them all to choose from.
   async list() {
     return [{ key: 'north', label: 'North' }, { key: 'south', label: 'South' }]
   },
@@ -250,7 +251,7 @@ provider's.
 
 A scope `grants` returns counts only when it is one of this Spool's: an option of a scoped
 object's scope field where that field is a select, and for a scope field kept as text or as
-a relation, one that `list` names. So `list` is not only for the switcher. Where a scope
+a relation, one that `list` names. So `list` is not only for choosing a scope. Where a scope
 field is text or a relation, a resolver without `list` gives nobody a scope, and the server
 says so when it starts. `list` is also what a record's scope is checked against when it is
 saved: a scope it doesn't name is refused. A grant whose role is marked `all` is head
@@ -279,7 +280,7 @@ runTargets: {
 { "on": "deals.created", "run": "slack:sales" }
 ```
 
-`validate` is optional. When present, `bun run crm:gen` and server start-up use it
+`validate` is optional. When present, `bun run gen` and server start-up use it
 to reject targets that can't resolve, so a typo fails early.
 
 ## Email: use a different provider
@@ -300,7 +301,7 @@ Keep the `headers`: they carry the one-click unsubscribe.
 
 ## Marketing: add a social or ad network
 
-Add a network under `marketing` and a channel or an ad account in `crm.config.json` can
+Add a network under `marketing` and a channel or an ad account in `spool.config.json` can
 name it. `posts` networks say how long a post may be and how to send one; `ads` networks
 say how to read an account's campaigns. The full example is in
 [Marketing](marketing.md#adding-a-network).
@@ -323,8 +324,8 @@ marketing: {
 
 ## Integrations: let teammates connect another service
 
-Add an OAuth provider under `integrations` and it appears on the Integrations
-page. The framework runs the connect flow and keeps the tokens encrypted; your
+Add an OAuth provider under `integrations` and `integrations.list` answers it with the
+built-in ones. The framework runs the connect flow and keeps the tokens encrypted; your
 handlers find a connection with `findConnections` and ask for a current token with
 `getAccessToken`. The full example is in [Integrations](integrations.md#add-a-provider).
 
@@ -353,9 +354,9 @@ integrations: {
 
 ## Files: choose where a record's folder goes
 
-An object with `files` in the config gives each record a folder in the drive, at
+An object with `files` in the config gives each record a folder in the file store, at
 `<plural label>/<record title>`, or inside a related record's folder with
-`under`. Return another path from `files.location` to lay the drive out your way.
+`under`. Return another path from `files.location` to lay the file store out your way.
 It is asked once per record, when its folder is made. See [Files](files.md).
 
 ```ts
@@ -366,85 +367,78 @@ files: {
 
 ## Add a field type
 
-A field type is part of the framework, so this is a change to `packages/spools`: two
-files, and the compiler lists what's missing.
+A field type is part of the framework, so this is a change to `packages/spools`, in
+[`packages/spools/src/core/field-types.ts`](../packages/spools/src/core/field-types.ts). Add
+the config shape to `fieldSchema` and an entry to `fieldTypes`, and the compiler lists
+anything else that is missing:
 
-1. In [`packages/spools/src/crm/field-types.ts`](../packages/spools/src/crm/field-types.ts), add the config shape
-   to `fieldSchema` and an entry to `fieldTypes`:
-
-   ```ts
-   z.object({ ...fieldBase, type: z.literal("rating"), max: z.number().int().default(5) }),
-   ```
-
-   ```ts
-   rating: { column: "integer", input: (field) => nullable(z.coerce.number().int().min(0).max(field.max)) },
-   ```
-
-2. In [`packages/spools/src/crm/ui/fields.tsx`](../packages/spools/src/crm/ui/fields.tsx), add `rating` to
-   `fieldDisplay` and `fieldInput`.
-
-Then run `bun run crm:gen`, and document the type in `docs/configuration.md`.
-
-## Add a view type
-
-1. Add the config shape to `viewSchema` in
-   [`packages/spools/src/crm/config-schema.ts`](../packages/spools/src/crm/config-schema.ts).
-2. Add a component to `viewComponents` in
-   [`packages/spools/src/crm/ui/views.tsx`](../packages/spools/src/crm/ui/views.tsx). Its props are `ViewProps`
-   in the same file.
-3. Teach `sanitise` in [`packages/spools/src/server/views.ts`](../packages/spools/src/server/views.ts) which
-   settings the new type keeps.
-
-## Pages
-
-Each page is a small file in `src/routes` that mounts one of the framework's:
-
-```tsx
-import { createFileRoute } from '@tanstack/react-router'
-
-// src/routes/_crm/tasks.tsx
-import { tasksPage } from '@swirls/spools/pages/tasks'
-
-export const Route = createFileRoute('/_crm/tasks')(tasksPage)
+```ts
+z.object({ ...fieldBase, type: z.literal("rating"), max: z.number().int().default(5) }),
 ```
 
-Delete the file and the page is gone. Keep its data and change how it looks:
-
-```tsx
-export const Route = createFileRoute('/_crm/tasks')({ ...tasksPage, component: MyTasks })
+```ts
+rating: { column: "integer", input: (field) => nullable(z.coerce.number().int().min(0).max(field.max)) },
 ```
 
-## Pages and endpoints of your own
+Then run `bun run gen`, and document the type in `docs/configuration.md`. How the type
+is shown and edited is each front end's.
 
-This section is about a Spool with its interface. In a [headless](headless.md) Spool there
-are no route files: a page is your front end's, and an endpoint of your own is a branch in
-`src/server.ts` before the Spool is asked.
+## Endpoints of your own
 
-A page is a route file. Inside `src/routes/_crm` it gets the CRM's shell, and only signed-in
-teammates can open it. The framework's parts are in `@swirls/spools/ui/*` (`kit` for buttons and
-dialogs, `shell` for the top bar, `workspace`, `views`).
+A front end reads and writes records through the [HTTP API](front-ends.md), and needs no
+endpoint for that. An endpoint of your own is for what the operations don't do: a lookup in
+another system, a webhook, a job a scheduler calls.
 
-Its data comes from a server function, whose handler is one from `@swirls/spools/handlers`:
+An endpoint is handlers by method, each made with a route adapter from
+`@swirls/spools/handlers`, at an address under `routes` in `headlessServer`:
 
-```tsx
-// src/routes/_crm/stock.tsx
-import { createFileRoute } from '@tanstack/react-router'
-import { createServerFn } from '@tanstack/react-start'
-import { z } from 'zod'
+```ts
+// src/app/stock.ts
+import { apiRoute } from '@swirls/spools/handlers'
 
-import { crmHandler } from '@swirls/spools/handlers'
+export const stock = {
+  GET: apiRoute<{ sku: string }>('stock', async ({ params, user }) =>
+    Response.json(await lookUpStock(params.sku, user.email)),
+  ),
+}
+```
 
-const stockFn = createServerFn({ method: 'GET' })
-  .validator(z.object({ sku: z.string() }))
-  .handler(crmHandler('stock', async ({ data, user }) => lookUpStock(data.sku, user.email)))
+```ts
+// src/server.ts
+import { stock } from './app/stock'
 
-export const Route = createFileRoute('/_crm/stock')({
-  loader: () => stockFn({ data: { sku: 'A-100' } }),
-  component: () => <p>{Route.useLoaderData().count} in stock</p>,
+const spools = headlessServer({
+  routes: { '/api/stock/:sku': stock },
 })
 ```
 
-An endpoint is the same with `apiRoute`:
+A handler that no route adapter made would answer anyone, so `headlessServer` refuses to
+start with one and names its address.
+
+`:sku` in the address is the handler's `params.sku`. The Spool's own addresses (`/api/v1`,
+`/api/auth`, `/api/files` and the rest, listed in
+[`headless.ts`](../packages/spools/src/headless.ts)) are looked at first, so a route of yours
+can't take one. A method the handlers don't have is answered 405.
+
+| Adapter       | Who it answers                                                                         | Your code gets              |
+| ------------- | -------------------------------------------------------------------------------------- | --------------------------- |
+| `apiRoute`    | Signed-in teammates on the access list. Anyone else gets 401                           | `{ request, params, user }` |
+| `cronRoute`   | A scheduled job with `CRON_SECRET`. Anyone else gets 401. Answers 504 after 50 seconds | `request`                   |
+| `publicRoute` | Anyone, such as a webhook. Check its signature before anything else                    | `request`                   |
+
+`apiRoute` also runs a write sent with an `Idempotency-Key` once with `{ idempotency: {} }`
+([Idempotent requests](#idempotent-requests)). For people who are not teammates, build your own
+door behind `publicRoute` ([Building your own door](#building-your-own-door)).
+
+Each checks who is asking before your code runs, stops when the caller goes away, and answers
+the message of an error you throw. What an `apiRoute` handler does through
+`@swirls/spools/extensions` is done with the teammate's record scopes and role access
+([Hooks and record scopes](#hooks-and-record-scopes)).
+
+### In a TanStack Start app
+
+An app on TanStack Start ([Front ends](front-ends.md#in-a-tanstack-start-app)) has no
+`headlessServer`: an endpoint is a route file of the app's, with the same adapters.
 
 ```ts
 // src/routes/api/stock.$sku.ts
@@ -463,26 +457,31 @@ export const Route = createFileRoute('/api/stock/$sku')({
 })
 ```
 
-| Handler         | Who it answers                                                                               |
-| --------------- | -------------------------------------------------------------------------------------------- |
-| `crmHandler`    | A server function, for signed-in teammates on the access list                                |
-| `apiRoute`      | An endpoint, for the same people. Anyone else gets 401                                       |
-| `cronRoute`     | A scheduled job with `CRON_SECRET`. Anyone else gets 401                                     |
-| `publicHandler` | A server function that answers anyone. Nothing staff-only belongs here                       |
-| `publicRoute`   | An endpoint that answers anyone, such as a webhook. Check its signature before anything else |
+Its own server functions take a handler from the same place:
 
-`apiRoute` also runs a write sent with an `Idempotency-Key` once with `{ idempotency: {} }`
-([Idempotent requests](#idempotent-requests)). For people who are not teammates, build your own
-door behind `publicRoute` ([Building your own door](#building-your-own-door)).
+```ts
+import { createServerFn } from '@tanstack/react-start'
+import { z } from 'zod'
 
-Each checks who is asking before your code runs, hands it the person, stops when the browser goes
-away, and shows the page the message of an error you throw. A new Spool's `bun run lint` refuses a
-server function or endpoint that goes without one.
+import { staffHandler } from '@swirls/spools/handlers'
+
+export const stockFn = createServerFn({ method: 'GET' })
+  .validator(z.object({ sku: z.string() }))
+  .handler(staffHandler('stock', async ({ data, user }) => lookUpStock(data.sku, user.email)))
+```
+
+| Handler         | Who it answers                                                         |
+| --------------- | ---------------------------------------------------------------------- |
+| `staffHandler`  | A server function, for signed-in teammates on the access list          |
+| `publicHandler` | A server function that answers anyone. Nothing staff-only belongs here |
+
+The lint rules in `@swirls/spools/oxlint` refuse a server function whose handler is neither,
+and an API route whose handlers go without a route adapter.
 
 ## Building your own door
 
 A front end or a script that acts as a teammate needs none of this: it calls the
-[HTTP API](headless.md), which checks the access list, roles and scopes for it. This section
+[HTTP API](front-ends.md), which checks the access list, roles and scopes for it. This section
 is for callers who are not teammates.
 
 Spools has no built-in door for people who are not teammates (installation crews, clients,
@@ -505,14 +504,14 @@ check. Do the checks in this order, each before anything costs more:
    user id it was issued to, by the auth adapter's own check (with `clerk()`, locally against
    keys it holds, and offline with `CLERK_JWT_KEY`), or null. Name your front end's origins:
    with none, only a developer's or a test's server takes any token, so a teammate's token from
-   the CRM itself never opens your door. `devAuth({ outsiders: [{ id, name, email, token }] })`
+   the staff front end never opens your door. `devAuth({ outsiders: [{ id, name, email, token }] })`
    hands out tokens in development.
 4. **A limit per user**: `hitLimit(bucket, userId, { max, windowMs })`, `peekLimit` to look
    without counting, and `consumeLimit` for a quota counted in amounts (uploads, megabytes). Your buckets are counted apart from the
    framework's (as `app:<bucket>`).
 5. **Who they are in your records**: a record of an object of yours whose field holds their user
    id, read with `asSystem`. Make that field `readonly` (written only by your code, with
-   `writeKeptFields`), so no teammate's form, import or the assistant can point a record at
+   `writeKeptFields`), so no teammate's write, import or the assistant can point a record at
    someone else.
 6. **An explicit field allowlist**, both ways: write only the fields you name, and answer only
    the fields you name. Never hand a record back as `listRecords` gives it.
@@ -524,9 +523,8 @@ check. Do the checks in this order, each before anything costs more:
    made from ids you have verified, never anything the request says.
 
 ```ts
-// src/routes/api/crew/notes.ts: crew members leave notes on the jobs they look after.
-import { createFileRoute } from '@tanstack/react-router'
-
+// src/app/crew.ts: crew members leave notes on the jobs they look after.
+// Mounted in src/server.ts: routes: { '/api/crew/notes': crewNotes }
 import {
   asSystem,
   bearerToken,
@@ -549,58 +547,54 @@ if (process.env.NODE_ENV === 'production' && !process.env.TRUST_PROXY) {
   console.warn('[crew] TRUST_PROXY is unset: callers are not limited by address here')
 }
 
-export const Route = createFileRoute('/api/crew/notes')({
-  server: {
-    handlers: {
-      POST: publicRoute('crew.notes', async (request) => {
-        // Null when the address can't be known: that limit is then skipped, never shared.
-        const address = await callerAddress(request.headers)
-        if (address !== null) {
-          if ((await peekLimit('crew:address', address, minute(60))) > 0)
-            return answer('rate_limited', 429)
-          await hitLimit('crew:address', address, minute(60))
-        }
+export const crewNotes = {
+  POST: publicRoute('crew.notes', async (request) => {
+    // Null when the address can't be known: that limit is then skipped, never shared.
+    const address = await callerAddress(request.headers)
+    if (address !== null) {
+      if ((await peekLimit('crew:address', address, minute(60))) > 0)
+        return answer('rate_limited', 429)
+      await hitLimit('crew:address', address, minute(60))
+    }
 
-        const token = bearerToken(request.headers)
-        const userId = token && (await verifyToken(token, { authorizedParties: ORIGINS }))
-        if (!userId) return answer('unauthorized', 401)
-        if (!(await hitLimit('crew:user', userId, minute(120))).allowed)
-          return answer('rate_limited', 429)
+    const token = bearerToken(request.headers)
+    const userId = token && (await verifyToken(token, { authorizedParties: ORIGINS }))
+    if (!userId) return answer('unauthorized', 401)
+    if (!(await hitLimit('crew:user', userId, minute(120))).allowed)
+      return answer('rate_limited', 429)
 
-        // Who they are: the crew record whose readonly `login` is their user id.
-        const [crew] = await asSystem(() =>
-          listRecords({ objectKey: 'crews', where: { login: userId, active: true }, limit: 2 }),
+    // Who they are: the crew record whose readonly `login` is their user id.
+    const [crew] = await asSystem(() =>
+      listRecords({ objectKey: 'crews', where: { login: userId, active: true }, limit: 2 }),
+    )
+    if (!crew) return answer('forbidden', 403)
+
+    return idempotent(
+      request,
+      { caller: verifiedCaller('crew', userId) },
+      async (_request, body) => {
+        const sent = JSON.parse(body) as { job?: unknown; text?: unknown }
+        const job = await asSystem(() =>
+          listRecords({
+            objectKey: 'jobs',
+            where: { id: String(sent.job), crew: crew.id },
+            limit: 1,
+          }),
         )
-        if (!crew) return answer('forbidden', 403)
+        if (job.length === 0) return answer('not_found', 404)
 
-        return idempotent(
-          request,
-          { caller: verifiedCaller('crew', userId) },
-          async (_request, body) => {
-            const sent = JSON.parse(body) as { job?: unknown; text?: unknown }
-            const job = await asSystem(() =>
-              listRecords({
-                objectKey: 'jobs',
-                where: { id: String(sent.job), crew: crew.id },
-                limit: 1,
-              }),
-            )
-            if (job.length === 0) return answer('not_found', 404)
-
-            const note = await asSystem(() =>
-              createRecord(
-                'jobNotes',
-                { text: String(sent.text), jobId: String(sent.job), crewId: crew.id },
-                null,
-              ),
-            )
-            return Response.json({ id: note.id, text: note.text }, { status: 201 })
-          },
+        const note = await asSystem(() =>
+          createRecord(
+            'jobNotes',
+            { text: String(sent.text), jobId: String(sent.job), crewId: crew.id },
+            null,
+          ),
         )
-      }),
-    },
-  },
-})
+        return Response.json({ id: note.id, text: note.text }, { status: 201 })
+      },
+    )
+  }),
+}
 ```
 
 Other pieces your door may want: `changedSinceAs(keys, token, mayRead)` tells a live front end
@@ -674,26 +668,6 @@ on the Spool's `RateLimiter`: in this server's memory unless `defineSpool` says
 `rateLimits: storeRateLimits()`, which counts in the database, the same on every instance
 ([Adapters](adapters.md#rate-limits)). A bucket or key is 1 to 200 characters, and an amount,
 `max` or `windowMs` that isn't a whole number above 0 is refused.
-
-## Theme the CRM
-
-The CRM's colours are CSS variables on `.crm`, defined in
-[`packages/spools/src/crm/ui/theme.css`](../packages/spools/src/crm/ui/theme.css). Override them in your own
-`src/styles.css`, after the theme import, instead of editing the theme file:
-
-```css
-.crm {
-  --c-accent: #84572f;
-  --c-accent-hov: #6b4526;
-}
-.crm.dark {
-  --c-accent: #c08a55;
-  --c-accent-hov: #d09c69;
-}
-```
-
-The CRM follows the system light or dark setting until someone uses the toggle in
-the sidebar.
 
 ## Give the assistant a new capability
 

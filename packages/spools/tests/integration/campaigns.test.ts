@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, expect } from 'bun:test'
 
-import { crmConfigSchema } from '../../src/crm/config-schema'
-import { withinHours } from '../../src/crm/sequences'
+import { spoolConfigSchema } from '../../src/core/config-schema'
+import { withinHours } from '../../src/core/sequences'
 import { activeRuns, enroll, tick } from '../../src/server/campaigns'
 import { type OutboundEmail, suppress } from '../../src/server/email'
 import {
@@ -13,7 +13,7 @@ import {
 } from '../../src/server/records'
 import { Email } from '../../src/server/runtime/email'
 import { type SequenceSource, Sequences } from '../../src/server/sequences'
-import { crmConfig } from '../../src/server/spool'
+import { spoolConfig } from '../../src/server/spool'
 import { SequenceRun } from '../../src/server/store/tables'
 import { sendRecordEmail } from '../../src/server/workspace'
 import { db, failure, run as go, installLiveServices, installStandIns } from '../../src/testing/run'
@@ -31,7 +31,7 @@ const baseConfig = await Bun.file(
   new URL('../fixtures/example.config.json', import.meta.url),
 ).json()
 
-const campaigns = crmConfigSchema.parse({
+const campaigns = spoolConfigSchema.parse({
   ...baseConfig,
   campaigns: {
     ...baseConfig.campaigns,
@@ -73,7 +73,7 @@ const campaigns = crmConfigSchema.parse({
 }).campaigns
 
 // The config's own sequences stay, so a run of one that falls due is not taken for removed.
-const all = { ...crmConfig().campaigns, ...campaigns }
+const all = { ...spoolConfig().campaigns, ...campaigns }
 
 const DAY = 86_400_000
 const later = (ms: number) => new Date(Date.now() + ms)
@@ -105,8 +105,8 @@ async function contact(name: string, extra: Record<string, unknown> = {}) {
 
 beforeAll(async () => {
   process.env['APP_SECRET'] = 's'.repeat(40)
-  // Unsubscribe links need the CRM's address. Set here, not left to whichever test file ran before.
-  process.env['APP_URL'] = 'https://crm.example.com'
+  // Unsubscribe links need the Spool's address. Set here, not left to whichever test file ran before.
+  process.env['APP_URL'] = 'https://api.example.com'
 
   await installStandIns({
     sequences: Sequences.layerTest(() => sequences),

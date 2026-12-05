@@ -4,20 +4,147 @@ The framework is a package, so an update is a version:
 
 ```sh
 bun update @swirls/spools
-bun run crm:gen
+bun run gen
 bun run db:push                # a database you push to; for one you migrate, see below
 bun run check
 ```
 
 Read the [changelog](../packages/spools/CHANGELOG.md) first. Breaking changes are listed with what to do
-about them. Your own files (`crm.config.json`, `src/`, `swirls/`) never change under you.
+about them. Your own files (`spool.config.json`, `src/`, `swirls/`) never change under you.
+
+## Spools is headless only (0.13)
+
+Spools is now a backend and nothing else. The interface it came with has been
+removed: a Spool answers an HTTP API, and the front end is the app's own, on any framework.
+The config contract, the store, record rules, role access, record scopes, hooks, modules,
+adapters, sequences, mailbox sync, files, integrations, marketing, the assistant's server side
+and the CLI are as they were.
+
+A Spool made before this version is easiest to move by making a new one with
+`bun create @swirls/spools` and copying over what is yours: `spool.config.json`, `src/app`,
+`src/spool.server.ts`, `swirls`, `migrations` and `.env`. Then take out of the config the keys
+listed below, and run `bun run gen` and `bun run check`.
+
+### The names say Spool
+
+A Spool is the backend for whatever software a business runs on, so the names that said `crm`
+now say `spool`. Rename the files and replace the names across your app; nothing in the
+database changes.
+
+| Before                                                       | Now                                                     |
+| ------------------------------------------------------------ | ------------------------------------------------------- |
+| `crm.config.json`, `crm.config.schema.json`                  | `spool.config.json`, `spool.config.schema.json`         |
+| `src/crm.types.ts`, its type `Crm`                           | `src/spool.types.ts`, `SpoolObjects`                    |
+| `bun run crm:gen`                                            | `bun run gen`                                           |
+| `defineSpool({ crm })`                                       | `defineSpool({ config })`                               |
+| `crmConfig()`, `crmConfigSchema`, `CrmConfig`                | `spoolConfig()`, `spoolConfigSchema`, `SpoolConfig`     |
+| `crmHandler`, `CrmUser`, `listCrmUsers`                      | `staffHandler`, `StaffUser`, `listStaffUsers`           |
+| `CrmRecord`, `CrmField`, `CrmObject`, `CrmView` and the rest | `SpoolRecord`, `SpoolField`, `SpoolObject`, `SpoolView` |
+| `crm_event`, `crm_assistant` and the `crm_*` tool workflows  | `spool_event`, `spool_assistant`, `spool_*`             |
+| the `crm_app` secret, `CRM_APP_*` variables                  | `spool_app`, `SPOOL_APP_*`                              |
+
+In your `.swirls` files rename the schema and the workflows, then run `bun run swirls:check`.
+Someone part-way through connecting an account when you deploy starts again, because the
+cookie that carries it was renamed.
+
+### The CRM features are modules
+
+Email sequences, mailbox and calendar sync, marketing and contact tracking (logging calls and
+meetings, and the activity report) are now [built-in modules](modules.md#built-in-modules). A
+Spool has each one only when `src/spool.server.ts` lists it, so to keep what you had, list all
+four:
+
+```ts
+import { contactTracking, mailbox, marketing, sequences } from '@swirls/spools/modules'
+
+export default defineSpool({
+  // ...
+  modules: [sequences, mailbox, marketing, contactTracking],
+})
+```
+
+Listing all four changes no table. Leaving one out means `spools gen` no longer writes its
+tables, its operations answer 404, and `campaigns` or `marketing` in `spool.config.json` is
+refused until its module is back. `session.get` answers which are listed, as `features`.
+
+What was removed, and what to use instead:
+
+- **Pages, views and components** (`@swirls/spools/pages/*`, `@swirls/spools/ui/*`,
+  `@swirls/spools/theme.css`, `@swirls/spools/auth/*/ui`, `@swirls/spools/guides`). Build the
+  front end on the HTTP API with the typed client (`@swirls/spools/client`), the TanStack
+  Query options (`@swirls/spools/query`) and the hooks that hold the state of a list, a
+  record form and a relation picker (`@swirls/spools/react`, or `@swirls/spools/state` on
+  another framework). See [Front ends](front-ends.md).
+- **The starter's web app**: `src/routes`, `src/router.tsx`, `src/start.ts`,
+  `src/spool.ui.ts`, `src/styles.css`, `vite.config.ts`, `server.prod.ts`, `vercel.json`,
+  `bun run build` and `bun run demo`. The server is `src/server.ts`, which hands requests to
+  `headlessServer()` from `@swirls/spools/headless`. `bun run dev` and `bun run start` run it
+  with no build.
+- **The framework's own server functions.** Every one is an operation of the HTTP API,
+  called by name at `POST /api/v1/<name>`. An app on TanStack Start mounts the API with
+  `serveApi` from `@swirls/spools/api/http` and asks it with `startClient` from
+  `@swirls/spools/start/client`.
+- **Pages and endpoints as route files.** An endpoint of your own is a path under `routes`
+  in `src/server.ts`, behind `apiRoute`, `cronRoute` or `publicRoute` from
+  `@swirls/spools/handlers`.
+- **Browser halves**: `defineSpoolUi`, a module's browser half, slots and panels,
+  `useAuth()` and the auth clients. Sign-in is drawn by your front end with the provider's
+  own kit. With Clerk, a Spool with no web framework imports `clerk` from
+  `@swirls/spools/auth/clerk/backend`, which needs `@clerk/backend` and `APP_URL` set to the
+  address of your front end (or `authorizedParties`). See [Signing in](auth.md).
+- **Layouts** (`ui` in `spool.config.json`, `spools ui`), **guides** (`guides` in the config,
+  `CRM_GUIDES`) and **alerts**. Nothing replaces them: how a page is laid out and what it
+  tells people is the front end's.
+- **From the config**: an object's `icon` and `sections`; a view's `type`, `columns`,
+  `groupBy`, card fields and stored calculations; a role's `record`, `hide` and
+  `home.create`; `home.create`, `home.counts` and `home.links`; `assistant.greeting` and
+  `assistant.suggestions`. A view is now `{ id, label, sort?, filters }`, a named filter and
+  sort, and `records.list` takes `pageSize`, `fields` and `calculations` as input.
+- **From a module**: `routes`, `guides` and `sections`. `spools modules` no longer lists
+  route files.
+- **`bun create @swirls/spools --headless`.** There is one template, and it is headless.
+- **`@swirls/spools/vault/aes`**, with `VAULT_KEY` and `VAULT_OLD_KEYS`. Use
+  `vault: cipherstash()` in `src/spool.server.ts` and set `CS_WORKSPACE_CRN`, `CS_CLIENT_ID`,
+  `CS_CLIENT_KEY` and `CS_CLIENT_ACCESS_KEY`: a production server no longer starts without
+  them. Nothing the AES vault sealed is opened by CipherStash, so teammates connect their
+  accounts again. On your own machine, with the variables unset, a stand-in seals with a key
+  that is in the framework's source: it lets you work, protects nothing, and what it sealed
+  is refused by a server with CipherStash
+  ([Adapters](adapters.md#the-vault-is-cipherstash)).
+
+This version [changes the tables](#when-an-update-changes-the-tables):
+
+- **`api_keys`** is added. It holds the keys scripts and services call the HTTP API with
+  ([API keys](front-ends.md#api-keys)). It is empty until someone runs `spools keys create`,
+  and never read unless the server is given `keys: true`.
+- **`guide_progress`** and the **`type` column of `saved_views`** are removed. A migration
+  plan is refused until you say it may delete them ([Deployment](deployment.md)). PGlite
+  keeps the column and what it holds, and stops requiring it when the server starts, so a
+  `.data/pglite` from before the update keeps working.
+
+More to know:
+
+- `bun run gen` also writes `src/spool.types.ts`, the types of your records for a front
+  end or a script. Commit it with the other generated files, and add it to what your
+  formatter and linter leave alone. If CI checks that generated files are up to date, add
+  it there too.
+- **Clerk checks which front end a session was issued to.** On a production server,
+  `clerk()` takes a session only when Clerk issued it to the origin of `APP_URL`. If people
+  use the Spool at another address than `APP_URL` (a second domain, `www`), name every one:
+  `clerk({ authorizedParties: ['https://api.example.com', 'https://www.example.com'] })`.
+- **A sign-in link is spent only from your own site.** With Better Auth,
+  `/api/auth/magic-link/verify` opened from another site goes to `/sign-in` and signs nobody
+  in.
+- **A repeated write shows less once access changes.** An `Idempotency-Key` repeat by
+  someone whose scopes or role access changed since the first answer gets its status with
+  `Idempotent-Body: withheld`, as a Spool with no vault always answers.
 
 ## When an update changes the tables
 
 The changelog says when a version changes the tables, and what changes. What you run then
 depends on how each of your databases is kept up:
 
-| The database                                     | What to run after `bun run crm:gen`                                                   |
+| The database                                     | What to run after `bun run gen`                                                       |
 | ------------------------------------------------ | ------------------------------------------------------------------------------------- |
 | A Postgres you push to (`db:push`)               | `bun run db:push`                                                                     |
 | A Postgres you migrate (`db:plan`, `db:migrate`) | `bun run db:plan -- --name <update>`, commit the migration, then `bun run db:migrate` |
@@ -40,106 +167,17 @@ changes nothing.
 
 PGlite adds what is missing and drops an index a table no longer declares
 ([Database](database.md#pglite)). It never drops a table or a column, so there is nothing to
-back up first and nothing to delete.
+back up first and nothing to delete. A column its table no longer describes stays, and is
+no longer required.
 
 ## Versioning
 
 - The framework follows semantic versioning. Before 1.0, minor versions can include
   breaking changes.
-- `"version"` in `crm.config.json` is the config format version. It changes only when
-  the format breaks, and `bun run crm:gen` tells you if your config is on an older one.
-- New pages and endpoints are new route files. The changelog gives them to you to copy;
-  until you do, the feature is off.
-
-## Headless, API keys and record types (0.13)
-
-This version adds a table, so it [changes the tables](#when-an-update-changes-the-tables):
-
-- **`api_keys`** holds the keys scripts and services call the HTTP API with
-  ([API keys](headless.md#api-keys)). Run `bun run crm:gen`, then `bun run db:push` or your
-  migration. It is empty until someone runs `spools keys create`, and never read unless
-  the HTTP API is given `keys: true`.
-
-Nothing else changes for an app that uses the interface. Three things to know:
-
-- `bun run crm:gen` now also writes `src/crm.types.ts`, the types of your records for a
-  front end of your own. Commit it with the other generated files, and add it to what your
-  formatter and linter leave alone. If CI checks that generated files are up to date, add
-  it there too.
-- The spans of server functions are named after their operations (`records.get` where it
-  was `crm.getRecord`). A dashboard or alert that reads span names needs the new ones.
-- `@swirls/spools/auth/clerk` is unchanged. A Spool with no interface imports Clerk's
-  adapter from `@swirls/spools/auth/clerk/backend` instead, which needs `@clerk/backend`
-  and `APP_URL` set to the address of your front end (or `authorizedParties`).
-
-**Two route files serve the HTTP API from a Spool with the interface.** Add them to have
-`/api/v1` beside your pages; without them nothing changes:
-
-```ts
-// src/routes/api/v1.ts
-import { createFileRoute } from '@tanstack/react-router'
-
-import { serveApi } from '@swirls/spools/api/http'
-
-export const Route = createFileRoute('/api/v1')({ server: { handlers: serveApi() } })
-```
-
-```ts
-// src/routes/api/v1.$.ts
-import { createFileRoute } from '@tanstack/react-router'
-
-import { serveApi } from '@swirls/spools/api/http'
-
-export const Route = createFileRoute('/api/v1/$')({ server: { handlers: serveApi() } })
-```
-
-**CipherStash is the vault, and production needs it.** `@swirls/spools/vault/aes` is gone,
-with `VAULT_KEY` and `VAULT_OLD_KEYS`. Use `vault: cipherstash()` in `src/spool.server.ts`
-and set `CS_WORKSPACE_CRN`, `CS_CLIENT_ID`, `CS_CLIENT_KEY` and `CS_CLIENT_ACCESS_KEY`: a
-production server no longer starts without them. Nothing the AES vault sealed is opened by
-CipherStash, so teammates connect their accounts again. On your own machine, with the
-variables unset, a stand-in seals with a key that is in the framework's source: it lets you
-work, protects nothing, and what it sealed is refused by a server with CipherStash
-([Adapters](adapters.md#the-vault-is-cipherstash)).
-
-Three changes can sign people out or change an answer, on an app that uses the interface too:
-
-- **Clerk checks which front end a session was issued to.** On a production server,
-  `clerk()` now takes a session only when Clerk issued it to the origin of `APP_URL`. If
-  people use the CRM at another address than `APP_URL` (a second domain, `www`), name every
-  one: `clerk({ authorizedParties: ['https://crm.example.com', 'https://www.example.com'] })`.
-  A deployment whose `APP_URL` is still a localhost address is left as it was.
-- **A sign-in link is spent only from your own site.** With Better Auth,
-  `/api/auth/magic-link/verify` opened from another site goes to `/sign-in` and signs nobody
-  in. The sign-in page's own button is unaffected.
-- **A repeated write shows less once access changes.** An `Idempotency-Key` repeat by
-  someone whose scopes or role access changed since the first answer gets its status with
-  `Idempotent-Body: withheld`, as a Spool with no vault always answers.
-
-To serve the HTTP API from a Spool that has the interface as well, mount `httpApi()` at a
-route of your own. To start one with no interface, see [Headless](headless.md).
-
-## Layouts (0.9)
-
-Nothing changes until `crm.config.json` has a `ui` key. To use [layouts](layouts.md):
-
-1. For pages of your own (`ui.pages`), add the route file `src/routes/_crm/pages.$page.tsx`:
-
-   ```tsx
-   import { createFileRoute } from '@tanstack/react-router'
-
-   import { customPage } from '@swirls/spools/pages/custom'
-
-   export const Route = createFileRoute('/_crm/pages/$page')(customPage)
-   ```
-
-   `bun run crm:gen` says when it is missing. A record page's layout (`ui.records`) needs no
-   new file.
-
-2. An object with the key `pages` can't share a Spool with `ui.pages`: its list would be at
-   their address.
-
-No table changes.
+- `"version"` in `spool.config.json` is the config format version. It changes only when
+  the format breaks, and `bun run gen` tells you if your config is on an older one.
+- The names of the HTTP API's operations, and the shape of what each takes and answers, are
+  a public contract. A change to one is listed as breaking.
 
 ## Modules, record rules, role access and your own door (0.7)
 
@@ -162,7 +200,7 @@ Nothing is renamed or dropped, so no plan needs to be told it may delete anythin
 
 ```sh
 bun update @swirls/spools
-bun run crm:gen
+bun run gen
 bun run db:push                                   # a database you push to
 bun run db:plan -- --name modules-and-rules       # or one you migrate:
 bun run db:migrate                                # commit the migration, then apply it
@@ -173,10 +211,10 @@ PGlite adds the tables and the column as the server starts.
 
 ### What changes without any new key
 
-- **`modules` in `crm.config.json` is now the modules' settings.** Before, a key the config's
+- **`modules` in `spool.config.json` is now the modules' settings.** Before, a key the config's
   schema didn't know was ignored. Now settings under `modules.<name>` for a module that
   `src/spool.server.ts` doesn't list are refused when the server starts and by
-  `bun run crm:gen`, and so are settings for a module that takes none. If your config has a
+  `bun run gen`, and so are settings for a module that takes none. If your config has a
   `modules` key of its own, rename it.
 - **The tool API wraps every timeline line.** The summary, body and author of each line that
   `get` hands a workflow or the assistant are now `{ "untrusted": true, "text": "..." }`, not
@@ -186,40 +224,13 @@ PGlite adds the tables and the column as the server starts.
   instructions, then `swirls deploy`. See [Swirls](swirls.md#the-assistant).
 - **New scripts.** A new Spool has `"db:rules": "spools rules"` in `package.json`. Add it, or
   run `bunx spools rules`.
-- **Fixes.** The Prisma adapter names each column of an included record once. Times on a
-  record's page are drawn the same on the server and in the browser. A search still loading
-  no longer replaces a filter chosen after it.
+- **Fixes.** The Prisma adapter names each column of an included record once.
 
 ### Modules
 
-Listing a module is three edits ([Use a module](modules.md#use-a-module)): `modules` in
-`src/spool.server.ts`, its settings in `crm.config.json`, and its browser half. A Spool made
-before this version has no place for the browser half yet. Add it once:
-
-```ts
-// src/spool.ui.ts
-import { defineSpoolUi } from '@swirls/spools/ui/slots'
-
-export const ui = defineSpoolUi({ modules: [] })
-```
-
-```tsx
-// src/routes/__root.tsx
-import { SpoolUiProvider } from '@swirls/spools/ui/slots'
-
-import { authClients, ui } from '../spool.ui'
-
-;<AuthClientProvider clients={authClients} id={brand?.auth}>
-  <SpoolUiProvider ui={ui}>
-    <html lang="en">...</html>
-  </SpoolUiProvider>
-</AuthClientProvider>
-```
-
-Without the provider nothing breaks: the slots are empty, so a module's panels and sidebar
-links are not shown, while its objects, hooks and tables still work. Then run
-`bunx spools modules`, which lists the route files your modules expect and exits 1 until each
-is there.
+Listing a module is two edits ([Use a module](modules.md#use-a-module)): `modules` in
+`src/spool.server.ts`, and its settings in `spool.config.json`. `bunx spools modules` lists
+what each module adds.
 
 ### Record rules
 
@@ -247,11 +258,11 @@ is there.
 ### Role access
 
 `access` on a role, `access.default` and `assistant.deny` narrow what people and the
-assistant reach ([Roles](roles.md#access)). Without any of them nobody's reach changes, and
-roles still decide only what Home and the sidebar show. Once the config has one:
+assistant reach ([Roles](roles.md#access)). Without any of them nobody's reach changes.
+Once the config has one:
 
 - **Your own code runs with the role access of the teammate it runs for.** A hook, a handler,
-  a run target, a `crmHandler` or an `apiRoute` reads and writes through
+  a run target, a `staffHandler` or an `apiRoute` reads and writes through
   `@swirls/spools/extensions` as that person: an object their roles deny is not found, and a
   change to one they only read is refused. A hook that writes an object the person who caused
   it is kept from (an office-only ledger line when a designer closes a job) now fails until
@@ -267,11 +278,11 @@ roles still decide only what Home and the sidebar show. Once the config has one:
   jobs adds no note, task or logged call to one, completes no task on one, sends it no email,
   starts no action or sequence for it, and adds, renames, moves or deletes no file in its
   folder or a folder inside it. A role with `"readOnly": true` changes nothing in the file
-  library, shared views, Marketing or shared connections either. Your own code's
+  library, shared views, marketing or shared connections either. Your own code's
   `addActivity`, `createTask` and `createNote` keep to the same for the teammate it runs for:
   wrap the server's own bookkeeping in `asSystem`. A file is opened or changed through the
-  folder it is in (the file browser's links carry it) for anyone role access keeps something
-  from; a link of your own to `/api/files/<id>` adds `?folder=<the folder's id>`.
+  folder it is in for anyone role access keeps something from, so a link to
+  `/api/files/<id>` adds `?folder=<the folder's id>`.
 - **`asSystem` lifts role access as well as record scopes.** Code already inside it reaches
   every object. Keep its uses few, and never hand what it read to someone it is kept from.
 - **Code with nobody behind it holds no role.** A cron route, a script, a `publicRoute` and
@@ -288,8 +299,8 @@ roles still decide only what Home and the sidebar show. Once the config has one:
 ### Live updates
 
 Off until `"live": { "seconds": 20 }` is in the config
-([Live updates](configuration.md#live-updates)). Pages call one new server function
-(`changedSinceFn`), which needs no route file.
+([Live updates](configuration.md#live-updates)). A front end asks what changed with the
+`changes.since` operation.
 
 ### Your own door
 
@@ -311,8 +322,8 @@ If you built on this version before it was released, four things changed on the 
 
 ## Record scopes
 
-A Spool without `scopes` in `crm.config.json` needs the schema change and nothing more
-(`bun run crm:gen`, `bun run db:push`): seven system tables gain a `scope` column that stays
+A Spool without `scopes` in `spool.config.json` needs the schema change and nothing more
+(`bun run gen`, `bun run db:push`): seven system tables gain a `scope` column that stays
 empty. Before you add `scopes`, and each time you change it:
 
 - **Run `bun run db:scopes` after every change to `scopes.objects`**, not only the first
@@ -344,7 +355,7 @@ empty. Before you add `scopes`, and each time you change it:
   is a scope. A resolver of your own needs `list` where a scope field is text or a relation.
   The server says at start-up when nothing is listed. See [Signing in](auth.md#record-scopes).
 - **Someone who can change no record changes nothing else.** With scopes on, a read-only
-  person and someone who holds no scope read Marketing and Integrations and are refused
+  person and someone who holds no scope read marketing and integrations and are refused
   every change there: posts, the website's check and profile, ad results, and the accounts
   the team shares. If the people who run your marketing hold no scope, give them one with a
   role that writes.
@@ -352,26 +363,26 @@ empty. Before you add `scopes`, and each time you change it:
   field, run `bun run db:scopes` before anyone signs in again: until it has run, rows on a
   record are still read by the scope the old field gave them.
 
-For code of yours that imported the server's modules: what `sendEmailFn` does is now
+For code of yours that imported the server's modules: sending a record an email is
 `sendRecordEmail` in `@swirls/spools/server/workspace`, and a store method can fail with
 `ScopeRefused` beside `DatabaseError`.
 
 ## From a copy of the repository
 
-Before Spools was a package, a CRM was a copy of the whole repository that merged updates from it. Moving
-one over changes no data: the tables are the same, column for column, and `crm.config.json`
+Before Spools was a package, an app was a copy of the whole repository that merged updates from it. Moving
+one over changes no data: the tables are the same, column for column, and `spool.config.json`
 and every environment variable keep their names.
 
 1. **Make a Spool** in a folder of its own with `bun create @swirls/spools`, and copy what is
-   yours over it: `crm.config.json`, `src/app`, `src/styles.css`, `swirls`, `migrations`,
-   `.env`, `vercel.json` if you changed it, and any pages you added to `src/routes`. Keep your
-   repository's history by doing this on a branch of it.
+   yours over it: `spool.config.json`, `src/app`, `swirls`, `migrations` and `.env`. Keep your
+   repository's history by doing this on a branch of it. The copy's pages are not carried
+   over: the front end is one you build ([above](#spools-is-headless-only-013)).
 2. **Say what it runs on** in `src/spool.server.ts`. These are the services a copy used, so
    nothing behaves differently:
 
    ```ts
    export default defineSpool({
-     crm,
+     config,
      extensions,
      auth: clerk(),
      database: prisma({ contract }),
@@ -382,21 +393,16 @@ and every environment variable keep their names.
    })
    ```
 
-3. **Change your imports.** In `src/app/extensions.ts`, `'../crm/extensions'` and
+3. **Change your imports.** In `src/app/extensions.ts`, `'../core/extensions'` and
    `'../server/extension-api'` are both `'@swirls/spools/extensions'`.
 4. **Change your own server code** that used the database: it asks for `Store` instead of
    `Database` ([Database](database.md#using-the-store)). `AuthError` replaces `ClerkError` and
    `AgentsError` replaces `SwirlsError`.
 5. **Find a home for changes you made to the framework.** Most fit an extension point:
-   [hooks, handlers, pages](extending.md), or an [adapter](adapters.md). Open an
+   [hooks and handlers](extending.md), or an [adapter](adapters.md). Open an
    issue for one that doesn't.
-6. Run `bun run crm:gen` and `bun run check`. `crm:gen` should leave `prisma/schema.json`
+6. Run `bun run gen` and `bun run check`. `gen` should leave `prisma/schema.json`
    exactly as it was, which is how you know the database needs no change.
 
-The Resend webhook keeps its address: `/api/webhooks/resend` is now the same as
-`/api/webhooks/email`. The stubbed-sign-in harness reads `DEV_AUTH_EMAIL` and
-`DEV_AUTH_SIGNED_OUT` where it read `E2E_EMAIL` and `E2E_SIGNED_OUT`.
-
-On a host with no long-lived process other than Vercel, set `SERVERLESS=1`. Vercel is still
-worked out from the host. Its build is now `vercel()` from `@swirls/spools/vite` in
-`vite.config.ts`, where a copy carried its own Nitro plugin.
+The Resend webhook is at `/api/webhooks/email`. On a host with no long-lived process, set
+`SERVERLESS=1` ([Deployment](deployment.md#a-host-with-no-long-lived-process)).

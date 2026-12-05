@@ -4,7 +4,7 @@ import { Deferred, Effect, Predicate } from 'effect'
 import { HttpClient, HttpClientRequest } from 'effect/http'
 import { z } from 'zod'
 
-import { PROVIDERS as MAILBOXES, type ProviderId as MailboxProviderId } from '../crm/mailbox'
+import { PROVIDERS as MAILBOXES, type ProviderId as MailboxProviderId } from '../core/mailbox'
 import { marketingProviders } from './marketing-providers'
 import * as config from './runtime/config'
 import { type ExtensionError, fromHook, IntegrationError, type StaffError } from './runtime/errors'
@@ -16,10 +16,10 @@ import { spool } from './spool'
 import { asc, neq, oneOf, or } from './store/query'
 import { Store } from './store/store'
 import { Integration } from './store/tables'
-import { type CrmUser, Users } from './users'
+import { type StaffUser, Users } from './users'
 
 /**
- * Integrations: accounts a teammate connects on the Integrations page, on top of
+ * Integrations: accounts a teammate connects, on top of
  * the one they sign in with.
  *
  * Two kinds of provider:
@@ -30,7 +30,7 @@ import { type CrmUser, Users } from './users'
  *   (an accounting system, a phone system). The framework runs the OAuth flow and
  *   keeps the tokens; the app's handlers ask for a token with `getAccessToken`.
  *
- * Unlike the sign-in, where the auth provider holds the tokens, these tokens are the CRM's to
+ * Unlike the sign-in, where the auth provider holds the tokens, these tokens are the Spool's to
  * keep. They are sealed by the vault before they are stored (runtime/vault.ts)
  * and never leave this module except as a current access token.
  *
@@ -69,7 +69,7 @@ type GroupList = readonly (string | { key: string; label?: string })[]
 /** A service teammates can connect with OAuth 2 (authorization code with PKCE). */
 export type IntegrationProvider = {
   label: string
-  /** What connecting gives the CRM, as a short phrase for the Integrations page. */
+  /** What connecting gives the Spool, as a short phrase for a front end's integrations page. */
   description: string
   /** Names of the environment variables that hold the OAuth client id and secret. */
   clientId: string
@@ -133,7 +133,7 @@ export type IntegrationProvider = {
    */
   canManage?:
     | readonly string[]
-    | ((user: CrmUser, on: { group: string | null }) => boolean | Promise<boolean>)
+    | ((user: StaffUser, on: { group: string | null }) => boolean | Promise<boolean>)
   /**
    * For `shared: 'team'`, when connections to this provider were already used by
    * everyone before it said so (as the accounts marketing posts through were):
@@ -273,7 +273,7 @@ const refuse = (message: string, reconnect = false) =>
 
 const provider = (id: string) => {
   const found = Object.hasOwn(providers(), id) ? providers()[id] : undefined
-  return found ? Effect.succeed(found) : refuse(`"${id}" is not an integration this CRM offers`)
+  return found ? Effect.succeed(found) : refuse(`"${id}" is not an integration this Spool offers`)
 }
 
 const urlOf = (value: string | ((env: Env) => string), env: Env) =>
@@ -282,11 +282,11 @@ const urlOf = (value: string | ((env: Env) => string), env: Env) =>
 // ── Whose a connection is ───────────────────────────────────────────────────
 
 /**
- * Someone a connection is made, replaced or removed by: the CRM user the
+ * Someone a connection is made, replaced or removed by: the Spool user the
  * boundary checked, or their id alone from a caller that has nothing more. An
  * id alone can't pass a provider's `canManage`, which is a rule about people.
  */
-export type Who = string | CrmUser
+export type Who = string | StaffUser
 
 const idOf = (who: Who) => (Predicate.isString(who) ? who : who.id)
 const personOf = (who: Who) => (Predicate.isString(who) ? null : who)
@@ -370,9 +370,9 @@ const mayManage = Effect.fn('integrations.mayManage')(function* (
   )
 })
 
-/** The CRM user behind an id, or null: not on the access list, unknown, or the directory can't say. */
+/** The Spool user behind an id, or null: not on the access list, unknown, or the directory can't say. */
 const memberOf = (userId: string) =>
-  Users.use((users) => users.crmUser(userId)).pipe(Effect.orElseSucceed(() => null))
+  Users.use((users) => users.staffUser(userId)).pipe(Effect.orElseSucceed(() => null))
 
 /** Whether a provider's client id and secret are set in `env`. Unknown providers are not. */
 export const providerConfigured = (id: string, env: Env): boolean => {
@@ -415,7 +415,7 @@ export const redirectUri = (id: string, env: Env): string =>
 // ── Starting a connection ───────────────────────────────────────────────────
 
 const STATE_TTL_MS = 10 * 60 * 1000
-export const OAUTH_COOKIE = 'crm_oauth'
+export const OAUTH_COOKIE = 'spool_oauth'
 
 const signer = Effect.gen(function* () {
   const secret = (yield* config.environment)['APP_SECRET']
@@ -478,13 +478,13 @@ const checkOwner = Effect.fn('integrations.checkOwner')(function* (
   }
 
   // A connection of one's own is one's own to make. One the team shares is a change to what is
-  // everyone's: refused in the words the rest of the CRM uses, before the provider is asked.
+  // everyone's: refused in the words the rest of the Spool uses, before the provider is asked.
   if (owner.shared !== null && (yield* changesNothing)) {
     return yield* refuse(READ_ONLY)
   }
 
   if (owner.shared !== null && !(yield* mayManage(id, p, who, owner.group))) {
-    return yield* refuse(`Only the people who manage ${p.label} for this CRM can connect it`)
+    return yield* refuse(`Only the people who manage ${p.label} for this Spool can connect it`)
   }
 
   return owner
@@ -509,7 +509,7 @@ export const createAuthRequest = Effect.fn('integrations.createAuthRequest')(fun
   const env = yield* config.environment
 
   if (!providerConfigured(id, env)) {
-    return yield* refuse(`${p.label} isn't set up on this CRM yet`)
+    return yield* refuse(`${p.label} isn't set up on this Spool yet`)
   }
 
   const problems = yield* setupProblems
@@ -781,7 +781,7 @@ export type Connection = {
   group: string | null
   /**
    * For a shared connection, the name of whoever connected it, as it was then.
-   * Null for one made before names were kept (the Integrations page looks those up).
+   * Null for one made before names were kept (a front end's integrations page looks those up).
    */
   connectedBy: string | null
 }
@@ -845,7 +845,7 @@ const toConnection = (row: Row, owner: Owner, names?: ReadonlyMap<string, string
   connectedBy: owner.shared ? (row.connectedByName ?? names?.get(row.userId) ?? null) : null,
 })
 
-/** Rows as connections: those of a provider this CRM still offers, each with whose it is. */
+/** Rows as connections: those of a provider this Spool still offers, each with whose it is. */
 const owned = (rows: readonly Row[]) =>
   rows.flatMap((row) => {
     const owner = isProvider(row.provider) ? sharingOf(row) : null
@@ -865,7 +865,7 @@ const namesFor = Effect.fn('integrations.namesFor')(function* (
   }
 
   const team = yield* Users.use((users) => users.team).pipe(
-    Effect.orElseSucceed((): CrmUser[] => []),
+    Effect.orElseSucceed((): StaffUser[] => []),
   )
 
   return new Map(team.map((u) => [u.id, u.name]))
@@ -968,7 +968,7 @@ export const completeAuth = Effect.fn('integrations.completeAuth')(function* (
 
   if (!token.refresh_token && p.refreshToken !== 'optional') {
     return yield* refuse(
-      `${p.label} didn't grant ongoing access. Remove this CRM from your ${p.label} account's connected apps, then connect again.`,
+      `${p.label} didn't grant ongoing access. Remove this Spool from your ${p.label} account's connected apps, then connect again.`,
     )
   }
 
@@ -1279,7 +1279,7 @@ const tokenOnce = Effect.fn('integrations.tokenOnce')(function* (
   const { refreshToken } = current
 
   if (!refreshToken) {
-    return yield* refuse(`Reconnect ${row.account} on the Integrations page`, true)
+    return yield* refuse(`Reconnect ${row.account}`, true)
   }
 
   const inFlight = refreshing.get(row.id)
@@ -1312,7 +1312,7 @@ const tokenOnce = Effect.fn('integrations.tokenOnce')(function* (
         return Effect.fail(error)
       }
 
-      const message = `${label} no longer accepts this connection. Reconnect ${row.account} on the Integrations page.`
+      const message = `${label} no longer accepts this connection. Reconnect ${row.account}.`
 
       // The grant that was turned down may no longer be the row's: then the row is not marked.
       return store
@@ -1365,7 +1365,7 @@ export const getAccessToken = Effect.fn('integrations.getAccessToken')(function*
 ) {
   if (as === null) {
     return yield* refuse(
-      'That account can only be used for someone signed in to the CRM, and nobody was',
+      'That account can only be used for someone signed in to the Spool, and nobody was',
     )
   }
 
@@ -1410,7 +1410,7 @@ export const disconnect = Effect.fn('integrations.disconnect')(function* (
     return yield* refuse(READ_ONLY)
   } else if (!(yield* mayManage(row.provider, p, who, owner.group))) {
     return yield* refuse(
-      `Only the people who manage ${p?.label ?? row.provider} for this CRM can disconnect it`,
+      `Only the people who manage ${p?.label ?? row.provider} for this Spool can disconnect it`,
     )
   }
 
@@ -1460,16 +1460,16 @@ export const disconnect = Effect.fn('integrations.disconnect')(function* (
   return true
 })
 
-// ── The Integrations page ───────────────────────────────────────────────────
+// ── A front end's integrations page ───────────────────────────────────────────────────
 
 /**
- * What the Integrations page shows one person, apart from their mailboxes:
+ * What a front end's integrations page shows one person, apart from their mailboxes:
  * what can be connected, their own connections, and every shared one with
  * whether they may manage it. It is sent to a browser, so it is built field by
  * field here: no token, sealed or not, and nobody else's own connection.
  */
 export const connectionsOverview = Effect.fn('integrations.connectionsOverview')(function* (
-  user: CrmUser,
+  user: StaffUser,
 ) {
   const store = yield* Store
   const env = yield* config.environment
@@ -1512,7 +1512,7 @@ export const connectionsOverview = Effect.fn('integrations.connectionsOverview')
           id,
           label: p.label,
           description: p.description,
-          /** Whoever runs the CRM has set this provider's client id and secret. */
+          /** Whoever runs the Spool has set this provider's client id and secret. */
           available: providerConfigured(id, env),
           mailbox: !!p.mailbox,
           shared: p.shared ?? null,

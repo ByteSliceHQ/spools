@@ -20,4 +20,4 @@ export class CurrentRequest extends Context.Service<
      */
     readonly session: Session | null
   }
->()('crm/CurrentRequest') {}
+>()('spools/CurrentRequest') {}

@@ -4,6 +4,7 @@ import { z } from 'zod'
 import { validateRunTargets } from './actions'
 import { startSequences } from './campaigns'
 import { logEnvironment } from './env'
+import { hasFeature } from './features'
 import { withSecurityHeaders } from './headers'
 import { validateIntegrations } from './integrations'
 import { startMarketing } from './marketing'
@@ -63,7 +64,7 @@ export function bootSpool(): void {
   const problems = validateRunTargets()
 
   if (problems.length > 0) {
-    const message = `crm.config.json has unresolved run targets:\n  ${problems.join('\n  ')}`
+    const message = `spool.config.json has unresolved run targets:\n  ${problems.join('\n  ')}`
 
     if (process.env['NODE_ENV'] === 'production') {
       throw new Error(message)
@@ -72,8 +73,10 @@ export function bootSpool(): void {
     console.error(`[config] ${message}`)
   }
 
-  for (const problem of validateMarketing()) {
-    console.warn(`[marketing] ${problem}`)
+  if (hasFeature('marketing')) {
+    for (const problem of validateMarketing()) {
+      console.warn(`[marketing] ${problem}`)
+    }
   }
 
   for (const problem of validateIntegrations()) {
@@ -81,11 +84,19 @@ export function bootSpool(): void {
   }
 
   // Send sequence emails as they fall due (on a serverless host a cron job does this instead).
-  schedule('sequence', runtime().runPromise(startSequences()))
+  if (hasFeature('sequences')) {
+    schedule('sequence', runtime().runPromise(startSequences()))
+  }
+
   // Read teammates' mailboxes and calendars on a schedule (a no-op until an account grants access).
-  schedule('mailbox sync', runtime().runPromise(startSync()))
+  if (hasFeature('mailbox')) {
+    schedule('mailbox sync', runtime().runPromise(startSync()))
+  }
+
   // Publish scheduled posts as they fall due (a no-op without `marketing.channels` in the config).
-  schedule('marketing', runtime().runPromise(startMarketing()))
+  if (hasFeature('marketing')) {
+    schedule('marketing', runtime().runPromise(startMarketing()))
+  }
 
   // Say when rows are waiting for `spools scopes backfill` (nothing to ask without `scopes`).
   void runtime()

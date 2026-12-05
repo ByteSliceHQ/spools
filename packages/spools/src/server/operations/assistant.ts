@@ -1,7 +1,7 @@
 import { Effect } from 'effect'
 import { z } from 'zod'
 
-import { TITLE_MAX } from '../../crm/assistant'
+import { TITLE_MAX } from '../../core/assistant'
 import { assistantChat } from '../assistant-chat'
 import { type AssistantChat, CHATS_LISTED } from '../runtime/agents'
 import { AgentsError, Invalid, messageOf, NotConfigured } from '../runtime/errors'
@@ -9,11 +9,9 @@ import { policies, withPolicy } from '../runtime/policies'
 import { staff } from './define'
 
 /**
- * Sessions for the in-CRM assistant. The agent engine keeps them
+ * Sessions for the assistant. The agent engine keeps them
  * (runtime/agents.ts), so nothing here touches the database. Each is defined
- * once here (operations/define.ts) and reached by the interface's server
- * functions (src/server/assistant.functions.ts), the HTTP API and the server's
- * own code alike.
+ * once here (operations/define.ts) and reached by the HTTP API and the server's own code alike.
  */
 
 const notConfigured = new NotConfigured({

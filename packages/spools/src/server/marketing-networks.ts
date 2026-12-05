@@ -7,21 +7,21 @@ import type {
   NetworkAccess,
   PostToPublish,
   PublishedPost,
-} from '../crm/extensions'
-import { AD_LABELS, POST_SPECS, type PostSpec } from '../crm/marketing'
+} from '../core/extensions'
+import { AD_LABELS, POST_SPECS, type PostSpec } from '../core/marketing'
 import { findConnections, getAccessToken, providerReady, providers } from './integrations'
 import { NETWORK_PROVIDERS } from './marketing-providers'
 import * as config from './runtime/config'
 import { fromHook, messageOf } from './runtime/errors'
 import { type Json, parseJson } from './runtime/json'
 import { policies, withPolicy } from './runtime/policies'
-import { crmConfig, spool } from './spool'
+import { spoolConfig, spool } from './spool'
 
 /**
- * The networks the Marketing page can reach, and how.
+ * The networks a front end's marketing page can reach, and how.
  *
  * A network is a key (`linkedin`, `meta`) with what the page needs to know of
- * it and, when the CRM can call it itself, the code that does. The built-in
+ * it and, when the Spool can call it itself, the code that does. The built-in
  * ones are here. An app adds its own, or replaces a built-in one, under
  * `marketing` in src/app/extensions.ts. A network with no code of its own is
  * still usable: a channel with `"via": "swirls"` hands the post to a
@@ -495,7 +495,7 @@ export const accessToken = Effect.fn('marketingNetworks.accessToken')(function* 
 
   if ('env' in access) {
     const token = yield* config.variable(access.env)
-    return token ? token : yield* refuse(`Set ${access.env} in the CRM's environment`)
+    return token ? token : yield* refuse(`Set ${access.env} in the Spool's environment`)
   }
 
   const label = labelOf(access.integration)
@@ -508,7 +508,7 @@ export const accessToken = Effect.fn('marketingNetworks.accessToken')(function* 
   const connection = usable.find((c) => c.userId === prefer) ?? usable[0]
 
   if (!connection) {
-    return yield* refuse(`Connect ${label} on the Integrations page first`)
+    return yield* refuse(`Connect ${label} first`)
   }
 
   return yield* getAccessToken(connection.id).pipe(
@@ -527,7 +527,7 @@ export const accessProblem = Effect.fn('marketingNetworks.accessProblem')(functi
   if ('env' in access) {
     return (yield* config.variable(access.env))
       ? null
-      : `Set ${access.env} in the CRM's environment`
+      : `Set ${access.env} in the Spool's environment`
   }
 
   const label = labelOf(access.integration)
@@ -542,18 +542,16 @@ export const accessProblem = Effect.fn('marketingNetworks.accessProblem')(functi
 
   const connections = yield* findConnections({ provider: access.integration })
 
-  return connections.some((c) => c.status === 'connected')
-    ? null
-    : `Connect ${label} on the Integrations page`
+  return connections.some((c) => c.status === 'connected') ? null : `Connect ${label}`
 })
 
 /**
- * Channels and ad accounts the config says the CRM reaches itself, for a
+ * Channels and ad accounts the config says the Spool reaches itself, for a
  * network nothing here has code for. For start-up. One that goes through the
  * agent engine is not checked: only the engine knows which workflows it has.
  */
 export function validateMarketing(): string[] {
-  const marketing = crmConfig().marketing
+  const marketing = spoolConfig().marketing
 
   if (!marketing) {
     return []

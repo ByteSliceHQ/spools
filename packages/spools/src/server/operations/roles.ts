@@ -5,10 +5,9 @@ import { Users } from '../users'
 import { nothing, staff } from './define'
 
 /**
- * The Team page: who holds which role. Both operations are refused for anyone
+ * A front end's team page: who holds which role. Both operations are refused for anyone
  * `access.admins` doesn't name, here on the server, whatever a page shows.
- * Each is defined once here (operations/define.ts) and reached by the
- * interface's server functions (src/server/roles.functions.ts), the HTTP API
+ * Each is defined once here (operations/define.ts) and reached by the HTTP API
  * and the server's own code alike.
  */
 

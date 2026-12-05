@@ -7,10 +7,10 @@ import {
   ME,
   type Sort,
   todayIn,
-} from '../../src/crm/filters'
+} from '../../src/core/filters'
 import { compileFilters } from '../../src/server/filter-query'
 import * as records from '../../src/server/records'
-import { crmConfig, objectTable } from '../../src/server/spool'
+import { spoolConfig, objectTable } from '../../src/server/spool'
 import { and, contains } from '../../src/server/store/query'
 import { SavedView, Task } from '../../src/server/store/tables'
 import { runTool } from '../../src/server/tools'
@@ -607,7 +607,7 @@ exampleTest(
     const shared = await go(
       views.createView(
         'deals',
-        { label: `Big ${tag}`, type: 'table', copyFrom: 'all', settings: { filters, sort } },
+        { label: `Big ${tag}`, copyFrom: 'all', settings: { filters, sort } },
         userA,
       ),
     )
@@ -615,7 +615,7 @@ exampleTest(
     const mine = await go(
       views.createView(
         'deals',
-        { label: `Mine ${tag}`, type: 'table', settings: { filters }, private: true },
+        { label: `Mine ${tag}`, settings: { filters }, private: true },
         userA,
       ),
     )
@@ -834,7 +834,7 @@ exampleTest(
       expect(await on('2026-03-09', 'UTC')).toBe(0)
       expect(await on('2026-03-10', 'Asia/Tokyo')).toBe(1)
       // Without a zone given, the config's is used (UTC in the example app).
-      expect(crmConfig().app.timezone).toBe('UTC')
+      expect(spoolConfig().app.timezone).toBe('UTC')
 
       const byDefault = compileFilters('deals', [
         [
@@ -869,7 +869,7 @@ exampleTest(
     }
 
     try {
-      const obj = crmConfig().objects.contacts
+      const obj = spoolConfig().objects.contacts
 
       if (!obj) {
         throw new Error('no contacts object')
@@ -905,11 +905,9 @@ exampleTest(
 )
 
 exampleTest('a private view can be deleted only by its maker', async () => {
-  const mine = await go(
-    views.createView('deals', { label: `Secret ${tag}`, type: 'table', private: true }, userA),
-  )
+  const mine = await go(views.createView('deals', { label: `Secret ${tag}`, private: true }, userA))
 
-  const shared = await go(views.createView('deals', { label: `Open ${tag}`, type: 'table' }, userA))
+  const shared = await go(views.createView('deals', { label: `Open ${tag}` }, userA))
   await expect(go(views.deleteView('deals', mine, userB))).rejects.toThrow('View not found')
   expect((await go(views.resolveViews('deals', userA))).some((v) => v.id === mine)).toBe(true)
   // A shared view is anyone's to delete, as it is anyone's to change.
@@ -925,7 +923,6 @@ exampleTest('a view saved before filters had operators is read as it was meant',
     objectKey: 'deals',
     key: null,
     label: `Old ${tag}`,
-    type: 'table',
     settings: JSON.stringify({
       columns: ['title', 'value', 'nope'],
       sort: { field: 'value', dir: 'desc' },
@@ -940,7 +937,6 @@ exampleTest('a view saved before filters had operators is read as it was meant',
     objectKey: 'deals',
     key: null,
     label: `Gone ${tag}`,
-    type: 'table',
     settings: JSON.stringify({ columns: ['title'], filters: { stage: 'retired' } }),
     createdBy: userA,
   })
@@ -948,10 +944,11 @@ exampleTest('a view saved before filters had operators is read as it was meant',
   const resolved = await go(views.resolveViews('deals', userA))
   const view = resolved.find((v) => v.id === old.id)
 
-  expect(view?.settings).toMatchObject({
-    columns: ['title', 'value'],
+  // What a view no longer holds (its columns, card fields and stored calculations) is left behind.
+  expect(view?.settings).toEqual({
     sort: [{ field: 'value', dir: 'desc' }],
     filters: [[{ field: 'stage', op: 'in', value: ['won'] }]],
+    private: undefined,
   })
 
   const scoped = (filters: Filters): Filters =>
@@ -980,7 +977,7 @@ exampleTest(
     const id2 = await go(
       views.createView(
         'deals',
-        { label: `Addr ${tag}`, type: 'table', settings: { filters: saved, sort } },
+        { label: `Addr ${tag}`, settings: { filters: saved, sort } },
         userA,
       ),
     )

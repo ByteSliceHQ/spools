@@ -8,17 +8,17 @@ import type { Tokens } from './tokens'
 
 /**
  * Who signs people in. An auth provider (Clerk, the app's own sign-in, the
- * development stand-in) is an adapter with three parts:
+ * development stand-in) is an adapter with two parts:
  *
  * - the request half: middleware and `session`, which run in the request's own
  *   async context, before any Effect (runtime/boundary.ts);
  * - the directory: `Auth`, an Effect service that reads people and, when the
  *   provider keeps them, access tokens for the accounts they sign in with;
- * - the browser half: the sign-in page, the account button, signing out
- *   (src/crm/ui/auth.tsx). It is passed to the app separately, so the server
- *   half never reaches the browser.
  *
- * Who may use the CRM is not the provider's decision: it is the config's access
+ * The sign-in page, the account button and signing out are the front end's own,
+ * made with the provider's kit for its framework.
+ *
+ * Who may use the Spool is not the provider's decision: it is the config's access
  * list, checked in src/server/users.ts against the verified email given here.
  */
 
@@ -30,7 +30,7 @@ export type SignInAccount = {
   scopes: string[]
 }
 
-/** A person, as the CRM reads them from the auth provider. */
+/** A person, as the Spool reads them from the auth provider. */
 export type AuthUser = {
   id: string
   name: string | null
@@ -133,7 +133,7 @@ export type AuthAdapter = Adapter<Auth> & {
   /**
    * Who holds which role, for a provider that keeps roles (Clerk). Used in a
    * Spool with `roles` in its config, unless the app has a resolver of its own
-   * (`roles` in src/app/extensions.ts). Without either, the Team page keeps them.
+   * (`roles` in src/app/extensions.ts). Without either, the Spool keeps them (`roles.assign`).
    */
   readonly roles?: Layer.Layer<Roles>
   /**

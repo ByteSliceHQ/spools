@@ -8,7 +8,7 @@ import { Effect, Exit, Layer } from 'effect'
 
 import { pglite } from '../../src/adapters/database/pglite/server'
 import { connection } from '../../src/adapters/database/postgres/server'
-import { crmConfigSchema } from '../../src/crm/config-schema'
+import { spoolConfigSchema } from '../../src/core/config-schema'
 import { httpLayer } from '../../src/server/runtime/http'
 import { objectTables } from '../../src/server/store/objects'
 import {
@@ -28,7 +28,7 @@ import { allTables, schemaSql } from '../../src/server/store/schema-sql'
 import { placeholders, relatedOrderText, selectSql, updateSql } from '../../src/server/store/sql'
 import { type Backend, makeStore, Store, type StoreShape } from '../../src/server/store/store'
 import { createdAt, defineTable, id, optional, text, updatedAt } from '../../src/server/store/table'
-import { GuideProgress, Integration, Note, SequenceRun, Task } from '../../src/server/store/tables'
+import { Integration, Note, SequenceRun, Task, TeamRole } from '../../src/server/store/tables'
 import { testRuntime } from '../../src/testing/run'
 import example from '../fixtures/example.config.json' with { type: 'json' }
 
@@ -36,7 +36,7 @@ import example from '../fixtures/example.config.json' with { type: 'json' }
 // every adapter through the same server code (TEST_STORE); these are the parts
 // that are easiest to get wrong in a new one.
 
-const config = crmConfigSchema.parse(example)
+const config = spoolConfigSchema.parse(example)
 const tables = objectTables(config)
 
 const object = (key: string) => {
@@ -138,9 +138,9 @@ describe('a store', () => {
   })
 
   test('breaking a uniqueness rule is a DatabaseError', async () => {
-    const row = { userId: 'u', guideId: 'g', outcome: 'finished' }
-    await use((s) => s.insert(GuideProgress, row))
-    const error = await use((s) => Effect.flip(s.insert(GuideProgress, row)))
+    const row = { email: 'u@example.com', role: 'manager' }
+    await use((s) => s.insert(TeamRole, row))
+    const error = await use((s) => Effect.flip(s.insert(TeamRole, row)))
     expect(error._tag).toBe('DatabaseError')
     expect(error.message).toContain('duplicate key')
   })
@@ -480,7 +480,7 @@ describe('a transaction', () => {
 
   test('a statement the database refuses undoes what came before it', async () => {
     const first = await use((s) =>
-      s.insert(GuideProgress, { userId: 'u-tx', guideId: 'g', outcome: 'done' }),
+      s.insert(TeamRole, { email: 'u-tx@example.com', role: 'manager' }),
     )
 
     const exit = await rt.runPromiseExit(
@@ -488,13 +488,9 @@ describe('a transaction', () => {
         s.transaction(
           Effect.gen(function* () {
             yield* s.insert(Note, { title: 'Before the refusal', body: '' })
-            // One row for a person and a guide: a second is refused.
+            // One row for a person and a role: a second is refused.
 
-            yield* s.insert(GuideProgress, {
-              userId: first.userId,
-              guideId: first.guideId,
-              outcome: 'done',
-            })
+            yield* s.insert(TeamRole, { email: first.email, role: first.role })
           }),
         ),
       ),
@@ -664,7 +660,7 @@ describe('the schema a store makes for itself', () => {
       throw new Error('The example config has no companies')
     }
 
-    const grown = crmConfigSchema.parse({
+    const grown = spoolConfigSchema.parse({
       ...example,
       objects: {
         ...example.objects,
@@ -715,6 +711,43 @@ describe('a data directory made by an earlier version', () => {
 
     return rows.map((row) => row.indexname)
   }
+
+  test('keeps a column its table no longer describes, and stops requiring it', async () => {
+    const db = await PGlite.create()
+
+    try {
+      // A table from before an update that took `type` away: required, with no default.
+      await db.exec(
+        `CREATE TABLE "public"."saved_views" (id text PRIMARY KEY, type text NOT NULL, kept text NOT NULL DEFAULT 'x')`,
+      )
+
+      await db.exec(`INSERT INTO saved_views (id, type) VALUES ('old', 'board')`)
+
+      const SavedView = allTables(config).find((table) => table.name === 'saved_views')
+
+      for (const statement of schemaSql(SavedView ? [SavedView] : [])) {
+        await db.exec(statement)
+      }
+
+      const { rows: columns } = await db.query<{ name: string; required: boolean }>(
+        `SELECT attname AS name, attnotnull AS required FROM pg_attribute
+         WHERE attrelid = '"public"."saved_views"'::regclass AND attname IN ('type', 'kept', 'id') ORDER BY attname`,
+      )
+
+      // The primary key and a column with a default are left as they were.
+      expect(columns).toEqual([
+        { name: 'id', required: true },
+        { name: 'kept', required: true },
+        { name: 'type', required: false },
+      ])
+
+      // What it held is still there.
+      const { rows } = await db.query<{ type: string }>(`SELECT type FROM saved_views`)
+      expect(rows).toEqual([{ type: 'board' }])
+    } finally {
+      await db.close()
+    }
+  })
 
   test('loses the indexes its tables no longer declare, and nothing else', async () => {
     const dataDir = mkdtempSync(join(tmpdir(), 'spools-pglite-'))

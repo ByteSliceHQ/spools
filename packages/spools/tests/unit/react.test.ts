@@ -5,10 +5,10 @@ import { act, createElement } from 'react'
 import type { Root } from 'react-dom/client'
 
 import { createClient } from '../../src/client'
-import { toPublicConfig } from '../../src/crm/config'
-import { crmConfigSchema } from '../../src/crm/config-schema'
-import type { ListAddress } from '../../src/crm/list-state'
-import type { SentValues } from '../../src/crm/record-state'
+import { toPublicConfig } from '../../src/core/config'
+import { spoolConfigSchema } from '../../src/core/config-schema'
+import type { ListAddress } from '../../src/core/list-state'
+import type { SentValues } from '../../src/core/record-state'
 import { useListState, useRecordForm, useRelationSearch } from '../../src/react'
 import example from '../fixtures/example.config.json' with { type: 'json' }
 
@@ -16,7 +16,7 @@ import example from '../fixtures/example.config.json' with { type: 'json' }
 // React. They are drawn here by React's own browser renderer in a stand-in
 // document, which is put up for this file and taken down after it.
 
-const config = toPublicConfig(crmConfigSchema.parse(example))
+const config = toPublicConfig(spoolConfigSchema.parse(example))
 const deals = config.objects['deals']
 
 if (!deals) {

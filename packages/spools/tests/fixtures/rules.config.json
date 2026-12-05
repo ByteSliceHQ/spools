@@ -1,6 +1,8 @@
 {
   "version": 1,
-  "app": { "name": "Rules Test" },
+  "app": {
+    "name": "Rules Test"
+  },
   "access": {
     "allowedDomains": ["example.com"],
     "admins": ["boss@example.com"]
@@ -11,15 +13,35 @@
       "labelPlural": "Jobs",
       "titleField": "name",
       "fields": {
-        "name": { "type": "text", "required": true, "searchable": true },
-        "jobNumber": { "type": "text", "immutable": true },
+        "name": {
+          "type": "text",
+          "required": true,
+          "searchable": true
+        },
+        "jobNumber": {
+          "type": "text",
+          "immutable": true
+        },
         "status": {
           "type": "select",
           "default": "open",
-          "options": [{ "value": "open" }, { "value": "closed" }]
+          "options": [
+            {
+              "value": "open"
+            },
+            {
+              "value": "closed"
+            }
+          ]
         },
-        "messageCount": { "type": "number", "readonly": true },
-        "notes": { "type": "longtext", "untrusted": true }
+        "messageCount": {
+          "type": "number",
+          "readonly": true
+        },
+        "notes": {
+          "type": "longtext",
+          "untrusted": true
+        }
       },
       "unique": [
         {
@@ -28,54 +50,118 @@
           "message": "That job number is already in use."
         }
       ],
-      "views": [{ "id": "all", "label": "All jobs", "type": "table", "columns": ["name"] }]
+      "views": [
+        {
+          "id": "all",
+          "label": "All jobs"
+        }
+      ]
     },
     "visits": {
       "label": "Visit",
       "labelPlural": "Visits",
       "titleField": "member",
       "fields": {
-        "member": { "type": "text", "required": true },
-        "job": { "type": "relation", "to": "jobs" },
-        "checkedOutAt": { "type": "datetime" },
-        "hours": { "type": "number", "audit": { "note": "timeNote" } },
-        "timeNote": { "type": "longtext", "readonly": true },
-        "crew": { "type": "relations", "to": "crews", "immutable": true }
+        "member": {
+          "type": "text",
+          "required": true
+        },
+        "job": {
+          "type": "relation",
+          "to": "jobs"
+        },
+        "checkedOutAt": {
+          "type": "datetime"
+        },
+        "hours": {
+          "type": "number",
+          "audit": {
+            "note": "timeNote"
+          }
+        },
+        "timeNote": {
+          "type": "longtext",
+          "readonly": true
+        },
+        "crew": {
+          "type": "relations",
+          "to": "crews",
+          "immutable": true
+        }
       },
       "unique": [
         {
           "name": "oneOpenVisit",
           "fields": ["member", "job"],
-          "where": { "field": "checkedOutAt", "empty": true }
+          "where": {
+            "field": "checkedOutAt",
+            "empty": true
+          }
         }
       ],
-      "signals": { "also": ["job"] },
-      "views": [{ "id": "all", "label": "All visits", "type": "table", "columns": ["member"] }]
+      "signals": {
+        "also": ["job"]
+      },
+      "views": [
+        {
+          "id": "all",
+          "label": "All visits"
+        }
+      ]
     },
     "closeouts": {
       "label": "Closeout",
       "labelPlural": "Closeouts",
       "titleField": "title",
       "fields": {
-        "title": { "type": "text", "required": true },
-        "job": { "type": "relation", "to": "jobs" },
+        "title": {
+          "type": "text",
+          "required": true
+        },
+        "job": {
+          "type": "relation",
+          "to": "jobs"
+        },
         "status": {
           "type": "select",
           "default": "draft",
-          "options": [{ "value": "draft" }, { "value": "submitted" }]
+          "options": [
+            {
+              "value": "draft"
+            },
+            {
+              "value": "submitted"
+            }
+          ]
         },
-        "reviewed": { "type": "boolean" }
+        "reviewed": {
+          "type": "boolean"
+        }
       },
       "unique": [
         {
           "name": "oneSubmittedCloseout",
           "fields": ["job"],
-          "where": { "field": "status", "equals": "submitted" },
+          "where": {
+            "field": "status",
+            "equals": "submitted"
+          },
           "message": "This job already has a submitted closeout."
         }
       ],
-      "lock": { "when": { "field": "status", "equals": "submitted" }, "except": ["reviewed"] },
-      "views": [{ "id": "all", "label": "All closeouts", "type": "table", "columns": ["title"] }]
+      "lock": {
+        "when": {
+          "field": "status",
+          "equals": "submitted"
+        },
+        "except": ["reviewed"]
+      },
+      "views": [
+        {
+          "id": "all",
+          "label": "All closeouts"
+        }
+      ]
     },
     "messages": {
       "label": "Message",
@@ -83,42 +169,95 @@
       "titleField": "body",
       "appendOnly": true,
       "fields": {
-        "body": { "type": "text", "required": true, "untrusted": true },
-        "job": { "type": "relation", "to": "jobs" },
-        "source": { "type": "relation", "to": "ledger" },
-        "entries": { "type": "relations", "to": "ledger" }
+        "body": {
+          "type": "text",
+          "required": true,
+          "untrusted": true
+        },
+        "job": {
+          "type": "relation",
+          "to": "jobs"
+        },
+        "source": {
+          "type": "relation",
+          "to": "ledger"
+        },
+        "entries": {
+          "type": "relations",
+          "to": "ledger"
+        }
       },
-      "views": [{ "id": "all", "label": "All messages", "type": "table", "columns": ["body"] }]
+      "views": [
+        {
+          "id": "all",
+          "label": "All messages"
+        }
+      ]
     },
     "crews": {
       "label": "Crew",
       "labelPlural": "Crews",
       "titleField": "name",
-      "fields": { "name": { "type": "text", "required": true, "searchable": true } },
-      "views": [{ "id": "all", "label": "All crews", "type": "table", "columns": ["name"] }]
+      "fields": {
+        "name": {
+          "type": "text",
+          "required": true,
+          "searchable": true
+        }
+      },
+      "views": [
+        {
+          "id": "all",
+          "label": "All crews"
+        }
+      ]
     },
     "ledger": {
       "label": "Ledger entry",
       "labelPlural": "Ledger",
       "titleField": "path",
       "fields": {
-        "path": { "type": "text", "required": true, "searchable": true },
-        "job": { "type": "relation", "to": "jobs" }
+        "path": {
+          "type": "text",
+          "required": true,
+          "searchable": true
+        },
+        "job": {
+          "type": "relation",
+          "to": "jobs"
+        }
       },
-      "views": [{ "id": "all", "label": "Ledger", "type": "table", "columns": ["path"] }]
+      "views": [
+        {
+          "id": "all",
+          "label": "Ledger"
+        }
+      ]
     }
   },
   "roles": {
-    "office": { "label": "Office" },
+    "office": {
+      "label": "Office"
+    },
     "designer": {
       "label": "Designer",
-      "access": { "deny": ["ledger"], "readOnly": ["jobs", "visits"] }
+      "access": {
+        "deny": ["ledger"],
+        "readOnly": ["jobs", "visits"]
+      }
     },
     "viewer": {
       "label": "Look only",
-      "access": { "deny": ["ledger"], "readOnly": true }
+      "access": {
+        "deny": ["ledger"],
+        "readOnly": true
+      }
     }
   },
-  "assistant": { "deny": ["ledger"] },
-  "live": { "seconds": 20 }
+  "assistant": {
+    "deny": ["ledger"]
+  },
+  "live": {
+    "seconds": 20
+  }
 }

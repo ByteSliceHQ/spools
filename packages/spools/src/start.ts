@@ -20,8 +20,8 @@ declare module './server/runtime/auth' {
  * A Spool's binding to TanStack Start: the request middleware every Spool on it
  * needs, for `createStart` in the app's src/start.ts, and how the boundary
  * reaches the request a server function is serving (server/runtime/host.ts).
- * Besides the server functions themselves (server/*.functions.ts), this is the
- * only file on the server's side that imports TanStack Start.
+ * With start-client.ts, this is the only file on the server's side that imports
+ * TanStack Start.
  */
 
 // This file is loaded in the browser too (src/start.ts is), so the server's half

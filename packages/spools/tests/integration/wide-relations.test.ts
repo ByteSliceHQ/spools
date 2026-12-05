@@ -3,7 +3,7 @@ import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
 import { devAuth } from '../../src/adapters/auth/dev/server'
 import * as records from '../../src/server/records'
 import { disposeRuntime } from '../../src/server/runtime/app'
-import { defineSpool, type Spool, spool } from '../../src/server/spool'
+import { restoreSpool, spool, type Spool } from '../../src/server/spool'
 import { installStandIns, run } from '../../src/testing/run'
 import crm from '../fixtures/wide.config.json' with { type: 'json' }
 import { type FixtureStore, OPENING, openFixtureStore } from '../support/fixture-store'
@@ -18,12 +18,12 @@ let opened: FixtureStore
 
 beforeAll(async () => {
   before = spool()
-  opened = await openFixtureStore('wide', { crm, auth: devAuth() })
+  opened = await openFixtureStore('wide', { config: crm, auth: devAuth() })
   await installStandIns({})
 }, OPENING)
 
 afterAll(async () => {
-  defineSpool({ ...before, crm: before.config })
+  restoreSpool(before)
   await disposeRuntime()
   await opened.close()
 })

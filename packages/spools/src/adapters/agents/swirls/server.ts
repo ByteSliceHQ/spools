@@ -232,7 +232,7 @@ const layer = (assistant: NonNullable<SwirlsOptions['assistant']>) =>
   })
 
 export const swirls = ({
-  assistant = { agentName: 'crm_assistant', channel: 'crm_web' },
+  assistant = { agentName: 'spool_assistant', channel: 'spool_web' },
 }: SwirlsOptions = {}): AgentsAdapter => ({
   id: 'swirls',
   label: 'Swirls',

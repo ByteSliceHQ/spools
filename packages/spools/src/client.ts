@@ -9,10 +9,10 @@ import type { Operations } from './server/operations'
  * name, what each takes and what each answers, from the server's own
  * definitions, and imports none of the server: the types are all that cross.
  *
- *   const crm = createClient({ baseUrl: 'https://crm.example.com/api/v1' })
- *   const { record } = await crm.call('records.get', { objectKey: 'contacts', id })
+ *   const spool = createClient({ baseUrl: 'https://api.example.com/api/v1' })
+ *   const { record } = await spool.call('records.get', { objectKey: 'contacts', id })
  *
- * On the CRM's own site the browser's session cookie says who is asking. From
+ * On the Spool's own site the browser's session cookie says who is asking. From
  * anywhere else, give `token`: the sign-in token of whoever is using your
  * front end, which the server takes only from the front ends it names.
  */
@@ -64,12 +64,12 @@ export type Related<R> = Partial<R> & { id: string }
 export type LinksChange = { add?: string[]; remove?: string[] }
 
 /**
- * The objects of one CRM, by key: each one's record and the values a write
- * takes. `spools gen` writes it from the config as `Crm` (src/crm.types.ts).
+ * The objects of one Spool, by key: each one's record and the values a write
+ * takes. `spools gen` writes it from the config as `SpoolObjects` (src/spool.types.ts).
  */
 export type Objects = Record<string, { record: RecordBase; values: Values }>
 
-/** Any CRM's objects, for a client not told which: records are loosely typed. */
+/** Any Spool's objects, for a client not told which: records are loosely typed. */
 export type AnyObjects = Record<string, { record: RecordBase & Values; values: Values }>
 
 /** A record in a list: the fields the list asked for, which is rarely all of them. */
@@ -89,9 +89,9 @@ export class SpoolsError extends Error {
 }
 
 export type ClientOptions = {
-  /** Where the API is mounted, with its base path: `https://crm.example.com/api/v1`. */
+  /** Where the API is mounted, with its base path: `https://api.example.com/api/v1`. */
   readonly baseUrl: string
-  /** The sign-in token of whoever is asking, for a front end on another site than the CRM's. */
+  /** The sign-in token of whoever is asking, for a front end on another site than the Spool's. */
   readonly token?: () => string | null | Promise<string | null>
   /** The record scope to work in, in a Spool that has them: a scope's key, or `*` for all of theirs. */
   readonly scope?: () => string | null
@@ -106,13 +106,20 @@ export type CallOptions = {
   readonly idempotencyKey?: string
 }
 
+/**
+ * A client's mark of the objects it was made for, in types only, so that what
+ * is made from a client (src/query.ts) knows each object's fields without being
+ * told again. Nothing is kept under it.
+ */
+export type MadeFor<C extends Objects> = { readonly '~objects'?: C }
+
 /** The two shapes the API answers in (src/server/http.ts). */
 const refusalShape = z.object({ error: z.object({ code: z.string(), message: z.string() }) })
 const answerShape = z.object({ data: z.any() })
 
 /**
- * A client for the HTTP API at `baseUrl`. Given the app's generated `Crm`
- * (`createClient<Crm>(...)`), `records(key)` knows each object's fields.
+ * A client for the HTTP API at `baseUrl`. Given the app's generated `SpoolObjects`
+ * (`createClient<SpoolObjects>(...)`), `records(key)` knows each object's fields.
  */
 export const createClient = <C extends Objects = AnyObjects>(options: ClientOptions) => {
   const base = options.baseUrl.replace(/\/+$/, '')
@@ -148,7 +155,7 @@ export const createClient = <C extends Objects = AnyObjects>(options: ClientOpti
       method: 'POST',
       headers,
       body: input === undefined ? null : JSON.stringify(input),
-      // The session cookie goes to the CRM's own site and nowhere else.
+      // The session cookie goes to the Spool's own site and nowhere else.
       credentials: 'same-origin',
       signal: more?.signal ?? null,
     })
@@ -219,7 +226,9 @@ export const createClient = <C extends Objects = AnyObjects>(options: ClientOpti
     delete: (id: string, more?: CallOptions) => call('records.delete', { objectKey, id }, more),
   })
 
-  return { ask, call, records }
+  const madeFor: MadeFor<C> = {}
+
+  return { ...madeFor, ask, call, records }
 }
 
 /** What `records.get` answers, with the record as its object's type. */

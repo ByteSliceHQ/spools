@@ -1,6 +1,6 @@
 import { Predicate } from 'effect'
 
-import type { CrmConfig } from '../../crm/config-schema'
+import type { SpoolConfig } from '../../core/config-schema'
 import { linkTables, objectTables } from './objects'
 import { searchDocument } from './sql'
 import {
@@ -12,7 +12,7 @@ import {
   type Kind,
   type UniqueWhere,
 } from './table'
-import { systemTables } from './tables'
+import { systemTables, systemTablesWith } from './tables'
 
 /**
  * The SQL that makes a database hold a Spool's tables. It adds the tables,
@@ -77,7 +77,7 @@ const literal = (value: string | number | boolean): string =>
 
 /**
  * Conditions on columns as the SQL of a partial index's `WHERE`, the same text
- * for PGlite (here) and Prisma (src/crm/codegen.ts). Null when there are none.
+ * for PGlite (here) and Prisma (src/core/codegen.ts). Null when there are none.
  */
 /** One condition's SQL. An existing rule's text never changes: its index's name is a hash of it. */
 function columnConditionSql(c: ColumnCondition): string {
@@ -158,8 +158,35 @@ function createTable(table: AnyTable): string[] {
       ([key, c]) =>
         `ALTER TABLE ${tableRef(table)} ADD COLUMN IF NOT EXISTS ${ident(columnName(key))} ${TYPE[c.kind]}${defaultOf(c)}`,
     ),
+    ...retireColumns(table),
     // As in production: nothing but the app's own (privileged) role may read the table.
     `ALTER TABLE ${tableRef(table)} ENABLE ROW LEVEL SECURITY`,
+  ]
+}
+
+/**
+ * A column the table no longer describes is kept, with what it holds, and no
+ * longer has to be filled: a required one with no default would otherwise
+ * refuse every new row, since nothing writes it any more. So an update that
+ * takes a column away (a field removed from the config, a column of a system
+ * table) leaves a database made before it working.
+ *
+ * A database migrated with Prisma never runs this: its migrations drop the column.
+ */
+function retireColumns(table: AnyTable): string[] {
+  const declared = Object.keys(table.columns).map((key) => quoted(columnName(key)))
+
+  return [
+    `DO $$ DECLARE stale record; BEGIN
+  FOR stale IN
+    SELECT a.attname AS name FROM pg_attribute a
+    WHERE a.attrelid = ${quoted(tableRef(table))}::regclass
+      AND a.attnum > 0 AND NOT a.attisdropped AND a.attnotnull AND NOT a.atthasdef
+      AND a.attname <> ALL (ARRAY[${declared.join(', ')}]::text[])
+  LOOP
+    EXECUTE format('ALTER TABLE ${tableRef(table).replace(/'/g, "''")} ALTER COLUMN %I DROP NOT NULL', stale.name);
+  END LOOP;
+END $$`,
   ]
 }
 
@@ -183,7 +210,7 @@ function indexesOf(table: AnyTable): { name: string; create: string }[] {
     ...table.unique.map((keys) =>
       index(named(table.name, names(keys), 'key'), 'UNIQUE INDEX', `(${list(keys)})`),
     ),
-    // The config's uniqueness rules, each partial when it picks out some rows (src/crm/rules.ts).
+    // The config's uniqueness rules, each partial when it picks out some rows (src/core/rules.ts).
     // A rule the rows already break can't have its index yet: the server still starts, says so,
     // and the data layer keeps the rule for new writes. `spools rules` lists the rows in the way.
     ...(table.uniqueWhere ?? []).map((rule) => {
@@ -276,13 +303,21 @@ export function schemaSql(tables: readonly AnyTable[]): string[] {
   ]
 }
 
-/** Every table a Spool with this config has, and any its adapters keep. */
+/**
+ * Every table a Spool with this config has, and any its adapters and modules keep. A built-in
+ * feature's tables are written where the system tables are, in their order, so listing a
+ * feature's module moves nothing else in the schema.
+ */
 export const allTables = (
-  cfg: CrmConfig,
-  adapters: readonly { tables?: readonly AnyTable[] }[] = [],
-): AnyTable[] => [
-  ...Object.values(objectTables(cfg)),
-  ...linkTables(cfg).map((link) => link.table),
-  ...systemTables,
-  ...adapters.flatMap((a) => a.tables ?? []),
-]
+  cfg: SpoolConfig,
+  keepers: readonly { tables?: readonly AnyTable[] }[] = [],
+): AnyTable[] => {
+  const kept = keepers.flatMap((keeper) => keeper.tables ?? [])
+
+  return [
+    ...Object.values(objectTables(cfg)),
+    ...linkTables(cfg).map((link) => link.table),
+    ...systemTablesWith(kept),
+    ...kept.filter((table) => !systemTables.includes(table)),
+  ]
+}

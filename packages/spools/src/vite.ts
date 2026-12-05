@@ -26,7 +26,7 @@ export type VercelOptions = {
  * Packages the app for Vercel as a Bun function in `.vercel/output`, which is what
  * Vercel's TanStack Start preset expects. It does nothing unless `VERCEL` is set, as it
  * is in every Vercel build, so every other build stays the plain `dist/` server that
- * `server.prod.ts` and the Dockerfile run.
+ * the app runs itself.
  *
  * Needs `nitro` installed in the app. Put it after `tanstackStart()`.
  */

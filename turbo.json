@@ -4,7 +4,7 @@
   "globalDependencies": [
     "tsconfig.base.json",
     "bunfig.toml",
-    "apps/starter/crm.config.json",
+    "apps/starter/spool.config.json",
     "apps/starter/prisma/schema.json",
     "packages/spools/tests/fixtures/scoped.config.json",
     "packages/spools/tests/fixtures/scoped/prisma/schema.json"
@@ -23,10 +23,7 @@
     "SERVERLESS",
     "VERCEL",
     "DEV_AUTH_EMAIL",
-    "DEV_AUTH_SIGNED_OUT",
-    "DEV_ALLOWED_HOSTS",
-    "CRM_GUIDES",
-    "E2E_ASSISTANT"
+    "DEV_AUTH_SIGNED_OUT"
   ],
   "tasks": {
     "build": {

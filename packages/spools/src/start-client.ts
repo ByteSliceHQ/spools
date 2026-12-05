@@ -17,8 +17,8 @@ import { httpApi } from './server/http'
  *
  * Either way it is the HTTP API that answers, with the checks it always makes.
  *
- *   export const crm = startClient<Crm>()
- *   export const queries = createQueries(crm, { queryClient })
+ *   export const spool = startClient<SpoolObjects>()
+ *   export const queries = createQueries(spool, { queryClient })
  */
 
 // This file is loaded in the browser too, so the server's half is said in a way
@@ -61,7 +61,7 @@ export type StartClientOptions = {
   readonly scope?: () => string | null
 }
 
-/** A client for the Spool in this TanStack Start app. Give it the app's generated `Crm` for typed records. */
+/** A client for the Spool in this TanStack Start app. Give it the app's generated `SpoolObjects` for typed records. */
 export const startClient = <C extends Objects = AnyObjects>(options: StartClientOptions = {}) => {
   const basePath = (options.basePath ?? '/api/v1').replace(/\/+$/, '')
 

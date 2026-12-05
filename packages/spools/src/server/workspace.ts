@@ -8,27 +8,28 @@ import {
   logSummary,
   type PersonActivity,
   summariseActivity,
-} from '../crm/activity'
-import { addDays, type Condition, type Filters, type Sort, todayIn } from '../crm/filters'
+} from '../core/activity'
+import { addDays, type Condition, type Filters, type Sort, todayIn } from '../core/filters'
 import {
   OPEN_PIPELINE_LIMIT,
   ownerFields,
   summariseByOwner,
   summariseOpen,
   WIN_RATE_DAYS,
-} from '../crm/home'
-import { LINKS_EXPORT, LINKS_SEPARATOR } from '../crm/links'
-import { hasProbabilities, weighted } from '../crm/options'
-import { roleHome } from '../crm/roles'
-import { fieldPath } from '../crm/sequences'
+} from '../core/home'
+import { LINKS_EXPORT, LINKS_SEPARATOR } from '../core/links'
+import { hasProbabilities, weighted } from '../core/options'
+import { roleHome } from '../core/roles'
+import { fieldPath } from '../core/sequences'
 import { textToHtml } from './email'
+import { hasFeature } from './features'
 import { sendFromMailbox } from './mailbox'
 import { canSee, editsNothing, mustEdit, mustSee, outsideHidden, seen } from './object-access'
 import {
   type ActivityInput,
   addActivity,
   countMatching,
-  type CrmValue,
+  type SpoolValue,
   emailSummary,
   getRecord,
   listRecords,
@@ -48,15 +49,15 @@ import {
 } from './runtime/errors'
 import { mustWrite } from './scopes'
 import { touchHanging } from './signals'
-import { crmConfig, getObject } from './spool'
+import { spoolConfig, getObject } from './spool'
 import { and, asc, desc, gte, isNull, lt, oneOf, or } from './store/query'
 import { Store } from './store/store'
 import { Activity, Favorite, Note, Task } from './store/tables'
-import type { CrmUser } from './users'
+import type { StaffUser } from './users'
 
 /**
  * Workspace features that sit beside records: tasks, notes, favourites, reports
- * and CSV import/export. All server-only; exposed through workspace.functions.ts.
+ * and CSV import/export. All server-only; reached through operations/workspace.ts.
  */
 
 type RecordRef = { objectKey: string | null; recordId: string | null }
@@ -66,7 +67,7 @@ export const recordTitles = Effect.fn('workspace.recordTitles')(function* (refs:
   const byObject = new Map<string, string[]>()
 
   for (const r of refs) {
-    if (r.objectKey && r.recordId && Object.hasOwn(crmConfig().objects, r.objectKey)) {
+    if (r.objectKey && r.recordId && Object.hasOwn(spoolConfig().objects, r.objectKey)) {
       const ids = byObject.get(r.objectKey) ?? []
       ids.push(r.recordId)
       byObject.set(r.objectKey, ids)
@@ -246,7 +247,7 @@ export const deleteTask = Effect.fn('workspace.deleteTask')(function* (id: strin
   yield* taskChanged(task)
 })
 
-/** Open tasks assigned to a user that are due today or overdue (the sidebar badge). */
+/** Open tasks assigned to a user that are due today or overdue (a front end's badge). */
 export const dueTaskCount = Effect.fn('workspace.dueTaskCount')(function* (userId: string) {
   const today = new Date().toISOString().slice(0, 10)
   const store = yield* Store
@@ -457,7 +458,7 @@ const emailAddress = z.string()
  */
 export const sendRecordEmail = Effect.fn('workspace.sendRecordEmail')(function* (
   input: RecordEmailInput,
-  user: CrmUser,
+  user: StaffUser,
 ) {
   // An email to a record is a change to it: refused first to whoever may only read its object.
   yield* mustEdit(input.objectKey)
@@ -497,7 +498,9 @@ export const sendRecordEmail = Effect.fn('workspace.sendRecordEmail')(function* 
   // their Sent folder; otherwise through the app's email provider.
   let fallback: string | undefined
 
-  const from = yield* sendFromMailbox(user, message, input.from).pipe(
+  const from = yield* (
+    hasFeature('mailbox') ? sendFromMailbox(user, message, input.from) : Effect.succeed(null)
+  ).pipe(
     Effect.catchTag('MailboxError', (error) =>
       Effect.sync(() => {
         fallback = error.message
@@ -665,11 +668,11 @@ const weekStart = (d: Date) => {
 }
 
 /** A stored value as text, and an empty field as no text at all (`valueText` writes "null"). */
-const textOrNone = (value: CrmValue): string =>
+const textOrNone = (value: SpoolValue): string =>
   value === null || value === undefined ? '' : valueText(value)
 
 /** A stored date as its day, YYYY-MM-DD; empty when there is none. */
-const dayOf = (value: CrmValue): string =>
+const dayOf = (value: SpoolValue): string =>
   value instanceof Date ? value.toISOString().slice(0, 10) : textOrNone(value).slice(0, 10)
 
 /**
@@ -682,12 +685,12 @@ export const buildReports = Effect.fn('workspace.buildReports')(function* (
 ) {
   const breakdowns: Breakdown[] = []
   const created: { objectKey: string; weeks: { week: string; count: number }[] }[] = []
-  const selling = crmConfig().home?.pipeline
+  const selling = spoolConfig().home?.pipeline
   let pipeline = null
 
   const visible = yield* seen
 
-  for (const [objectKey, obj] of Object.entries(crmConfig().objects)) {
+  for (const [objectKey, obj] of Object.entries(spoolConfig().objects)) {
     // An object kept from whoever asks is not in their reports.
     if (!visible(objectKey)) {
       continue
@@ -697,7 +700,10 @@ export const buildReports = Effect.fn('workspace.buildReports')(function* (
 
     if (selling?.object === objectKey) {
       const { stage, owner, value, closed } = selling
-      const since = closed ? addDays(todayIn(crmConfig().app.timezone), -WIN_RATE_DAYS) : undefined
+
+      const since = closed
+        ? addDays(todayIn(spoolConfig().app.timezone), -WIN_RATE_DAYS)
+        : undefined
 
       pipeline = {
         /** How many days back won and lost reach; null when they count every record. */
@@ -790,8 +796,8 @@ export const pipelineSummary = Effect.fn('workspace.pipelineSummary')(function* 
   /** The roles this person holds: they decide which owner fields make a record theirs. */
   held: readonly string[] = [],
 ) {
-  const pipeline = crmConfig().home?.pipeline
-  const part = roleHome(crmConfig(), held).pipeline
+  const pipeline = spoolConfig().home?.pipeline
+  const part = roleHome(spoolConfig(), held).pipeline
 
   // No pipeline in the config, or every role this person holds leaves it off their Home, or its
   // object is kept from them.
@@ -883,7 +889,7 @@ export const pipelineSummary = Effect.fn('workspace.pipelineSummary')(function* 
 
 // ── CSV ─────────────────────────────────────────────────────────────────────
 
-function csvCell(value: CrmValue): string {
+function csvCell(value: SpoolValue): string {
   if (value === null || value === undefined) {
     return ''
   }

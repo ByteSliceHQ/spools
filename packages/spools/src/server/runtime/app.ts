@@ -31,7 +31,7 @@ import type { CurrentRequest } from './request'
 import { Tokens } from './tokens'
 import { Vault } from './vault'
 
-/** Who holds which role: the app's own resolver, else the auth adapter's, else the Team page's table. */
+/** Who holds which role: the app's own resolver, else the auth adapter's, else a front end's team page's table. */
 function rolesSource(): Layer.Layer<Roles> {
   if (spool().extensions.roles) {
     return Roles.cached(Roles.own)
@@ -92,7 +92,7 @@ export function appLayer(
           ),
       ),
     ),
-    // Who holds which role: the app's own resolver, else the auth adapter's, else the Team page's table.
+    // Who holds which role: the app's own resolver, else the auth adapter's, else a front end's team page's table.
     Layer.provideMerge(swap.roles ?? rolesSource()),
     Layer.provideMerge(swap.auth ?? spool().auth.layer),
     // Beneath the rest: an adapter may keep tables of its own in the Spool's database.
@@ -121,7 +121,7 @@ export { CurrentRequest } from './request'
 export type Services = AppServices | CurrentRequest
 
 type Runtime = ManagedRuntime.ManagedRuntime<AppServices, never>
-const key = Symbol.for('crm.runtime')
+const key = Symbol.for('spools.runtime')
 // SAFETY: a global can't be declared under a symbol, so TypeScript can't type this slot. Only
 // this module writes it, always with a `Runtime`; the starter's server.prod.ts reads it by the
 // same key (and checks it) to dispose the runtime on shutdown, so the key stays a symbol.

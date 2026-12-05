@@ -26,10 +26,12 @@ export const record = z
   })
   .describe("A record: what every record has, and its object's own fields by key.")
 
-/** A record in a list: its id always, and the fields the view asked for. */
+/** A record in a list: its id always, and the fields asked for. */
 const listed = z
   .looseObject({ id: z.string() })
-  .describe('A record in a list: its id, and the fields the view shows.')
+  .describe(
+    'A record in a list: its id, and the fields asked for (all of them unless the request named some).',
+  )
 
 /** A record by its title, for a picker. */
 export const titleOption = z.object({ id: z.string(), title: z.string() })
@@ -66,7 +68,9 @@ export const answers = {
     total: z.number().int().describe('How many records match, on every page together.'),
     hasMore: z.boolean(),
     views: z.array(view),
-    view,
+    view: view
+      .nullable()
+      .describe('The view the page was read through, or null for an object with none.'),
     active: z
       .looseObject({})
       .describe("The filters and sort in force: the view's, or the ones the request carried."),

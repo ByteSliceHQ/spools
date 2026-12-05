@@ -7,7 +7,7 @@ import {
   reconcileDependents,
   touchesDependents,
   weighted,
-} from '../../src/crm/options'
+} from '../../src/core/options'
 
 const fields = {
   title: { type: 'text' },

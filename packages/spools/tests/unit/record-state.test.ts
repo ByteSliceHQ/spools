@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test'
 
-import { toPublicConfig } from '../../src/crm/config'
-import { crmConfigSchema } from '../../src/crm/config-schema'
+import { toPublicConfig } from '../../src/core/config'
+import { spoolConfigSchema } from '../../src/core/config-schema'
 import {
   changedFields,
   fieldsOffered,
@@ -10,12 +10,12 @@ import {
   setValue,
   startValues,
   valuesToSend,
-} from '../../src/crm/record-state'
+} from '../../src/core/record-state'
 import example from '../fixtures/example.config.json' with { type: 'json' }
 import relations from '../fixtures/relations.config.json' with { type: 'json' }
 
-// What a form for a record holds and sends (src/crm/record-state.ts), with no
-// page to draw it: the rules the CRM applies to a form, as plain functions.
+// What a form for a record holds and sends (src/core/record-state.ts), with no
+// page to draw it: the rules the Spool applies to a form, as plain functions.
 
 /** The example's deals, with a pipeline its stage depends on and two fields a person may not change. */
 const withPipeline = () => {
@@ -44,11 +44,11 @@ const withPipeline = () => {
     reference: { type: 'text', immutable: true },
   })
 
-  return toPublicConfig(crmConfigSchema.parse(copy)).objects
+  return toPublicConfig(spoolConfigSchema.parse(copy)).objects
 }
 
 const deals = withPipeline()['deals']
-const people = toPublicConfig(crmConfigSchema.parse(relations)).objects['people']
+const people = toPublicConfig(spoolConfigSchema.parse(relations)).objects['people']
 
 if (!deals || !people) {
   throw new Error('the fixtures have no deals or no people')

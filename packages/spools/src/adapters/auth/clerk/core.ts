@@ -4,8 +4,8 @@ import type { ClerkClient } from '@clerk/backend'
 import { Effect, Layer, Option, Schema } from 'effect'
 import { z } from 'zod'
 
-import { isProvider, PROVIDERS, splitScopes } from '../../../crm/mailbox'
-import type { ScopeGrant, ScopeInfo } from '../../../crm/scopes'
+import { isProvider, PROVIDERS, splitScopes } from '../../../core/mailbox'
+import type { ScopeGrant, ScopeInfo } from '../../../core/scopes'
 import { Roles } from '../../../server/roles'
 import type { Env } from '../../../server/runtime/adapter'
 import {
@@ -23,15 +23,15 @@ import { keyring, kidOf } from './keyring'
 
 /**
  * Sign-in with Clerk (https://clerk.com). The only server code that uses the
- * Clerk SDK; the browser half is client.tsx.
+ * Clerk SDK.
  *
  *   CLERK_PUBLISHABLE_KEY, CLERK_SECRET_KEY   from the Clerk dashboard (API keys)
  *
  * Clerk keeps the Google and Microsoft tokens of the accounts people sign in
- * with, so the CRM stores none of its own for them (docs/mailbox.md).
+ * with, so the Spool stores none of its own for them (docs/mailbox.md).
  */
 
-/** The parts of a Clerk user the CRM reads. */
+/** The parts of a Clerk user the Spool reads. */
 export type ClerkUser = {
   id: string
   firstName: string | null
@@ -57,7 +57,7 @@ export const isTestAddress = (email: string) =>
   email.slice(0, email.lastIndexOf('@')).toLowerCase().includes('+clerk_test')
 
 /**
- * A Clerk user as the CRM reads people. Pure, so it can be tested without Clerk.
+ * A Clerk user as the Spool reads people. Pure, so it can be tested without Clerk.
  * `testAddresses` says whether one of Clerk's test addresses counts as verified:
  * only on a developer's own machine.
  */
@@ -115,7 +115,7 @@ export function tokenRefusal(provider: string, cause: unknown): AuthError {
 
   if (code.startsWith('oauth_shared_credentials')) {
     return new AuthError({
-      message: `Clerk is using its shared development credentials for ${label}, which can't give the CRM mailbox access. Set up custom credentials for ${label} in Clerk.`,
+      message: `Clerk is using its shared development credentials for ${label}, which can't give the Spool mailbox access. Set up custom credentials for ${label} in Clerk.`,
       kind: 'setup',
     })
   }
@@ -161,7 +161,7 @@ const directory = (clerkClient: Client) =>
         return data.map(read)
       }),
       accountToken: (userId, provider) =>
-        // The CRM only reads mail from the providers it knows, and those are all Clerk's names too.
+        // The Spool only reads mail from the providers it knows, and those are all Clerk's names too.
         isProvider(provider)
           ? call(
               'Clerk.accountToken',
@@ -173,7 +173,7 @@ const directory = (clerkClient: Client) =>
             )
           : Effect.fail(
               new AuthError({
-                message: `The CRM reads no mail from ${provider} accounts.`,
+                message: `The Spool reads no mail from ${provider} accounts.`,
                 kind: 'account',
               }),
             ),
@@ -353,7 +353,7 @@ export const middlewareParties = (options: Pick<ClerkOptions, 'authorizedParties
 export type ClerkOptions = {
   /**
    * The origins of the front ends whose session tokens count (a session
-   * token's `azp`): the site people use the CRM on. `APP_URL`'s origin unless
+   * token's `azp`): the site people use the Spool on. `APP_URL`'s origin unless
    * this says. A token Clerk issued to another app on the same instance is
    * then nobody here.
    */
@@ -381,14 +381,14 @@ export type ClerkOptions = {
    */
   everyScopeFrom?: string[]
   /**
-   * Where a person's roles (`roles` in crm.config.json) come from at Clerk, in
-   * place of the CRM's own Team page:
+   * Where a person's roles (`roles` in spool.config.json) come from at Clerk, in
+   * place of the Spool's own table of them:
    *
    * - `"metadata"`: the `roles` in the user's public metadata, a list
    *   (`{ "roles": ["designer", "management"] }`) or one (`{ "role": "designer" }`).
    *   Public metadata is written only with your secret key or in Clerk's
    *   dashboard, never by the person themselves.
-   *   The Team page writes it too: an admin ticks a role there, and it is saved
+   *   `roles.assign` writes it too: an admin gives a role, and it is saved
    *   to the person's Clerk account.
    * - `{ organization: "org_..." }`: their role in that organization, by its id,
    *   without Clerk's `org:` prefix. Clerk gives one role in an organization,
@@ -448,7 +448,7 @@ export function rolesFromMemberships(
 
 /**
  * What to write to a user's public metadata so that they hold exactly `wanted`
- * of the roles this CRM has. Roles there that are not this CRM's (another
+ * of the roles this Spool has. Roles there that are not this Spool's (another
  * system's) are kept, and a lone `role` is folded into the list. Pure.
  */
 export function rolesMetadata(
@@ -474,7 +474,7 @@ const rolesAtClerk = (clerkClient: Client, from: NonNullable<ClerkOptions['roles
                 (found) => rolesFromMetadata(found.publicMetadata),
               ),
             managedIn: 'Clerk',
-            // The Team page writes here: the roles go onto the person's Clerk account, beside
+            // `roles.assign` writes here: the roles go onto the person's Clerk account, beside
             // whatever else their public metadata holds. Clerk merges what it is sent.
             set: Effect.fn('Clerk.setRoles')(function* (user, wanted) {
               const found = yield* call('Clerk.getUser', () => clerkClient().users.getUser(user.id))
@@ -508,7 +508,7 @@ const rolesAtClerk = (clerkClient: Client, from: NonNullable<ClerkOptions['roles
  * A token an app's own front end forwards, checked by Clerk (runtime/tokens.ts):
  * a session token of this Clerk instance, issued to one of the app's
  * front-end origins (its `azp`). It is checked on a request that carries
- * nothing but the bearer header, so a CRM session cookie sent alongside counts
+ * nothing but the bearer header, so a Spool session cookie sent alongside counts
  * for nothing. `CLERK_JWT_KEY`, when set, lets Clerk's SDK check it without
  * fetching Clerk's keys. Without it, a token whose key id isn't one of the
  * instance's keys (keyring.ts: fetched at most once a minute) is refused

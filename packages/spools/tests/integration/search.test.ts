@@ -282,12 +282,10 @@ exampleTest(
 exampleTest(
   "the index lists views made in the app, except other people's private ones",
   async () => {
-    const shared = await go(
-      views.createView('deals', { label: `Shared ${tag}`, type: 'table' }, user.id),
-    )
+    const shared = await go(views.createView('deals', { label: `Shared ${tag}` }, user.id))
 
     const hidden = await go(
-      views.createView('deals', { label: `Private ${tag}`, type: 'table', private: true }, user.id),
+      views.createView('deals', { label: `Private ${tag}`, private: true }, user.id),
     )
 
     const mine = (await go(quickIndex(undefined, user.id))).views.map((v) => v.id)

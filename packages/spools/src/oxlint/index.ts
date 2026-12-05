@@ -9,7 +9,7 @@ import type { ESTree } from '@oxlint/plugins'
  */
 
 const HANDLERS = '@swirls/spools/handlers'
-const SERVER_FUNCTION_HANDLERS = new Set(['crmHandler', 'publicHandler'])
+const SERVER_FUNCTION_HANDLERS = new Set(['staffHandler', 'publicHandler'])
 const ROUTE_ADAPTERS = new Set(['apiRoute', 'cronRoute', 'publicRoute', 'toolRoute'])
 
 const API = '@swirls/spools/api/'
@@ -127,7 +127,7 @@ const serverFunctionHandlers = defineRule({
     type: 'problem',
     docs: { description: "Every server function's handler runs through the Effect boundary." },
     messages: {
-      boundary: `A server function's handler must be crmHandler(...) or publicHandler(...) from ${HANDLERS}, so that it checks who is asking before it answers. See https://spools.codes/docs/extending#pages-and-endpoints-of-your-own.`,
+      boundary: `A server function's handler must be staffHandler(...) or publicHandler(...) from ${HANDLERS}, so that it checks who is asking before it answers. See https://spools.codes/docs/extending#endpoints-of-your-own.`,
     },
   },
   create(context) {
@@ -213,7 +213,7 @@ const routeAdapters = defineRule({
     type: 'problem',
     docs: { description: "Every API route's methods run through one of the route adapters." },
     messages: {
-      adapter: `An API route's handler must be one of the route adapters (apiRoute, cronRoute, publicRoute, toolRoute) from ${HANDLERS}, so that it checks who is calling before it answers. See https://spools.codes/docs/extending#pages-and-endpoints-of-your-own.`,
+      adapter: `An API route's handler must be one of the route adapters (apiRoute, cronRoute, publicRoute) from ${HANDLERS}, so that it checks who is calling before it answers. See https://spools.codes/docs/extending#endpoints-of-your-own.`,
       elsewhere: `A route's handlers are written in the route's own file, each with a route adapter from ${HANDLERS}, or are the framework's from ${API}*. Handlers from anywhere else can't be shown to check who is calling.`,
     },
   },

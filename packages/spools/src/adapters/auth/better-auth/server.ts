@@ -4,7 +4,8 @@ import { bearer } from 'better-auth/plugins/bearer'
 import { magicLink } from 'better-auth/plugins/magic-link'
 import { Effect, Layer, Option, Schema } from 'effect'
 
-import { isProvider, PROVIDERS, type ProviderId, splitScopes } from '../../../crm/mailbox'
+import { isProvider, PROVIDERS, type ProviderId, splitScopes } from '../../../core/mailbox'
+import { pageFrom } from '../../../server/front-end'
 import { Auth, type AuthAdapter, type AuthUser as Person } from '../../../server/runtime/auth'
 import {
   AuthError,
@@ -22,13 +23,13 @@ import { storeDatabase } from './database'
 import { sendLink } from './links'
 import { type Renewal, renewal, socialProviders } from './providers'
 import { features, google, microsoft, requirements, type Settings, settings } from './settings'
-import { API, LINK_MINUTES, REFUSED, SIGN_IN } from './shared'
+import { API, LINK_MINUTES, REFUSED } from './shared'
 import { AuthAccount, AuthUser, authTables } from './tables'
 
 /**
  * Sign-in with Better Auth (https://better-auth.com), run by this server and
  * kept in the Spool's own database: no outside sign-in service. The only code
- * that uses Better Auth is in this folder; the browser half is client.tsx.
+ * that uses Better Auth is in this folder.
  *
  * People sign in with a link sent to their address, or with Google or Microsoft
  * when those are set up (settings.ts names the variables). There are no
@@ -73,7 +74,7 @@ export function admit(user: { email: string; emailVerified: boolean }): void {
   if (!isAllowed(user.email)) {
     throw new APIError('FORBIDDEN', {
       code: REFUSED.notAllowed,
-      message: 'That address may not use this CRM.',
+      message: 'That address may not use this Spool.',
     })
   }
 }
@@ -163,7 +164,7 @@ const build = (current: Settings, answerAfter: number, tokens: boolean) =>
       disableCSRFCheck: false,
       database: { generateId: 'uuid' },
     },
-    onAPIError: { errorURL: `${current.origin}${SIGN_IN}` },
+    onAPIError: { errorURL: pageFrom(current.origin, 'signIn') },
     telemetry: { enabled: false },
   })
 
@@ -174,7 +175,7 @@ type Instance = ReturnType<typeof build>
 type UserRow = NonNullable<(typeof AuthUser)['row']>
 type AccountRow = NonNullable<(typeof AuthAccount)['row']>
 
-/** A person as the CRM reads them. Pure, so it can be tested without Better Auth. */
+/** A person as the Spool reads them. Pure, so it can be tested without Better Auth. */
 export function toPerson(
   user: Pick<UserRow, 'id' | 'name' | 'email' | 'emailVerified'>,
   accounts: readonly Pick<AccountRow, 'providerId' | 'email' | 'scope'>[],
@@ -229,13 +230,13 @@ export function tokenRefusal(provider: string, refused?: { cause: unknown }): Au
 
   if (Schema.is(ClientError)(refused?.cause)) {
     return new AuthError({
-      message: `${label} doesn't accept this CRM's client id and secret.`,
+      message: `${label} doesn't accept this Spool's client id and secret.`,
       kind: 'setup',
     })
   }
 
   return new AuthError({
-    message: `The CRM's access to this ${label} account has run out. Reconnect it from your mailbox panel.`,
+    message: `The Spool's access to this ${label} account has run out. Reconnect it from your mailbox panel.`,
     kind: 'account',
   })
 }
@@ -326,7 +327,7 @@ const directory = (instance: () => Instance) => {
 
           if (!isProvider(provider) || !isSetUp[provider]()) {
             return yield* new AuthError({
-              message: `Signing in with ${labelOf(provider)} is no longer set up on this CRM.`,
+              message: `Signing in with ${labelOf(provider)} is no longer set up on this Spool.`,
               kind: 'setup',
             })
           }
@@ -428,7 +429,7 @@ export function betterAuth({
       const from = request.headers.get('sec-fetch-site')
 
       if (path === '/magic-link/verify' && from !== null && from !== 'same-origin') {
-        return Response.redirect(`${settings().origin}${SIGN_IN}`, 302)
+        return Response.redirect(pageFrom(settings().origin, 'signIn'), 302)
       }
 
       return instance().fetch(request)

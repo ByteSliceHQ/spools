@@ -3,23 +3,26 @@ import { z } from 'zod'
 
 import * as library from '../files'
 import type { FilesError, StaffError } from '../runtime/errors'
-import { crmConfig } from '../spool'
+import { spoolConfig } from '../spool'
 import { staff } from './define'
 
 /**
- * The file browser (the Files page and a record's Files tab). Anyone who may
- * use the CRM may see and change what is in the file store, except what record
+ * The file browser (a front end's file browser). Anyone who may
+ * use the Spool may see and change what is in the file store, except what record
  * scopes and role access keep from them (files.ts checks every folder and file
  * it is asked about): a record's folder is changed only by whoever may change
  * the record. The store's key stays on the server: the browser only ever gets a
  * transfer URL for the one file it is sending. Each is defined once here
- * (operations/define.ts) and reached by the interface's server functions
- * (src/server/files.functions.ts), the HTTP API and the server's own code alike.
+ * (operations/define.ts) and reached by the HTTP API and the server's own code alike.
  */
 
 const id = z.string().uuid()
 const folderId = id.nullable()
-const objectKey = z.string().refine((k) => Object.hasOwn(crmConfig().objects, k), 'Unknown object')
+
+const objectKey = z
+  .string()
+  .refine((k) => Object.hasOwn(spoolConfig().objects, k), 'Unknown object')
+
 const recordRef = z.object({ objectKey, recordId: id })
 const name = z.string().min(1).max(400)
 
@@ -129,7 +132,13 @@ export const startUpload = staff('files.startUpload', {
     name,
     sizeBytes: z.number().int().positive(),
     sha256: z.string().regex(/^[0-9a-f]{64}$/),
-    /** The record whose Files tab this is added from, for its timeline. */
+    /** The file's media type as the uploader has it ("application/pdf"), passed to the file store. */
+    contentType: z
+      .string()
+      .max(255)
+      .regex(/^[\w.+-]+\/[\w.+-]+(;.*)?$/)
+      .optional(),
+    /** The record this is added to, for its timeline. */
     record: recordRef.nullish(),
   }),
   run: ({ data, user }) => told(library.startUpload(data, user)),

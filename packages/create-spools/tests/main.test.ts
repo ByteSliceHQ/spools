@@ -73,7 +73,6 @@ afterAll(async () => {
 
   if (!templateWasThere) {
     await rm(TEMPLATE, { recursive: true, force: true })
-    await rm(`${TEMPLATE}-headless`, { recursive: true, force: true })
   }
 })
 
@@ -86,7 +85,11 @@ describe('create-spools', () => {
 
     const target = join(cwd, 'my-shop')
     const made = await readdir(target)
-    expect(made).toEqual(expect.arrayContaining(['.gitignore', '.env.example', 'crm.config.json']))
+
+    expect(made).toEqual(
+      expect.arrayContaining(['.gitignore', '.env.example', 'spool.config.json']),
+    )
+
     expect(made.filter((entry) => entry.startsWith('_'))).toEqual([])
     // Every file the template holds without its dot is there with it.
     const held = (await readdir(TEMPLATE)).filter((entry) => entry.startsWith('_'))
@@ -106,15 +109,15 @@ describe('create-spools', () => {
     expect(result.stdout).toContain('bun run init')
   })
 
-  test('--headless makes the backend alone: a server of its own, no pages and nothing an interface needs', async () => {
+  test('what it makes is the backend alone: a server of its own, no pages and nothing an interface needs', async () => {
     const cwd = await place()
-    const result = await create(cwd, ['api', '--headless', '--no-install', '--yes'])
+    const result = await create(cwd, ['api', '--no-install', '--yes'])
     expect(result.stderr).toBe('')
     expect(result.exitCode).toBe(0)
 
     const target = join(cwd, 'api')
     expect(existsSync(join(target, 'src/server.ts'))).toBe(true)
-    expect(existsSync(join(target, 'src/crm.types.ts'))).toBe(true)
+    expect(existsSync(join(target, 'src/spool.types.ts'))).toBe(true)
     expect(existsSync(join(target, 'examples/client.ts'))).toBe(true)
 
     for (const gone of [
@@ -144,16 +147,16 @@ describe('create-spools', () => {
     expect(result.stdout).toContain('http://localhost:3000/api/v1')
   })
 
-  test('with --yes and no folder it makes my-crm, and an empty folder that is already there is used', async () => {
+  test('with --yes and no folder it makes my-app, and an empty folder that is already there is used', async () => {
     const cwd = await place()
     const result = await create(cwd, ['--no-install', '--yes'])
     expect(result.exitCode).toBe(0)
-    expect(await nameOf(join(cwd, 'my-crm'))).toBe('my-crm')
+    expect(await nameOf(join(cwd, 'my-app'))).toBe('my-app')
 
     await mkdir(join(cwd, 'empty'))
     const second = await create(cwd, ['empty', '--no-install', '--yes'])
     expect(second.exitCode).toBe(0)
-    expect(existsSync(join(cwd, 'empty/crm.config.json'))).toBe(true)
+    expect(existsSync(join(cwd, 'empty/spool.config.json'))).toBe(true)
   })
 
   test('a folder name that is no package name is made into one', async () => {

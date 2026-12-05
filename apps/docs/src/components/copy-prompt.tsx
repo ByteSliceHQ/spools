@@ -21,7 +21,7 @@ export function CopyPrompt({ className = '' }: { className?: string }) {
         </span>
         <span className="bg-line h-5 w-px max-sm:hidden" aria-hidden="true" />
         <span className="text-foreground mr-auto text-[0.9rem] font-medium whitespace-nowrap">
-          Have your agent build your CRM
+          Have your agent build your software
         </span>
         <button
           type="button"

@@ -1,14 +1,15 @@
 import { Effect } from 'effect'
 import { z } from 'zod'
 
-import { LOGGABLE, loggableKinds } from '../../crm/activity'
-import { cleanFilters, relationIds } from '../../crm/filters'
+import { LOGGABLE, loggableKinds } from '../../core/activity'
+import { cleanFilters, relationIds, SYSTEM_COLUMNS } from '../../core/filters'
 import { activeRuns, sequencesTick } from '../campaigns'
+import { hasFeature } from '../features'
 import * as records from '../records'
 import * as config from '../runtime/config'
 import { NotFound } from '../runtime/errors'
 import * as service from '../service'
-import { crmConfig, getObject } from '../spool'
+import { spoolConfig, getObject } from '../spool'
 import { Users } from '../users'
 import * as views from '../views'
 import * as workspace from '../workspace'
@@ -18,12 +19,13 @@ import { nothing, staff } from './define'
 /**
  * Everything beside plain record CRUD: views, tasks, notes, favourites,
  * reports, CSV and one-to-one email. Each is defined once here
- * (operations/define.ts) and reached by the interface's server functions
- * (src/server/workspace.functions.ts), the HTTP API and the server's own code
- * alike.
+ * (operations/define.ts) and reached by the HTTP API and the server's own code alike.
  */
 
-const objectKey = z.string().refine((k) => Object.hasOwn(crmConfig().objects, k), 'Unknown object')
+const objectKey = z
+  .string()
+  .refine((k) => Object.hasOwn(spoolConfig().objects, k), 'Unknown object')
+
 const id = z.string().uuid()
 const recordLink = { objectKey: objectKey.nullish(), recordId: id.nullish() }
 
@@ -50,51 +52,53 @@ const sortInput = z.array(z.object({ field: z.string(), dir: z.enum(['asc', 'des
 const searchText = z.string().transform((q) => q.slice(0, 200))
 
 /**
- * Everything a list page needs: the object's views, the active one, a page of
- * rows, counts and footer calculations. `filters` and `sort` are what the page
- * address carries when they differ from the saved view; without them the
- * view's own are used.
+ * A page of an object's records: through one of its views, or with the filters
+ * and sort the request carries, which stand in for the view's own. With no
+ * view and none given, every record, newest first.
  */
 export const getList = staff('records.list', {
   kind: 'read',
   summary:
-    "A page of an object's records through one of its views, with the views, the total, footer calculations and the titles its filters name.",
+    "A page of an object's records through one of its views, with the views, the total, any totals asked for and the titles its filters name.",
   input: z.object({
     objectKey,
     viewId: z.string().optional(),
     q: searchText.optional(),
     // A page number nobody could mean is the first page, not an error.
     page: z.number().int().positive().max(10_000).catch(1).default(1),
+    /** How many records a page holds: 50 unless it says, 500 at most (a board's worth). */
+    pageSize: z.number().int().positive().max(500).catch(50).default(50),
     filters: filtersInput.optional(),
     sort: sortInput.optional(),
+    /** The fields each record comes back with. Without it, all of them. */
+    fields: z.array(z.string()).max(60).optional(),
+    /** Totals over every record that matches, by field: `{ "value": "sum" }`. */
+    calculations: z
+      .record(z.string(), z.enum(['sum', 'avg', 'min', 'max', 'filled', 'empty']))
+      .optional(),
   }),
   answer: answers.list,
   run: ({ data, user }) =>
     Effect.gen(function* () {
       const all = yield* views.resolveViews(data.objectKey, user.id)
-      const view = all.find((v) => v.id === data.viewId) ?? all[0]
-
-      if (!view) {
-        return yield* new NotFound({ what: 'View' })
-      }
-
-      const board = view.type === 'board'
-      const pageSize = board ? 500 : 50
-      const page = board ? 1 : data.page
-      const { filters, sort } = views.activeSettings(data.objectKey, view, data)
+      // An object with no views is listed whole.
+      const view = all.find((v) => v.id === data.viewId) ?? all[0] ?? null
+      const { page, pageSize } = data
+      const { filters, sort } = views.activeSettings(data.objectKey, view ?? undefined, data)
       const query = { objectKey: data.objectKey, q: data.q, filters, viewerId: user.id }
-      // A board puts up to 500 cards on the page and shows a few fields on each: fetch those and no more.
       const obj = getObject(data.objectKey)
-      const totalled = Object.keys(obj.fields).find((k) => obj.fields[k]?.type === 'currency')
 
-      const cardFields = board
-        ? [obj.titleField, view.settings.groupBy, ...view.settings.cardFields, totalled].filter(
-            (f) => f !== undefined,
-          )
-        : undefined
+      const isColumn = (k: string) =>
+        Object.hasOwn(obj.fields, k) || Object.hasOwn(SYSTEM_COLUMNS, k)
 
-      // A filter on a relation holds the related records' ids; the page shows their titles.
-      const named = Object.entries(relationIds(crmConfig().objects, data.objectKey, filters))
+      const fields = data.fields?.filter(isColumn)
+
+      const asked = Object.fromEntries(
+        Object.entries(data.calculations ?? {}).filter(([k]) => isColumn(k)),
+      )
+
+      // A filter on a relation holds the related records' ids; a front end shows their titles.
+      const named = Object.entries(relationIds(spoolConfig().objects, data.objectKey, filters))
 
       const [rows, total, calculations, filterTitles] = yield* Effect.all(
         [
@@ -105,10 +109,10 @@ export const getList = staff('records.list', {
             offset: (page - 1) * pageSize,
             // A list shows a related record's title and links to it; it needs no more of it.
             relations: 'titles',
-            fields: cardFields,
+            fields: fields && fields.length > 0 ? fields : undefined,
           }),
           records.countMatching(query),
-          views.calculate(data.objectKey, query, view.settings.calculations),
+          views.calculate(data.objectKey, query, asked),
           Effect.forEach(
             named,
             ([to, ids]) =>
@@ -130,7 +134,7 @@ export const getList = staff('records.list', {
       return {
         views: all,
         view,
-        /** The filters and sort in force: the view's, or the ones the page address carries. */
+        /** The filters and sort in force: the view's, or the ones the request carried. */
         active: { filters, sort },
         rows,
         total,
@@ -143,14 +147,8 @@ export const getList = staff('records.list', {
 
 const viewPatch = z.object({
   label: z.string().trim().min(1).max(80).optional(),
-  columns: z.array(z.string()).max(60).optional(),
   sort: sortInput.optional(),
   filters: filtersInput.optional(),
-  groupBy: z.string().optional(),
-  cardFields: z.array(z.string()).max(12).optional(),
-  calculations: z
-    .record(z.string(), z.enum(['sum', 'avg', 'min', 'max', 'filled', 'empty']))
-    .optional(),
 })
 
 export const saveView = staff('views.save', {
@@ -164,7 +162,7 @@ export const saveView = staff('views.save', {
       const patch: views.ViewPatch = { ...rest }
 
       if (filters) {
-        patch.filters = cleanFilters(crmConfig().objects, data.objectKey, filters)
+        patch.filters = cleanFilters(spoolConfig().objects, data.objectKey, filters)
       }
 
       yield* views.saveView(data.objectKey, data.viewId, patch, user.id)
@@ -175,14 +173,12 @@ export const saveView = staff('views.save', {
 
 export const createView = staff('views.create', {
   kind: 'write',
-  summary:
-    'Creates a table or board view of an object, copying what it is not given from another view.',
+  summary: 'Creates a view of an object, copying what it is not given from another view.',
   input: z.object({
     objectKey,
     label: z.string().trim().min(1).max(80),
-    type: z.enum(['table', 'board']),
     copyFrom: z.string().optional(),
-    /** The filters and sort on screen, to save with the new view. */
+    /** The filters and sort to save with the new view. */
     filters: filtersInput.optional(),
     sort: sortInput.optional(),
     /** Only the person creating it will see it. */
@@ -196,7 +192,7 @@ export const createView = staff('views.create', {
       const settings: Partial<Pick<views.ViewSettings, 'filters' | 'sort'>> = {}
 
       if (filters) {
-        settings.filters = cleanFilters(crmConfig().objects, data.objectKey, filters)
+        settings.filters = cleanFilters(spoolConfig().objects, data.objectKey, filters)
       }
 
       if (sorted) {
@@ -235,12 +231,7 @@ export const exportCsv = staff('records.exportCsv', {
     Effect.gen(function* () {
       const all = yield* views.resolveViews(data.objectKey, user.id)
       const view = all.find((v) => v.id === data.viewId) ?? all[0]
-
-      if (!view) {
-        return yield* new NotFound({ what: 'View' })
-      }
-
-      // What is on screen: the filters and sort in the page address when it carries them, else the view's.
+      // The filters and sort the request carries, else the view's.
       const { filters, sort: sorted } = views.activeSettings(data.objectKey, view, data)
       return {
         csv: yield* workspace.exportCsv(data.objectKey, {
@@ -458,6 +449,7 @@ export const reports = staff('reports.overview', {
 
 /** Log a call or meeting on a record. */
 export const logActivity = staff('activities.log', {
+  feature: 'contactTracking',
   kind: 'write',
   summary: "Logs a call or meeting, with its outcome and notes, on a record's timeline.",
   input: z
@@ -496,6 +488,7 @@ const reportRange = z
 
 /** Calls, emails, meetings, completed tasks and notes per teammate. */
 export const activityReport = staff('reports.activity', {
+  feature: 'contactTracking',
   kind: 'read',
   summary:
     'Calls, emails, meetings, completed tasks and notes per teammate over a range of up to two years.',
@@ -507,6 +500,7 @@ export const activityReport = staff('reports.activity', {
 })
 
 export const activityReportCsv = staff('reports.activityCsv', {
+  feature: 'contactTracking',
   kind: 'read',
   summary: 'The activity report over a range of up to two years, as CSV.',
   input: reportRange,
@@ -555,9 +549,13 @@ export const workflows = staff('workflows.overview', {
         (a) => a.kind === 'workflow' || a.kind === 'campaign' || a.kind === 'email',
       )
 
-      const [titles, active] = yield* Effect.all([workspace.recordTitles(recent), activeRuns()], {
-        concurrency: 2,
-      })
+      const [titles, active] = yield* Effect.all(
+        [
+          workspace.recordTitles(recent),
+          hasFeature('sequences') ? activeRuns() : Effect.succeed<Record<string, number>>({}),
+        ],
+        { concurrency: 2 },
+      )
 
       return {
         swirlsConfigured: !!(yield* config.variable('SWIRLS_PROJECT_ID')),
@@ -565,13 +563,13 @@ export const workflows = staff('workflows.overview', {
           !!(yield* config.variable('RESEND_API_KEY')) && !!(yield* config.variable('EMAIL_FROM')),
         // Only worth saying when there are sequences to run.
         sequencesTick:
-          Object.keys(crmConfig().campaigns).length === 0 ||
+          Object.keys(spoolConfig().campaigns).length === 0 ||
           sequencesTick(yield* config.environment),
-        automations: crmConfig().automations,
-        actions: Object.entries(crmConfig().objects).flatMap(([key, obj]) =>
+        automations: spoolConfig().automations,
+        actions: Object.entries(spoolConfig().objects).flatMap(([key, obj]) =>
           obj.actions.map((a) => ({ objectKey: key, label: a.label, run: a.run })),
         ),
-        sequences: Object.entries(crmConfig().campaigns).map(([key, c]) => ({
+        sequences: Object.entries(spoolConfig().campaigns).map(([key, c]) => ({
           key,
           label: c.label,
           objectKey: c.object,

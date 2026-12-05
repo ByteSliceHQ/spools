@@ -1,7 +1,7 @@
 #!/usr/bin/env bun
 /**
  * API keys, for a script or another service that calls the HTTP API
- * (docs/headless.md#api-keys):
+ * (docs/front-ends.md#api-keys):
  *
  *   spools keys create --name "nightly export" --as ana@example.com [--read-only] [--days 30 | --never-expires]
  *   spools keys list

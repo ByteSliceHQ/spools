@@ -3,7 +3,7 @@ import { afterAll, beforeAll, expect, test } from 'bun:test'
 import { Effect, Layer } from 'effect'
 
 import { toolsHandlers } from '../../src/api/tools'
-import type { CrmMarketing } from '../../src/crm/config-schema'
+import type { SpoolMarketing } from '../../src/core/config-schema'
 import {
   connectionsOverview,
   createAuthRequest,
@@ -37,7 +37,7 @@ import {
   unattended,
 } from './scopes-world'
 
-// What is the whole business's and no record's: the Marketing page, and the
+// What is the whole business's and no record's: a front end's marketing page, and the
 // connections the team shares. Someone who can change no record (a read-only
 // role, or no role at all) reads them and changes none of it, and nothing is
 // sent out for them: no post, no workflow, no call to a network or a provider.
@@ -45,7 +45,7 @@ import {
 const { nora, ned, otto } = people
 const website = 'https://acme-scoped.example.com'
 
-const settings: CrmMarketing = {
+const settings: SpoolMarketing = {
   website,
   tags: {},
   channels: {
@@ -61,7 +61,7 @@ const settings: CrmMarketing = {
 
 /** What the agent engine was asked to start. */
 const started: string[] = []
-/** What was asked of anything outside the CRM other than the file store. */
+/** What was asked of anything outside the Spool other than the file store. */
 const outside: string[] = []
 
 const engine = Layer.succeed(

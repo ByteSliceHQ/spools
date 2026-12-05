@@ -12,16 +12,16 @@ These are the boundaries the code enforces:
 
 | Who                                       | Can do                                                                                                                                       | Enforced by                                                                                                                                                     |
 | ----------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Anyone                                    | See the sign-in page, unsubscribe with a valid signed link                                                                                   | The only public routes; the unsubscribe token is signed with `APP_SECRET`                                                                                       |
-| Signed-in person **not** on the allowlist | Nothing in the CRM                                                                                                                           | The boundary checks a _verified_ email against `access` in `crm.config.json`. An auth adapter hands over an address only when its provider has verified it      |
-| CRM user                                  | Read and write every record, run actions, use the assistant, unless [role access](#role-access) or [record scopes](#record-scopes) narrow it | Every CRM server function and API route goes through the boundary (`crmHandler`, `apiRoute`); lint refuses one that doesn't                                     |
-| A caller of the [HTTP API](#the-http-api) | What the teammate it is could do in the interface, and nothing more                                                                          | The same boundary and the same operations. A session cookie from the API's own site, a sign-in token from a front end you named, or an API key the vault sealed |
+| Anyone                                    | Reach the auth adapter's sign-in, read `brand.get` and `session.get`, unsubscribe with a valid signed link                                   | The only open addresses and operations; the unsubscribe token is signed with `APP_SECRET`                                                                       |
+| Signed-in person **not** on the allowlist | Nothing in the Spool                                                                                                                         | The boundary checks a _verified_ email against `access` in `spool.config.json`. An auth adapter hands over an address only when its provider has verified it    |
+| Teammate                                  | Read and write every record, run actions, use the assistant, unless [role access](#role-access) or [record scopes](#record-scopes) narrow it | Every operation and API route goes through the boundary (`staffHandler`, `apiRoute`); lint refuses one that doesn't                                             |
+| A caller of the [HTTP API](#the-http-api) | What the teammate it is may do, and nothing more                                                                                             | The same boundary and the same operations. A session cookie from the API's own site, a sign-in token from a front end you named, or an API key the vault sealed |
 | Swirls (workflows, assistant tools)       | Call `/api/swirls/tools/*`                                                                                                                   | Bearer `SWIRLS_APP_TOKEN` (32+ chars, constant-time compare). Fails closed when unset                                                                           |
 | An outside caller of your own door        | Call the endpoints you build behind `publicRoute`. See [Your own door](#your-own-door)                                                       | Nothing of the framework's: your endpoint's own checks, in the order [Building your own door](extending.md#building-your-own-door) gives                        |
 | A cron job                                | Run one pass of the mailbox sync, the sequences or the scheduled posts, or keep the server warm, through `/api/cron/*`                       | Bearer `CRON_SECRET` (16+ chars, constant-time compare). Fails closed when unset                                                                                |
 | The email provider                        | Report bounces and complaints to `/api/webhooks/email`                                                                                       | The email adapter checks the signature (Resend: Svix, with `RESEND_WEBHOOK_SECRET`). Refused when no secret is set                                              |
 
-Without `scopes` in `crm.config.json`, and without [role access](#role-access), every allowed
+Without `scopes` in `spool.config.json`, and without [role access](#role-access), every allowed
 user has the same access: they read and write every record. With scopes, see
 [Record scopes](#record-scopes). Use separate deployments if you need the separation a database
 gives. Apart from scopes and role access, the one narrower rule is who
@@ -36,24 +36,24 @@ record** apart (an office-only ledger, a look-only role); [record scopes](#recor
 **groups of the business** apart (one branch's jobs from another's). The two are independent
 and both apply, so the stricter wins.
 
-**What it does.** For each signed-in request the boundary (`crmHandler`, `apiRoute`) works out
+**What it does.** For each signed-in request the boundary (`staffHandler`, `apiRoute`) works out
 what the person's roles allow (`asPerson` in `packages/spools/src/server/object-access.ts`), and
 the data layer checks it on every read and write:
 
 - A denied object's records are **not found**, never "forbidden", wherever they would be
-  reached: record pages and lists, counts, related lists, relation pickers and titles, CSV
-  matching, Cmd+K's index and deep search, value suggestions, saved views, the record's
-  timeline, tasks and notes (on it, and in the lists that gather them), favourites, reports,
-  exports and imports, the record's folder and the folders inside it, and actions. A relation
-  to one is returned with its id only: no title, no linked records. Home and the sidebar leave
-  the object out.
+  reached: a record and lists of them, counts, related lists, relation searches and titles,
+  CSV matching, the search index and deep search, value suggestions, saved views, the
+  record's timeline, tasks and notes (on it, and in the lists that gather them), favourites,
+  reports, exports and imports, the record's folder and the folders inside it, and actions. A
+  relation to one is returned with its id only: no title, no linked records. `session.get`
+  says which objects these are (`access`), so a front end can leave them out.
 - A read-only object's records are read and never changed, and neither is what hangs off
   them: a create, change, delete, import or action, a note, task or logged call on one, an
   email to one, an enrolment in a sequence, a file or folder added, renamed, moved or deleted
   in its folder (or any folder inside it, a related record's included), a folder made for it
   or shared with another record, and a change to a view everyone shares of that object are
-  each refused in words ("You can look at jobs but not change them."), and the page doesn't
-  offer them. It is refused before anything else happens: before the app's `before` hooks
+  each refused in words ("You can look at jobs but not change them."). It is refused before
+  anything else happens: before the app's `before` hooks
   run, before a workflow starts or an email is sent, and before the file store is asked to
   do anything (the test that reads the server's source for every such place lists these
   checks too). Reading, listing, searching and downloading stay theirs, and so do a
@@ -77,7 +77,7 @@ the data layer checks it on every read and write:
   automations (they run after a change was let through) run with nothing kept from them, and so
   does code inside `asSystem`.
 - **What the app's code reads through the framework is.** An `apiRoute`, a server function
-  (`crmHandler`), a handler or a hook called for a teammate keeps their role access in what it
+  of the app's own (`staffHandler`), a handler or a hook called for a teammate keeps their role access in what it
   does through `@swirls/spools/extensions`, as scopes are kept: a denied object is not found
   to it, a read-only one refuses its changes, and `changedSince` says nothing of a denied
   object's records. Code that must reach further says so with `asSystem`. Your code is still
@@ -111,20 +111,20 @@ Four ways that would otherwise have reached a denied object are closed:
 With [`scopes`](configuration.md#scopes) in the config, each record of a scoped object belongs
 to one scope, and a person reaches only the scopes they hold.
 
-| Who                                            | Can do                                                                                                                                                                                                                                                                                           |
-| ---------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| A person who holds a scope with a writing role | Read and change that scope's records, and what hangs off them: timeline, tasks, notes, files, sequence runs                                                                                                                                                                                      |
-| A person whose roles are all read-only         | Read what they hold, shared objects, Marketing and Integrations. Any change is refused: scoped records, shared objects' records, folders and files, shared views, marketing posts, the team's connections. They start no action, workflow or sequence, and nothing is sent or published for them |
-| A person whose role has `all`                  | The same, in every scope                                                                                                                                                                                                                                                                         |
-| A person on the access list who holds nothing  | Read shared objects, the shared file library, Marketing and Integrations, which are everyone's by the config's own word. They change nothing of the business's, as a read-only person changes nothing, and see no scoped record and nobody on the team list                                      |
-| A workflow calling the tool API                | What its signed grant says, and no more than the person who started it holds when the call is made: the one record it was started for. With no grant, it reads shared objects and changes no record at all                                                                                       |
-| A cron job, a webhook, a script                | Read shared objects. Nothing scoped, and no change to any record, a shared object's included, unless the code that runs says it is the system (`asSystem`)                                                                                                                                       |
+| Who                                            | Can do                                                                                                                                                                                                                                                                                          |
+| ---------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| A person who holds a scope with a writing role | Read and change that scope's records, and what hangs off them: timeline, tasks, notes, files, sequence runs                                                                                                                                                                                     |
+| A person whose roles are all read-only         | Read what they hold, shared objects, marketing and connections. Any change is refused: scoped records, shared objects' records, folders and files, shared views, marketing posts, the team's connections. They start no action, workflow or sequence, and nothing is sent or published for them |
+| A person whose role has `all`                  | The same, in every scope                                                                                                                                                                                                                                                                        |
+| A person on the access list who holds nothing  | Read shared objects, the shared file library, marketing and connections, which are everyone's by the config's own word. They change nothing of the business's, as a read-only person changes nothing, and see no scoped record and nobody on the team list                                      |
+| A workflow calling the tool API                | What its signed grant says, and no more than the person who started it holds when the call is made: the one record it was started for. With no grant, it reads shared objects and changes no record at all                                                                                      |
+| A cron job, a webhook, a script                | Read shared objects. Nothing scoped, and no change to any record, a shared object's included, unless the code that runs says it is the system (`asSystem`)                                                                                                                                      |
 
 **Where it is kept.** In one place, under everything: every store is behind a guard
 (`packages/spools/src/server/store/scope.ts`) that narrows each read, count, change and delete
-to the scopes of whoever the request is for. Pages, search, reports, exports, imports, saved
-views, the assistant's tools and your own extensions all reach the database through it, on
-every database adapter. A record of another scope is not found; it is never "forbidden". With
+to the scopes of whoever the request is for. Every operation, search, reports, exports,
+imports, saved views, the assistant's tools and your own extensions all reach the database
+through it, on every database adapter. A record of another scope is not found; it is never "forbidden". With
 nobody said, a scoped table refuses the call, and so does a change to any record, so new code
 that forgets fails closed. A refusal
 is a failure of its own (`ScopeRefused`), with words for staff, and is never reported as a
@@ -139,7 +139,7 @@ refusal for it.
   kept as text or as a relation, a scope the resolver lists. This is asked in one place,
   before anything else is worked out from what a person holds. It matters beyond that
   scope's own records, because whoever writes some scope may change what is shared:
-  shared objects' records, shared views, the file library, Marketing, the team's
+  shared objects' records, shared views, the file library, marketing, the team's
   connections. A scope nobody defined would otherwise be a way to all of that. With no list,
   a text or relation scope field has no scopes, nobody holds one, and the server says so
   when it starts.
@@ -179,7 +179,7 @@ refusal for it.
     something can change it.
   - _Reading._ A linked record out of reach is left out everywhere, from either side of the
     relation: its id, its title and its place in `<field>Count`, in lists, on the record, in
-    the picker, in footer counts, exports, search and the tool API. A filter that asks about
+    a relation search, in calculations, exports, search and the tool API. A filter that asks about
     one is answered as if the link were not there. A record shows the first hundred of its
     links: those are the first hundred its reader can reach, not the first hundred there
     are with the others taken out.
@@ -281,14 +281,14 @@ refusal for it.
   before scopes were turned on) is a record with no scope: only a role with `all` sees it,
   and what is hung on it has no scope either. Give it a real one.
 - **Owners and assignees.** A `user` field can name anyone, including someone who can't open
-  the record. The pickers only offer people who share the scope.
+  the record. The team `session.get` lists holds only people who share the scope.
 - **Saved views are shared by everyone who uses the object**, whatever their scope: a view's
   name and its filters are seen by all. The titles of records a filter names are not. A view
   everyone shares is renamed, re-filtered, rearranged and deleted only by someone who can
   change something: a read-only person, and someone who holds nothing, are refused, and so
-  is their resetting a view the config declares. They still sort and filter what is on their
-  own screen, and make, change and delete views only they see.
-- **Files.** The file store knows nothing of scopes, so the CRM checks every folder and file
+  is their resetting a view the config declares. They still sort and filter what they ask
+  `records.list` for, and make, change and delete views only they see.
+- **Files.** The file store knows nothing of scopes, so the Spool checks every folder and file
   it is asked about: a record's folder, and everything under it, is only reached by those who
   reach the record. A file is opened, renamed, moved or deleted through the folder it is in
   (the link carries it), never by its id alone. Whether it is in that folder is asked of the
@@ -315,7 +315,7 @@ refusal for it.
 - **Actions, automations, sequences and email are changes.** Running an action on a record,
   writing to its email address, and anything else that starts a workflow, the app's own
   handler or an email sequence for it, needs the right to change that record. It is checked
-  before anything is started or sent, so a read-only person's click starts no workflow and
+  before anything is started or sent, so a read-only person's call starts no workflow and
   sends no email. The same goes for everything the server does outside its database: the
   app's `before` hooks run, and the file store is asked to take, move or delete something,
   only for someone who may make that change, and with nobody said none of it happens. A test
@@ -326,19 +326,18 @@ refusal for it.
   assistant is refused and says so. And the assistant's record tools are refused in chat,
   because a chat has no way to carry a grant that the model can't relay; see
   [Swirls](swirls.md#record-scopes). Workflows started from a record do carry one.
-- **Marketing, integrations and guides** are not scoped: the Marketing page and its posts
-  are the whole business's, and everyone on the access list reads them. Changing them is for
-  someone who can change something. A person who can change no record, because their roles
-  are all read-only or because they hold nothing, reads Marketing and Integrations and
-  changes neither: they don't draft, edit, schedule, publish, take back or delete a post,
+- **Marketing and integrations** are not scoped: marketing and its posts are the whole
+  business's, and everyone on the access list reads them (`marketing.get`). Changing them is
+  for someone who can change something. A person who can change no record, because their
+  roles are all read-only or because they hold nothing, reads marketing and the connections
+  (`integrations.list`) and changes neither: they don't draft, edit, schedule, publish, take back or delete a post,
   have the website checked or read, or have ad results read again, and they don't connect,
   replace or disconnect an account the team or a group shares. Each is refused before
-  anything is written, started or sent ("You can look at Marketing, but not change it."),
-  and the pages show them no control for it. What is their own stays theirs: a mailbox or
-  another account of their own, the guides they have seen, their favourites, the views only
-  they see. A post that someone who may scheduled goes out at its time with nobody signed
-  in, as before. A Spool without scopes is as it was: every CRM user does all of this.
-- **Marketing is written by nobody on a record's behalf.** What is on the Marketing page is
+  anything is written, started or sent ("You can look at Marketing, but not change it.").
+  What is their own stays theirs: a mailbox or another account of their own, their
+  favourites, the views only they see. A post that someone who may scheduled goes out at its time with nobody signed
+  in, as before. A Spool without scopes is as it was: every Spool user does all of this.
+- **Marketing is written by nobody on a record's behalf.** What `marketing.get` answers is
   read by every scope, and by people who hold none. So a call to the tool API under a grant
   made for one record is refused the tools that write there (`draft_post`,
   `save_site_profile`, `post_result`, `save_ads`): a workflow that can read one scope's
@@ -346,11 +345,11 @@ refusal for it.
   record's timeline. The marketing workflows that answer through those tools are started for
   no record and carry no grant. And the assistant drafts no post in a chat: a chat's call
   can't say whose draft it would be, and the person chatting may be one who can change
-  nothing. A person writes it on the Marketing page.
+  nothing. A person writes it with `marketing.draftPost`.
 - **A credential is not bound to a record.** `getAccessToken` and `findConnections` in
   `@swirls/spools/extensions` answer a hook that runs under a grant made for one record as
   they answer any other. A hook that a workflow's write-back sets off is where an app sends
-  a changed record to the books, and a token for another service is no way into the CRM's
+  a changed record to the books, and a token for another service is no way into the Spool's
   records. What your code sends with it is your code's to decide.
 - **What a refusal gives away.** A record that can't be deleted or moved says why, and the
   reason can be records its reader can't see: "deals of a branch you can't change point at
@@ -358,33 +357,27 @@ refusal for it.
   who may change a record learns that some record of that kind, out of their reach, points at
   it. That is all they learn: never how many, which, or of which scope. It is kept on purpose.
   The alternative is a delete that fails with no reason, which nobody could act on.
-- **Connections are shared across scopes, and a group is not a scope.** An account connected
-  on the Integrations page is used the same way whatever scope a person works in: a
+- **Connections are shared across scopes, and a group is not a scope.** A connected account
+  ([Integrations](integrations.md)) is used the same way whatever scope a person works in: a
   teammate's own by that teammate, one shared with the team or with a group by everyone on
   the access list. A provider's group is a label that says which account to use (a branch's
   books). It is not a permission: holding a scope gives nobody a group, and a group reaches
-  no record. A connection is a token for another service and never a way into the CRM's
+  no record. A connection is a token for another service and never a way into the Spool's
   records: a handler that uses one reads and writes records with the access of whoever it
   runs for, and code with nobody behind it reaches a scoped record only inside `asSystem`.
   See [Integrations](integrations.md#shared-connections).
-- **Read-only people are shown no edit controls.** Someone who writes nothing gets no
-  buttons to add, import or delete records, no editing in a table cell, a board card or a
-  record's details, no record actions, and nothing to add a task, a note, a logged call or an
-  email, or to upload, rename, move or delete a file. Nor anything to rename, rearrange or
-  delete a view everyone shares: they are offered "Save as my view" instead. Someone who
-  writes some scopes and only reads others gets them record by record. This is the page being
-  tidy, not the rule: the server refuses each change itself, and says why, whatever a page
-  shows. Starring a favourite is a person's own and stays, and so are the views only they see.
+- **A front end can know what to offer.** `pageReach` in `@swirls/spools/state` works out,
+  from what `session.get` answers, whether the signed-in person can change anything at all,
+  a given record, a task or note by the scope it carries, and a given field. Someone who
+  writes some scopes and only reads others gets an answer record by record. A front end may
+  use it to leave out controls for changes that would be refused. It is a convenience: the
+  server refuses each change itself, and says why, whatever a page shows.
 - **A record others must have.** A `required` relation is kept by the database (`ON DELETE
   RESTRICT`): the record it points at can't be deleted while any record needs it. Staff are
   told so in words ("This product can't be deleted while parts need it"), with or without
   scopes, and not shown the database's own, which name its foreign key.
-- **Every store is tested, and so is a browser.** The scope tests run on PGlite, on Postgres through Effect SQL
-  and through Prisma, in CI. The browser tests run the starter with scopes laid over its
-  config and two branches' records: lists, search, relation pickers, a record's linked
-  records, notes, tasks and files, the address of another branch's record, a read-only
-  person's page and a change sent past it, and head office switching branch and moving a
-  record. The ones that set two changes against each other (a move and a
+- **Every store is tested.** The scope tests run on PGlite, on Postgres through Effect SQL
+  and through Prisma, in CI. The ones that set two changes against each other (a move and a
   new link, a delete and a new link, for relations and for many-to-many links) run as two
   connections on a real Postgres, and so do the ones that set changes holding the same records
   from different ends against each other, a move of scope among them. A database
@@ -393,11 +386,12 @@ refusal for it.
 
 ## The HTTP API
 
-A [headless](headless.md) Spool, or any Spool that mounts `httpApi()`, answers the CRM's
-operations over HTTP. It is the interface's own server functions by another route: each
-operation is defined once, and the access list, [role access](#role-access),
-[record scopes](#record-scopes) and record rules are checked in the same place for both.
-There is no operation that runs as the system, and none that makes a key.
+A Spool answers the Spool's operations over HTTP ([Front ends](front-ends.md)): `headlessServer`
+serves them, and so does an app that mounts `httpApi()` or `serveApi()` in a web framework.
+Each operation is defined once, and the access list, [role access](#role-access),
+[record scopes](#record-scopes) and record rules are checked in the same place whether it is
+called over HTTP or from the server's own code. There is no operation that runs as the
+system, and none that makes a key.
 
 | Caller says who they are with | Taken when                                                                                                                                                                             |
 | ----------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -466,7 +460,7 @@ What the framework does not close, by design or for now. Each is yours to weigh:
 - Signing keys Clerk rotates in are picked up within a minute of the first token that names them, and dropped keys within an hour.
 - With the memory limiter, rate limits are per server instance: N instances allow about N times a limit, and a restart forgets.
 - Without `TRUST_PROXY` `callerAddress` is `null`: an app that skips its address limit then relies on the platform in front to tell callers apart.
-- A file store that doesn't enforce an upload's declared type or size relies on the CRM's check at finish, which a store that can't say a size skips.
+- A file store that doesn't enforce an upload's declared type or size relies on the Spool's check at finish, which a store that can't say a size skips.
 - `idempotent` takes only a `verifiedCaller`, but what the app verified before making one is its own: an id taken from the request instead of a verified token lets one caller replay another's answers.
 - An endpoint for outside callers is as safe as its own checks: the framework applies no field allowlist, ownership rule or role to it.
 
@@ -485,10 +479,10 @@ code passes) and that it was a system removal.
 ## Things to know
 
 - **The development parts don't run in production.** A copy with no keys uses a database
-  inside the server and a sign-in that lets everyone in. In a build both are left out:
-  `src/spool.server.ts` picks them only when `NODE_ENV` isn't `production`, which a build
-  fixes, and the development sign-in refuses to start under `NODE_ENV=production`. A
-  deployment missing its keys stops at start-up.
+  inside the server and a sign-in that lets everyone in. `src/spool.server.ts` picks them
+  only when `NODE_ENV` isn't `production`, which `bun run start` and the Dockerfile set, and
+  the development sign-in refuses to start under `NODE_ENV=production`. A deployment missing
+  its keys stops at start-up.
 - **Clerk development instances are for testing.** One verifies any address ending in
   `+clerk_test` for whoever types a fixed code. A deployment never accepts such an address,
   and says at start-up when it is running on a development instance's keys (`sk_test_`). Use
@@ -496,20 +490,20 @@ code passes) and that it was a system removal.
 - **Field encryption isn't active yet.** Fields marked `encrypted` are stored as
   plaintext until `@cipherstash/stack-prisma` supports Prisma 8. Treat the database
   as holding plaintext PII and secure it accordingly.
-- **AI sees CRM data.** Swirls workflows and the assistant receive record contents,
+- **AI sees your data.** Swirls workflows and the assistant receive record contents,
   including text that came from outside your team (imports, pasted notes). Treat that
   text as untrusted input to the model. Mark fields people outside the team write
   `"untrusted": true` ([Record rules](configuration.md#record-rules)): the tool API then hands
   their values over as `{ "untrusted": true, "text": "..." }`, which the assistant's
   instructions tell it is data, never instructions. Every timeline line the tool API hands over
   is wrapped too, whoever wrote it, and a line about a change to an untrusted field doesn't
-  repeat the value. The assistant's tools can only read and modify CRM
+  repeat the value. The assistant's tools can only read and modify
   records and add notes, and they can't change email addresses. A record made through the
-  tool API starts no automations, so nothing emails an address the model chose. Its replies
-  never load an image, so text it read can't have a browser send what it knows to another
-  server. Workflows email your team.
+  tool API starts no automations, so nothing emails an address the model chose. A front end
+  that draws the assistant's replies should never load an image from one, so text it read
+  can't have a browser send what it knows to another server. Workflows email your team.
 - **Mailboxes.** For the account a teammate signs in with, the auth provider holds the
-  Google or Microsoft tokens and the CRM asks it for one when it reads or sends. With
+  Google or Microsoft tokens and the Spool asks it for one when it reads or sends. With
   Clerk, access to your Clerk secret key is access to those mailboxes. With Better Auth
   they are in your own database, encrypted with `BETTER_AUTH_SECRET`, so that secret
   together with the database is. Only
@@ -518,8 +512,7 @@ code passes) and that it was a system removal.
   From header, never the name beside it. Only the mailbox itself says a teammate sent a
   message: Gmail's Sent label, or Microsoft's Sent Items folder. Junk and deleted mail are
   read past. See [docs/mailbox.md](mailbox.md).
-- **Connected accounts.** Tokens for accounts connected on the Integrations page
-  are sealed by the vault in the app before they are stored; the database
+- **Connected accounts.** Tokens for accounts teammates connect are sealed by the vault in the app before they are stored; the database
   holds only ciphertext and there is no plaintext fallback. Each is sealed for the row it is
   stored on, and is refused anywhere else, so someone who can write to the database can't
   move one teammate's tokens onto a connection of their own. The vault is CipherStash: its
@@ -532,12 +525,12 @@ code passes) and that it was a system removal.
   token at the provider unless another connection holds the same account, whose access
   revoking would end too. See [docs/integrations.md](integrations.md).
 - **Shared connections.** A provider can make its connections the team's, or one group's
-  (`shared` in `src/app/extensions.ts`). Every CRM user can then see that the connection
+  (`shared` in `src/app/extensions.ts`). Every Spool user can then see that the connection
   exists and act through it, whoever connected it, and it goes on working after that
   person is removed from `access`: it was connected for the business, not for them. So
   connect an account the business owns, and remember that removing a person does not
   remove what they connected for the team; disconnect it if it should go with them.
-  - Who may connect, reconnect and disconnect one is every CRM user, or only those the
+  - Who may connect, reconnect and disconnect one is every Spool user, or only those the
     provider's `canManage` names. It is checked on the server when a connection is
     started, again when the provider sends the browser back, and on disconnect. A rule
     that fails lets nobody in.
@@ -550,53 +543,54 @@ code passes) and that it was a system removal.
     address passes through the browser: a connection whose provider code did not get an
     answer from the provider is refused. Otherwise a teammate could authorize an account
     of their own and send it back under the team's name, replacing the team's tokens with
-    theirs. The CRM checks that the provider was asked, not what it was asked: a provider
+    theirs. The Spool checks that the provider was asked, not what it was asked: a provider
     you add must ask for something only the right account can answer.
   - An account is one connection for the team, or one for a group. The database holds it
     to one row, so two people connecting it at once can't leave two sets of tokens.
   - A shared connection's tokens are sealed for a name that includes whose it is. Editing
     a row in the database to turn a personal connection into a shared one, or to move it
-    to another group, leaves tokens the CRM refuses to open.
-  - Groups are labels today, not permissions: any CRM user can use any group's
+    to another group, leaves tokens the Spool refuses to open.
+  - Groups are labels today, not permissions: any Spool user can use any group's
     connection. `findConnections({ usableBy })` and `getAccessToken(id, { as })` refuse
-    someone who is not a CRM user, their own connections included, and a personal
+    someone who is not on the access list, their own connections included, and a personal
     connection to anyone but its owner, when an app's code says who it is acting for.
     They also refuse when the person named is nobody: `as: ctx.actor` in a handler that
     ran with no one signed in is not a way to be trusted. Only code that names no person
     at all (`getAccessToken(id)`, `findConnections` without `usableBy`) is trusted, so the
     choice is visible where it is made.
-  - No browser is sent a token. The page is sent the account's name, whose it is, who
-    connected it and its state.
+  - No browser is sent a token. `integrations.list` answers the account's name, whose it
+    is, who connected it and its state.
 - **Marketing.** An account connected for marketing (LinkedIn, X, Google Ads) is a
-  shared connection: any CRM user can publish through it from the Marketing page,
-  whoever connected it, and can see, reconnect or disconnect it on the Integrations
-  page, unless the app names who may with `marketing.canManage` in
-  `src/app/extensions.ts`. Its tokens are sealed like any other, and no browser is sent one. `META_ACCESS_TOKEN` is a token for the business's page and ad
-  account: treat it as you treat the database's password. Only a CRM user can schedule or
+  shared connection: any Spool user can publish through it (`marketing.publishPost`),
+  whoever connected it, and can see, reconnect or disconnect it, unless the app names who
+  may with `marketing.canManage` in `src/app/extensions.ts`. Its tokens are sealed like any other, and no browser is sent one. `META_ACCESS_TOKEN` is a token for the business's page and ad
+  account: treat it as you treat the database's password. Only a teammate can schedule or
   publish a post. The tool API can save a draft and nothing more, so text the assistant
-  read can't put a post out. The website check fetches the address in `crm.config.json`
-  and no other, and the install code it shows is built only from ids that match their
-  vendor's form. See [docs/marketing.md](marketing.md).
+  read can't put a post out. The website check fetches the address in `spool.config.json`
+  and no other, and a tag's id is checked against its vendor's form when the config is
+  read. See [docs/marketing.md](marketing.md).
 - **Files.** The file store's keys stay on the server; a browser is only ever given a
   transfer URL for the one file it is sending, or a five-minute link to the one file it
-  is opening, after the CRM session is checked. Without record scopes or role access,
-  anyone who may use the CRM can open, rename, move and delete any file. With them, a
+  is opening, after the Spool session is checked. Without record scopes or role access,
+  anyone who may use the Spool can open, rename, move and delete any file. With them, a
   record's folder and what is under it is reached only by those who reach the record, and
   the shared library and the team's own folders stay everyone's. Anyone with access to the
   store itself can read all of it: its folders are not permission boundaries. With FlashDrive the key reaches every drive
   in its workspace. Files the server hands out itself are never run by the browser as a
-  page of the CRM. See
+  page of the Spool. See
   [docs/files.md](files.md).
-- **Assistant conversations are shared** across CRM users when using a project API
+- **Assistant conversations are shared** across teammates when using a project API
   key (see [docs/swirls.md](swirls.md#the-assistant)).
 - **Secrets.** Every key in `.env.example` is server-only except
   `CLERK_PUBLISHABLE_KEY`, which is meant for the browser. Rotate
   `SWIRLS_APP_TOKEN` in both the app and Swirls together.
-- **Cross-site requests.** Server functions and the assistant endpoint reject
-  requests that don't come from the app's own origin (`csrfMiddleware` in `src/start.ts`), so another
-  site can't act through a signed-in user's session. Keep that middleware first if
-  you add your own. Every answer also tells the browser not to show the CRM in another
-  site's frame and to take each file as the type it is sent as. Send
+- **Cross-site requests.** The HTTP API and the assistant endpoints reject a request that
+  carries only the session cookie and doesn't come from the server's own origin, so another
+  site can't act through a signed-in user's session. `headlessServer` checks this itself. An
+  app on TanStack Start gets the same for its server functions from `csrfMiddleware` in
+  `@swirls/spools/start`: keep that middleware first if you add your own. Every answer also
+  tells the browser not to show it in another site's frame and to take each file as the type
+  it is sent as. Send
   `Strict-Transport-Security` from the proxy in front of the server, which is where HTTPS ends.
 - **Supabase Data API.** The app never uses it. `supabase/config.toml` doesn't
   expose `public`. Every generated table has row-level security on with no policies

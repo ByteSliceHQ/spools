@@ -1,9 +1,9 @@
 import { Effect } from 'effect'
 import { z } from 'zod'
 
-import type { CrmObject } from '../crm/config-schema'
-import { idsKey } from '../crm/links'
-import { fieldLabel } from '../crm/naming'
+import type { SpoolObject } from '../core/config-schema'
+import { idsKey } from '../core/links'
+import { fieldLabel } from '../core/naming'
 import {
   appendAudit,
   auditLine,
@@ -18,31 +18,31 @@ import {
   rulesFor,
   sameValue,
   valueKey,
-} from '../crm/rules'
+} from '../core/rules'
 import type { RecordInput, RecordValues } from './records'
 import { Conflict, type DatabaseError, Invalid } from './runtime/errors'
 import { asSystem } from './scopes'
-import { crmConfig, getObject, objectTable } from './spool'
-import type { CrmRecord, CrmValue } from './store/objects'
+import { spoolConfig, getObject, objectTable } from './spool'
+import type { SpoolRecord, SpoolValue } from './store/objects'
 import { and, asc, eq, isNull, neq, not, notNull, oneOf, or, type Predicate } from './store/query'
 import { Store } from './store/store'
 
 /**
- * Record rules (src/crm/rules.ts) as the data layer enforces them: on every
+ * Record rules (src/core/rules.ts) as the data layer enforces them: on every
  * write, whoever makes it, through `records.ts` and `service.ts`. What a rule
  * refuses is said in words for staff: `Conflict` for a uniqueness rule,
  * `Invalid` for the others.
  */
 
 /** A row's values by key, as the store keys them, from a stored record or checked input. */
-type Row = Readonly<Record<string, CrmValue>>
+type Row = Readonly<Record<string, SpoolValue>>
 
 /**
  * The rows a uniqueness rule's `where` picks out, as a store condition: the
  * same as its partial index says (schema-sql.ts `conditionSql`), so the data
  * layer and the database agree. Null for every row.
  */
-const uniqueWhere = (obj: CrmObject, where: RuleConditions | undefined): Predicate | null =>
+const uniqueWhere = (obj: SpoolObject, where: RuleConditions | undefined): Predicate | null =>
   foldConditions<Predicate>(where, {
     one: (c) => {
       const column = valueKey(obj, c.field)
@@ -78,7 +78,7 @@ export const rowOf = (values: RecordValues): Row =>
 
 /** The field a row's key is the value of: `company` for `companyId`, `tags` for `tagsIds`. */
 export function fieldOfKey(
-  obj: CrmObject,
+  obj: SpoolObject,
   key: string,
 ): { field: string; links: boolean } | undefined {
   if (Object.hasOwn(obj.fields, key) && obj.fields[key]?.type !== 'relations') {
@@ -213,7 +213,7 @@ export const clashOr =
  * the record is under doesn't except. `records.ts` refuses a change to their
  * links (`writeLinks`).
  */
-export function frozenLinks(objectKey: string, previous: CrmRecord | null): Set<string> {
+export function frozenLinks(objectKey: string, previous: SpoolRecord | null): Set<string> {
   const obj = getObject(objectKey)
   const locked = isLocked(obj, previous ?? undefined)
 
@@ -242,7 +242,7 @@ export function frozenMessage(objectKey: string, field: string): string {
   return obj.fields[field]?.immutable ? immutableMessage(label) : lockMessage(obj)
 }
 
-const appendOnlyMessage = (obj: CrmObject) =>
+const appendOnlyMessage = (obj: SpoolObject) =>
   `${obj.labelPlural} stay as they were written: one can be added or deleted, not changed.`
 
 const immutableMessage = (label: string) =>
@@ -257,10 +257,10 @@ const immutableMessage = (label: string) =>
 export type Readable = ReadonlySet<string> | null
 
 /** Whether a field's value may be named, or compared with what is stored, for whoever the refusal is for. */
-const known = (obj: CrmObject, readable: Readable, field: string) =>
+const known = (obj: SpoolObject, readable: Readable, field: string) =>
   readable === null || readable.has(valueKey(obj, field))
 
-function lockMessage(obj: CrmObject, readable: Readable = null): string {
+function lockMessage(obj: SpoolObject, readable: Readable = null): string {
   if (obj.lock?.message) {
     return obj.lock.message
   }
@@ -289,7 +289,7 @@ function lockMessage(obj: CrmObject, readable: Readable = null): string {
  */
 export function changeRefusal(
   objectKey: string,
-  previous: CrmRecord,
+  previous: SpoolRecord,
   values: RecordValues,
   readable: Readable = null,
 ): Invalid | null {
@@ -322,7 +322,7 @@ export function changeRefusal(
 }
 
 /** Whether any rule of this object needs the record as it is before a change is checked. */
-export const rulesNeedPrevious = (obj: CrmObject): boolean =>
+export const rulesNeedPrevious = (obj: SpoolObject): boolean =>
   (obj.unique ?? []).length > 0 ||
   obj.lock !== undefined ||
   obj.parentLock !== undefined ||
@@ -350,7 +350,7 @@ const linksSent = z.union([
 export function readonlyRefusal(
   objectKey: string,
   values: RecordInput,
-  previous?: CrmRecord,
+  previous?: SpoolRecord,
   readable: Readable = null,
 ): Invalid | null {
   const obj = getObject(objectKey)
@@ -365,7 +365,7 @@ export function readonlyRefusal(
     // Someone who can't read what the record holds is refused any value: no comparison to learn from.
     if (previous && !known(obj, readable, of.field)) {
       const label = fieldLabel(of.field, obj.fields[of.field])
-      return new Invalid({ message: `${label} is kept by the CRM itself and can't be set here.` })
+      return new Invalid({ message: `${label} is kept by the Spool itself and can't be set here.` })
     }
 
     let changes: boolean
@@ -393,7 +393,7 @@ export function readonlyRefusal(
 
     if (changes) {
       const label = fieldLabel(of.field, obj.fields[of.field])
-      return new Invalid({ message: `${label} is kept by the CRM itself and can't be set here.` })
+      return new Invalid({ message: `${label} is kept by the Spool itself and can't be set here.` })
     }
   }
 
@@ -403,7 +403,7 @@ export function readonlyRefusal(
 // ── Audited fields: a trail of what people changed ──────────────────────────
 
 /** A value as a line of an audit trail shows it: a select by its label, a day and time in UTC. */
-function auditText(obj: CrmObject, field: string, value: CrmValue): string {
+function auditText(obj: SpoolObject, field: string, value: SpoolValue): string {
   const def = obj.fields[field]
   const one = scalar.safeParse(value).data
 
@@ -425,14 +425,14 @@ function auditText(obj: CrmObject, field: string, value: CrmValue): string {
 /**
  * What a person's change adds to the audit trails of its record: for each
  * `audit` field the change gives a new value, a line saying who, when, before
- * and after (src/crm/rules.ts `auditLine`), added to the text field the rule
+ * and after (src/core/rules.ts `auditLine`), added to the text field the rule
  * names. Empty when the change touches no audited field. `values` are the
  * change once checked (`parseInput`), and `sent` what it says of the trail
  * fields itself, if anything: the lines go after that.
  */
 export function auditTrail(
   objectKey: string,
-  previous: CrmRecord,
+  previous: SpoolRecord,
   values: RecordValues,
   who: string,
   at: Date,
@@ -489,7 +489,7 @@ export const uniqueViolations = Effect.fn('rules.uniqueViolations')(function* (o
   const store = yield* Store
   const found: Violation[] = []
 
-  for (const [objectKey, obj] of Object.entries(crmConfig().objects)) {
+  for (const [objectKey, obj] of Object.entries(spoolConfig().objects)) {
     if (only !== undefined && objectKey !== only) {
       continue
     }

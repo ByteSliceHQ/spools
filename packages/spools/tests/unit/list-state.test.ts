@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test'
 
-import { crmConfigSchema } from '../../src/crm/config-schema'
-import type { Condition } from '../../src/crm/filters'
+import { spoolConfigSchema } from '../../src/core/config-schema'
+import type { Condition } from '../../src/core/filters'
 import {
   addCondition,
   asSaved,
@@ -16,13 +16,13 @@ import {
   toggleSort,
   toPage,
   writeListState,
-} from '../../src/crm/list-state'
+} from '../../src/core/list-state'
 import example from '../fixtures/example.config.json' with { type: 'json' }
 
-// What a list shows, as its address carries it (src/crm/list-state.ts): the
+// What a list shows, as its address carries it (src/core/list-state.ts): the
 // CRM's rules for a filtered list, with no page to draw it.
 
-const { objects } = crmConfigSchema.parse(example)
+const { objects } = spoolConfigSchema.parse(example)
 const known = { objects, objectKey: 'deals' }
 
 describe('a list address', () => {

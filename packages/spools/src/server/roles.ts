@@ -1,7 +1,7 @@
 import { Clock, Context, Effect, Layer } from 'effect'
 import { z } from 'zod'
 
-import { heldRoles, isAdmin } from '../crm/roles'
+import { heldRoles, isAdmin } from '../core/roles'
 import {
   type AuthError,
   type DatabaseError,
@@ -12,16 +12,16 @@ import {
   type ScopeRefused,
   type Timeout,
 } from './runtime/errors'
-import { crmConfig, spool } from './spool'
+import { spoolConfig, spool } from './spool'
 import { Store } from './store/store'
 import { TeamRole } from './store/tables'
-import { type CrmUser, isAllowed } from './users'
+import { type StaffUser, isAllowed } from './users'
 
 /**
- * Who holds which role (`roles` in crm.config.json; the `team_roles` table).
+ * Who holds which role (`roles` in spool.config.json; the `team_roles` table).
  *
- * A role changes what Home and the sidebar show someone (src/crm/roles.ts). It
- * is no part of access control: nothing here is asked when a record is read or
+ * A role says what someone starts from (src/core/roles.ts). Holding one is no
+ * part of access control by itself: nothing here is asked when a record is read or
  * written. Roles are kept by email so that someone can be given theirs before
  * they have ever signed in, and only the people `access.admins` names set them.
  */
@@ -36,36 +36,37 @@ type Failure = AuthError | Timeout | ExtensionError | DatabaseError | ScopeRefus
  *
  * - the app's own (`roles` in src/app/extensions.ts), when it has one;
  * - else the auth adapter's, when it gives one (Clerk: `clerk({ roles: ... })`);
- * - else the CRM's own table, `team_roles`, which the Team page writes.
+ * - else the Spool's own table, `team_roles`, which a front end's team page writes.
  *
  * A source only says what a person holds. What a role means (`roles` in
- * crm.config.json) is the same whichever answers, and a role the config
+ * spool.config.json) is the same whichever answers, and a role the config
  * doesn't have counts for nothing.
  */
 export class Roles extends Context.Service<
   Roles,
   {
     /** The roles this person holds, as the source names them. */
-    readonly held: (user: Pick<CrmUser, 'id' | 'email'>) => Effect.Effect<string[], Failure, Store>
+    readonly held: (
+      user: Pick<StaffUser, 'id' | 'email'>,
+    ) => Effect.Effect<string[], Failure, Store>
     /**
-     * Where roles are kept when it is not in the CRM: "Clerk", "your own code".
-     * Null for the CRM's own table.
+     * Where roles are kept when it is not in the Spool: "Clerk", "your own code".
+     * Null for the Spool's own table.
      */
     readonly managedIn: string | null
     /**
-     * Gives a person exactly these roles, for a source the Team page can write
-     * to: the CRM's own table, or a provider with an API for it (Clerk's public
-     * metadata). Without it roles are changed where they are kept, and the
-     * Team page only shows them. Called for an admin, with roles the config has.
+     * Gives a person exactly these roles, for a source a front end's team page can write
+     * to: the Spool's own table, or a provider with an API for it (Clerk's public
+     * metadata). Without it roles are changed where they are kept, and a front end's team page only shows them. Called for an admin, with roles the config has.
      */
     readonly set?: (
-      user: Pick<CrmUser, 'id' | 'email'>,
+      user: Pick<StaffUser, 'id' | 'email'>,
       roles: readonly string[],
-      by: Pick<CrmUser, 'id'>,
+      by: Pick<StaffUser, 'id'>,
     ) => Effect.Effect<void, Failure, Store>
   }
 >()('spools/Roles') {
-  /** The CRM's own: the `team_roles` table, by email, written from the Team page. */
+  /** The Spool's own: the `team_roles` table, by email, written from a front end's team page. */
   static readonly stored = Layer.succeed(
     Roles,
     Roles.of({
@@ -129,7 +130,7 @@ export class Roles extends Context.Service<
         const roles = yield* Roles
         const kept = new Map<string, { held: string[]; expires: number }>()
 
-        const held = Effect.fn('Roles.held')(function* (user: Pick<CrmUser, 'id' | 'email'>) {
+        const held = Effect.fn('Roles.held')(function* (user: Pick<StaffUser, 'id' | 'email'>) {
           const now = yield* Clock.currentTimeMillis
           const hit = kept.get(user.id)
 
@@ -160,41 +161,43 @@ export class Roles extends Context.Service<
 }
 
 /** The roles this person holds, of the ones the config has, in its order. */
-export const rolesOf = Effect.fn('roles.rolesOf')(function* (user: Pick<CrmUser, 'id' | 'email'>) {
-  if (!crmConfig().roles) {
+export const rolesOf = Effect.fn('roles.rolesOf')(function* (
+  user: Pick<StaffUser, 'id' | 'email'>,
+) {
+  if (!spoolConfig().roles) {
     return []
   }
 
-  return heldRoles(crmConfig(), yield* (yield* Roles).held(user))
+  return heldRoles(spoolConfig(), yield* (yield* Roles).held(user))
 })
 
-/** Whether this person sets roles, and so sees the Team page. */
-export const adminOf = (user: Pick<CrmUser, 'email'>): boolean =>
-  isAdmin(crmConfig().access.admins, user.email)
+/** Whether this person sets roles, and so sees a front end's team page. */
+export const adminOf = (user: Pick<StaffUser, 'email'>): boolean =>
+  isAdmin(spoolConfig().access.admins, user.email)
 
 /** What a person's session says about roles: theirs, and whether they set other people's. */
-export const roleSession = Effect.fn('roles.roleSession')(function* (user: CrmUser) {
+export const roleSession = Effect.fn('roles.roleSession')(function* (user: StaffUser) {
   return { held: yield* rolesOf(user), admin: adminOf(user) }
 })
 
-/** What the Team page sends (src/server/roles.functions.ts). */
+/** What a front end's a front end's team page is sent (operations/roles.ts). */
 export const setInput = z.object({
   email: z.string().trim().toLowerCase().email().max(320),
   roles: z.array(z.string().max(60)).max(20),
 })
 
-const mustBeAdmin = (user: CrmUser) =>
+const mustBeAdmin = (user: StaffUser) =>
   failWhen(!adminOf(user), () => new Invalid({ message: 'Only an admin can see or set roles' }))
 
 /**
- * Everyone with a role or who has signed in, for the Team page: the people the
- * CRM knows, then (when the CRM keeps the roles itself) the addresses that
+ * Everyone with a role or who has signed in, for a front end's team page: the people the
+ * Spool knows, then (when the Spool keeps the roles itself) the addresses that
  * were given one ahead of their first sign-in. `managedIn` says where roles are
  * set when it is somewhere else, and the page then only shows them. For admins.
  */
 export const listTeam = Effect.fn('roles.listTeam')(function* (
-  asker: CrmUser,
-  known: readonly CrmUser[],
+  asker: StaffUser,
+  known: readonly StaffUser[],
 ) {
   yield* mustBeAdmin(asker)
 
@@ -237,8 +240,8 @@ export const listTeam = Effect.fn('roles.listTeam')(function* (
       email,
       name: email,
       signedIn: false,
-      admin: isAdmin(crmConfig().access.admins, email),
-      roles: heldRoles(crmConfig(), roles),
+      admin: isAdmin(spoolConfig().access.admins, email),
+      roles: heldRoles(spoolConfig(), roles),
     }))
     // A role the config no longer has leaves nothing to show.
     .filter((p) => p.roles.length > 0)
@@ -252,15 +255,15 @@ export const listTeam = Effect.fn('roles.listTeam')(function* (
 
 /**
  * Give someone exactly these roles, by an admin, where the source of roles can
- * be written from the CRM: its own table, or a provider that takes them (Clerk's
+ * be written from the Spool: its own table, or a provider that takes them (Clerk's
  * public metadata). The address must be one the access list lets in, and every
  * role one the config has. Naming no roles takes them all away.
  */
 export const setRoles = Effect.fn('roles.setRoles')(function* (
-  asker: CrmUser,
+  asker: StaffUser,
   input: z.output<typeof setInput>,
-  /** The people the CRM knows, to find whose account a provider's roles are written to. */
-  known: readonly CrmUser[] = [],
+  /** The people the Spool knows, to find whose account a provider's roles are written to. */
+  known: readonly StaffUser[] = [],
 ) {
   yield* mustBeAdmin(asker)
 
@@ -272,7 +275,7 @@ export const setRoles = Effect.fn('roles.setRoles')(function* (
     return yield* new Invalid({ message: `Roles are set in ${managedIn}, not on this page` })
   }
 
-  const configured = Object.keys(crmConfig().roles ?? {})
+  const configured = Object.keys(spoolConfig().roles ?? {})
   const unknown = input.roles.find((role) => !configured.includes(role))
 
   yield* failWhen(
@@ -282,13 +285,13 @@ export const setRoles = Effect.fn('roles.setRoles')(function* (
 
   yield* failWhen(
     !isAllowed(input.email),
-    () => new Invalid({ message: `${input.email} is not on the CRM's access list` }),
+    () => new Invalid({ message: `${input.email} is not on the Spool's access list` }),
   )
 
   const wanted = [...new Set(input.roles)]
   const person = known.find((p) => address(p.email) === input.email)
 
-  // The CRM's own table is by email. A provider's roles are on an account, which has to exist.
+  // The Spool's own table is by email. A provider's roles are on an account, which has to exist.
   if (managedIn !== null && !person) {
     return yield* new Invalid({
       message: `${input.email} has no account yet: roles kept in ${managedIn} are set once they have signed in`,
@@ -297,5 +300,5 @@ export const setRoles = Effect.fn('roles.setRoles')(function* (
 
   yield* set(person ?? { id: '', email: input.email }, wanted, asker)
 
-  return { email: input.email, roles: heldRoles(crmConfig(), wanted) }
+  return { email: input.email, roles: heldRoles(spoolConfig(), wanted) }
 })

@@ -1,7 +1,7 @@
 import { Cause, Effect, type Fiber, Schedule } from 'effect'
 import { z } from 'zod'
 
-import { canRead, canSend, PROVIDERS, type ProviderId } from '../crm/mailbox'
+import { canRead, canSend, PROVIDERS, type ProviderId } from '../core/mailbox'
 import {
   accessToken,
   apiGet,
@@ -14,10 +14,10 @@ import { addActivityOnce, adoptSentEmail, emailSummary, listRecords } from './re
 import { runtime } from './runtime/app'
 import * as config from './runtime/config'
 import { asUser, scopesOn } from './scopes'
-import { crmConfig } from './spool'
+import { spoolConfig } from './spool'
 import { Store } from './store/store'
 import { MailboxSync } from './store/tables'
-import { type CrmUser, Users } from './users'
+import { type StaffUser, Users } from './users'
 
 declare global {
   /**
@@ -29,11 +29,10 @@ declare global {
 
 /**
  * Ingestion: read each teammate's mail and calendar, through the Google or
- * Microsoft account they sign in with and any mailbox they connected on the
- * Integrations page, and put what involves a known contact on that contact's
+ * Microsoft account they sign in with and any mailbox they connected on a front end's integrations page, and put what involves a known contact on that contact's
  * timeline, credited to the teammate whose mailbox it came from.
  *
- * Only messages and meetings with an address that is already on a CRM record are
+ * Only messages and meetings with an address that is already on a Spool record are
  * kept, and only their subject, a short preview and the time. Everything else in
  * the mailbox is read past and never stored. Where the tokens come from is
  * src/server/mailbox.ts's business.
@@ -556,11 +555,11 @@ const INDEX_LIMIT = 20_000
 /** What an email field must hold to be matched against mail. */
 const storedAddress = z.string()
 
-/** Every email address on a CRM record, and the records that carry it. */
+/** Every email address on a Spool record, and the records that carry it. */
 export const buildContactIndex = Effect.fn('sync.buildContactIndex')(function* () {
   const index: ContactIndex = new Map()
 
-  for (const [objectKey, obj] of Object.entries(crmConfig().objects)) {
+  for (const [objectKey, obj] of Object.entries(spoolConfig().objects)) {
     const fields = Object.keys(obj.fields).filter((k) => obj.fields[k]?.type === 'email')
 
     if (fields.length === 0) {
@@ -639,7 +638,7 @@ export const ingest = Effect.fn('sync.ingest')(function* (
       const summary = emailSummary(sent ? 'sent' : 'received', item.subject)
       const externalId = `email:${item.id}`
 
-      // Sent from the CRM a moment ago: it is on the timeline already, without an id.
+      // Sent from the Spool a moment ago: it is on the timeline already, without an id.
       if (
         sent &&
         (yield* adoptSentEmail({ ...ref, actorId: who.userId, summary, at: item.at, externalId }))
@@ -852,7 +851,7 @@ export type SyncRun = {
 
 /**
  * Sync every teammate's account, one after another, sharing one look at the
- * CRM's contacts. Accounts that have waited longest go first, so a run that is
+ * contacts. Accounts that have waited longest go first, so a run that is
  * cut short by `budgetMs` (a serverless function's time limit) still reaches
  * everyone over a few runs.
  */
@@ -883,7 +882,7 @@ export const syncAll = Effect.fn('sync.syncAll')(function* (
   const users = yield* Users
 
   const asOwner = (account: MailboxAccount) =>
-    Effect.flatMap(users.crmUser(account.userId), (owner) =>
+    Effect.flatMap(users.staffUser(account.userId), (owner) =>
       owner
         ? asUser(owner, null)(syncMailbox(account, { now: options.now }))
         : // No longer allowed in: their mailbox is left alone.
@@ -976,13 +975,13 @@ export type MailboxStatus = {
   provider: ProviderId
   label: string
   accountEmail: string
-  /** Set when the mailbox was connected on the Integrations page; null for the sign-in account. */
+  /** Set when the mailbox was connected; null for the sign-in account. */
   connectionId: string | null
   /** A connected mailbox that has to be connected again before it can do anything. */
   needsReconnect: boolean
   /** Mail and calendar can be read, so they are logged on timelines. */
   canRead: boolean
-  /** Emails written in the CRM go out from this mailbox. */
+  /** Emails written in the Spool go out from this mailbox. */
   canSend: boolean
   lastSyncedAt: string | null
   lastError: string | null
@@ -990,7 +989,7 @@ export type MailboxStatus = {
 }
 
 /** The teammate's mailboxes (their sign-in and any they connected) and how the sync is doing on each. */
-export const mailboxStatus = Effect.fn('sync.mailboxStatus')(function* (user: CrmUser) {
+export const mailboxStatus = Effect.fn('sync.mailboxStatus')(function* (user: StaffUser) {
   const store = yield* Store
 
   const [accounts, states] = yield* Effect.all(
@@ -1019,7 +1018,7 @@ export const mailboxStatus = Effect.fn('sync.mailboxStatus')(function* (user: Cr
 export type SyncTotals = { emails: number; meetings: number; problem: string | null }
 
 /** Sync the teammate's own mailboxes now, without waiting for the schedule. */
-export const syncMine = Effect.fn('sync.syncMine')(function* (user: CrmUser) {
+export const syncMine = Effect.fn('sync.syncMine')(function* (user: StaffUser) {
   const total: SyncTotals = { emails: 0, meetings: 0, problem: null }
 
   for (const account of yield* mailboxAccountsOf(user)) {

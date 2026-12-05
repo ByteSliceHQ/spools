@@ -25,14 +25,14 @@ const ENV: Record<string, string> = {
   NO_COLOR: '1',
 }
 
-/** The parts of crm.config.json these tests read and change; everything else passes through. */
+/** The parts of spool.config.json these tests read and change; everything else passes through. */
 const configShape = z.looseObject({
   app: z.looseObject({ name: z.string() }),
   access: z.object({ allowedDomains: z.array(z.string()), allowedEmails: z.array(z.string()) }),
   objects: z.record(
     z.string(),
     z.looseObject({
-      views: z.array(z.looseObject({ columns: z.array(z.string()).optional() })),
+      views: z.array(z.looseObject({ sort: z.unknown().optional() })),
       actions: z.array(z.looseObject({ id: z.string(), run: z.string() })).optional(),
     }),
   ),
@@ -52,7 +52,7 @@ afterAll(async () => {
 })
 
 const readConfig = async (folder: string): Promise<Config> =>
-  configShape.parse(JSON.parse(await readFile(join(folder, 'crm.config.json'), 'utf8')))
+  configShape.parse(JSON.parse(await readFile(join(folder, 'spool.config.json'), 'utf8')))
 
 /** An empty folder for one test. */
 const emptyFolder = async () => {
@@ -66,7 +66,7 @@ const initFolder = async (change: (config: Config) => void = () => {}) => {
   const folder = await emptyFolder()
   const config = await readConfig(STARTER)
   change(config)
-  await writeFile(join(folder, 'crm.config.json'), `${JSON.stringify(config, null, 2)}\n`)
+  await writeFile(join(folder, 'spool.config.json'), `${JSON.stringify(config, null, 2)}\n`)
   await cp(join(STARTER, '.env.example'), join(folder, '.env.example'))
   await cp(join(STARTER, 'supabase/config.toml'), join(folder, 'supabase/config.toml'))
   return folder
@@ -143,7 +143,7 @@ describe('spools', () => {
       expect(result.exitCode).toBe(1)
 
       expect(result.stderr).toContain(
-        'Usage: spools <gen | init | stats | harden | scopes | modules | rules | timeline | ui | keys | check-client>',
+        'Usage: spools <gen | init | stats | harden | scopes | modules | rules | timeline | keys | check-client>',
       )
 
       expect(result.stdout).toBe('')
@@ -152,7 +152,7 @@ describe('spools', () => {
 })
 
 describe('spools init', () => {
-  test('names the CRM, sets who is let in, writes .env with fresh secrets and renames the Supabase project', async () => {
+  test('names the Spool, sets who is let in, writes .env with fresh secrets and renames the Supabase project', async () => {
     const folder = await initFolder()
     const before = await readConfig(folder)
 
@@ -193,8 +193,8 @@ describe('spools init', () => {
     expect([...env.keys()]).toEqual([...example.keys()])
 
     const toml = await readFile(join(folder, 'supabase/config.toml'), 'utf8')
-    expect(toml).toContain('project_id = "birch-co-crm"')
-    expect(result.stdout).toContain('✓ crm.config.json: "Birch & Co", access for birch.test')
+    expect(toml).toContain('project_id = "birch-co-spool"')
+    expect(result.stdout).toContain('✓ spool.config.json: "Birch & Co", access for birch.test')
   })
 
   test('a name ending in "CRM" loses it, and a domain typed as @Acme.Test is tidied', async () => {
@@ -277,20 +277,20 @@ describe('spools init', () => {
     expect(env.get('SWIRLS_APP_TOKEN')).toMatch(/^[0-9a-f]{64}$/)
   })
 
-  test('with nobody allowed in it stops, says the CRM is deny-by-default, and writes nothing', async () => {
+  test('with nobody allowed in it stops, says the Spool is deny-by-default, and writes nothing', async () => {
     const folder = await initFolder((config) => {
       config.access = { allowedDomains: [], allowedEmails: [] }
     })
 
-    const before = await readFile(join(folder, 'crm.config.json'), 'utf8')
+    const before = await readFile(join(folder, 'spool.config.json'), 'utf8')
     const result = await spools(folder, ['init', '--name', 'Acme', '--yes'])
     expect(result.exitCode).toBe(1)
 
     expect(result.stderr).toContain(
-      'You need at least one allowed domain or email: the CRM is deny-by-default.',
+      'You need at least one allowed domain or email: the Spool is deny-by-default.',
     )
 
-    expect(await readFile(join(folder, 'crm.config.json'), 'utf8')).toBe(before)
+    expect(await readFile(join(folder, 'spool.config.json'), 'utf8')).toBe(before)
     expect(existsSync(join(folder, '.env'))).toBe(false)
 
     // One address is enough.
@@ -322,7 +322,7 @@ describe('spools gen', () => {
     expect(result.exitCode).toBe(0)
     const objects = Object.keys((await readConfig(folder)).objects).length
     expect(result.stdout).toContain(`✓ prisma/schema.prisma (${objects} objects + `)
-    expect(result.stdout).toContain('✓ crm.config.schema.json')
+    expect(result.stdout).toContain('✓ spool.config.schema.json')
 
     const schema = await readFile(join(folder, 'prisma/schema.prisma'), 'utf8')
     expect(schema).toContain(`@@map("${key}")`)
@@ -331,7 +331,7 @@ describe('spools gen', () => {
 
     const jsonSchema = z
       .object({ properties: z.record(z.string(), z.unknown()) })
-      .parse(JSON.parse(await readFile(join(folder, 'crm.config.schema.json'), 'utf8')))
+      .parse(JSON.parse(await readFile(join(folder, 'spool.config.schema.json'), 'utf8')))
 
     expect(Object.keys(jsonSchema.properties)).toEqual(
       expect.arrayContaining(['app', 'access', 'objects']),
@@ -351,17 +351,23 @@ describe('spools gen', () => {
     expect(() => JSON.parse(contract())).not.toThrow()
   })
 
-  test('a view column that names no field fails, says which, and writes nothing', async () => {
+  test('a view sorted by a field there is not fails, says which, and writes nothing', async () => {
     const config = await readConfig(STARTER)
     const { key } = firstObject(config)
 
     const folder = await appFolder((config) => {
-      firstObject(config).object.views[0]?.columns?.push('noSuchField')
+      const [view] = firstObject(config).object.views
+
+      if (view === undefined) {
+        throw new Error("the starter config's first object has no views")
+      }
+
+      view.sort = { field: 'noSuchField', dir: 'asc' }
     })
 
     const result = await spools(folder, ['gen', '--no-emit'])
     expect(result.exitCode).toBe(1)
-    expect(result.stderr).toContain('crm.config.json is invalid')
+    expect(result.stderr).toContain('spool.config.json is invalid')
     expect(result.stderr).toContain('unknown field "noSuchField"')
     expect(result.stderr).toContain(`objects.${key}.views[0]`)
     expect(existsSync(join(folder, 'prisma/schema.prisma'))).toBe(false)
@@ -382,7 +388,7 @@ describe('spools gen', () => {
 
     const result = await spools(folder, ['gen', '--no-emit'])
     expect(result.exitCode).toBe(1)
-    expect(result.stderr).toContain('crm.config.json has unresolved run targets')
+    expect(result.stderr).toContain('spool.config.json has unresolved run targets')
 
     expect(result.stderr).toContain(
       `objects.${key}.actions.ghost: no handler "noSuchHandler" in src/app/extensions.ts`,
@@ -399,7 +405,7 @@ describe('spools gen', () => {
 
     // The config's own schema says so now, before gen compares tables (which still covers an adapter's).
     expect(result.stderr).toContain(
-      `its records would be kept in the table "activities", which is one of the CRM's own tables. Rename the object`,
+      `its records would be kept in the table "activities", which is one of the Spool's own tables. Rename the object`,
     )
 
     expect(existsSync(join(folder, 'prisma/schema.prisma'))).toBe(false)
@@ -424,7 +430,7 @@ describe('spools gen and spools modules, with a module', () => {
           "import extensions from './app/extensions'",
           `import extensions from './app/extensions'\nimport { approvals } from '${module}'`,
         )
-        .replace('  extensions,\n', '  extensions,\n  modules: [approvals],\n'),
+        .replace('contactTracking],\n', 'contactTracking, approvals],\n'),
     )
 
     return folder
@@ -435,8 +441,6 @@ describe('spools gen and spools modules, with a module', () => {
     const result = await spools(folder, ['gen', '--no-emit'])
     expect(result.exitCode).toBe(0)
     expect(result.stdout).toContain(' + 1 module tables + ')
-    // Its page and endpoint have no route files yet: gen says so, and still writes.
-    expect(result.stderr).toContain('src/routes/_crm/approvals.tsx is missing')
 
     const schema = await readFile(join(folder, 'prisma/schema.prisma'), 'utf8')
     expect(schema).toContain('@@map("approvals_decisions")')
@@ -451,7 +455,7 @@ describe('spools gen and spools modules, with a module', () => {
           }),
         }),
       })
-      .parse(JSON.parse(await readFile(join(folder, 'crm.config.schema.json'), 'utf8')))
+      .parse(JSON.parse(await readFile(join(folder, 'spool.config.schema.json'), 'utf8')))
 
     expect(jsonSchema.properties.modules.properties.approvals.required).toEqual(['object'])
   })
@@ -460,38 +464,22 @@ describe('spools gen and spools modules, with a module', () => {
     const folder = await withApprovals()
     const config = await readConfig(folder)
     config['modules'] = { approvals: {} }
-    await writeFile(join(folder, 'crm.config.json'), JSON.stringify(config))
+    await writeFile(join(folder, 'spool.config.json'), JSON.stringify(config))
 
     const result = await spools(folder, ['gen', '--no-emit'])
     expect(result.exitCode).toBe(1)
     expect(result.stderr).toContain("The Spool's modules and its own config don't fit together")
-    expect(result.stderr).toContain('crm.config.json modules.approvals: ')
+    expect(result.stderr).toContain('spool.config.json modules.approvals: ')
     expect(existsSync(join(folder, 'prisma/schema.prisma'))).toBe(false)
   })
 
-  test('modules lists what each module adds, and fails until its route files are there', async () => {
+  test('modules lists what each module adds', async () => {
     const folder = await withApprovals()
-    const missing = await spools(folder, ['modules'])
-    expect(missing.exitCode).toBe(1)
-    expect(missing.stdout).toContain('Approvals (approvals)')
-    expect(missing.stdout).toContain('    fields on others: deals.approval')
-    expect(missing.stdout).toContain('    tables: approvals_decisions')
-    expect(missing.stderr).toContain('src/routes/api/approvals.$id.ts is missing')
-
-    // What it prints for each missing file is the file.
-    for (const [file, from] of [
-      ['src/routes/_crm/approvals.tsx', 'approvalsPage'],
-      ['src/routes/api/approvals.$id.ts', 'approvalHandlers'],
-    ] as const) {
-      const printed = missing.stderr.split(`${file}:\n\n`)[1]?.split('\n\n\n')[0] ?? ''
-      expect(printed).toContain(from)
-      await mkdir(dirname(join(folder, file)), { recursive: true })
-      await writeFile(join(folder, file), printed)
-    }
-
-    const mounted = await spools(folder, ['modules'])
-    expect(mounted.exitCode).toBe(0)
-    expect(mounted.stdout).toContain('every route file the modules expect is there (2)')
+    const result = await spools(folder, ['modules'])
+    expect(result.exitCode).toBe(0)
+    expect(result.stdout).toContain('Approvals (approvals)')
+    expect(result.stdout).toContain('    fields on others: deals.approval')
+    expect(result.stdout).toContain('    tables: approvals_decisions')
   })
 
   test('rules reads the composed config: a module’s rule on the app’s object is checked', async () => {
@@ -507,9 +495,9 @@ describe('spools gen and spools modules, with a module', () => {
       server
         .replace(
           "import extensions from './app/extensions'",
-          `import extensions from './app/extensions'\nimport { defineModule } from '${join(REPO, 'packages/spools/src/crm/modules.ts')}'`,
+          `import extensions from './app/extensions'\nimport { defineModule } from '${join(REPO, 'packages/spools/src/core/modules.ts')}'`,
         )
-        .replace('  modules: [approvals],\n', `  modules: [approvals, ${ruled}],\n`),
+        .replace('contactTracking, approvals],\n', `contactTracking, approvals, ${ruled}],\n`),
     )
 
     const rules = await spools(folder, ['rules'])

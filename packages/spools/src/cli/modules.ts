@@ -1,13 +1,10 @@
 #!/usr/bin/env bun
 /**
- * spools modules: what each module of the app's Spool contributes, and the
- * route files they expect. Exits 1 when a route file is missing or is the
- * app's own, printing what to put in the missing ones.
+ * spools modules: what each module of the app's Spool contributes.
  *
  * Usage: spools modules
  */
 import { ModuleConflict, spool } from '../server/spool'
-import { routeProblems, routeStatus } from './module-routes'
 
 const root = `${process.cwd()}/`
 
@@ -53,32 +50,11 @@ for (const module of installed) {
       ),
       ...list('kept from the assistant', config.assistant?.deny ?? []),
       ...list('roles', Object.keys(config.roles ?? {})),
-      ...list('guides', Object.keys(config.guides ?? {})),
       ...list(
         'tables',
         module.tables.map((table) => table.name),
       ),
-      ...list('settings', module.settings ? [`modules.${module.name} in crm.config.json`] : []),
-      ...list(
-        'routes',
-        module.routes.map((route) => route.file),
-      ),
+      ...list('settings', module.settings ? [`modules.${module.name} in spool.config.json`] : []),
     ].join('\n'),
   )
 }
-
-const statuses = routeStatus(root, installed)
-const problems = routeProblems(statuses)
-
-if (problems.length === 0) {
-  console.log(`\n✓ every route file the modules expect is there (${statuses.length})`)
-  process.exit(0)
-}
-
-console.error(`\n${problems.join('\n')}`)
-
-for (const status of statuses.filter(({ state }) => state === 'missing')) {
-  console.error(`\n${status.claim.file}:\n\n${status.contents}`)
-}
-
-process.exit(1)

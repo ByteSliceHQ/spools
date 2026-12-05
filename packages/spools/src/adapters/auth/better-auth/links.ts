@@ -1,15 +1,16 @@
 import { Effect } from 'effect'
 
 import { textToHtml } from '../../../server/email'
+import { pageFrom } from '../../../server/front-end'
 import { runServer } from '../../../server/runtime/app'
 import { Email } from '../../../server/runtime/email'
 import { messageOf } from '../../../server/runtime/errors'
-import { crmConfig } from '../../../server/spool'
+import { spoolConfig } from '../../../server/spool'
 import { and, contains, gt, startsWith } from '../../../server/store/query'
 import { Store } from '../../../server/store/store'
 import { isAllowed } from '../../../server/users'
 import { inProduction } from './settings'
-import { LINK, LINK_MINUTES, SIGN_IN } from './shared'
+import { LINK, LINK_MINUTES } from './shared'
 import { AuthVerification } from './tables'
 
 /**
@@ -36,7 +37,7 @@ const waitingAt = (email: string) =>
   )
 
 function letter(to: string, link: string) {
-  const app = crmConfig().app.name
+  const app = spoolConfig().app.name
 
   const text = [
     `Open this link to sign in to ${app}:`,
@@ -86,7 +87,7 @@ const send = Effect.fn('BetterAuth.sendLink')(function* (email: string, link: st
 export async function sendLink(email: string, token: string, origin: string): Promise<void> {
   try {
     if (isAllowed(email)) {
-      await runServer(send(email, `${origin}${SIGN_IN}#${LINK}=${token}`))
+      await runServer(send(email, `${pageFrom(origin, 'signIn')}#${LINK}=${token}`))
     }
   } catch (cause) {
     console.error(`[auth] A sign-in link could not be sent: ${messageOf(cause)}`)

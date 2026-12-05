@@ -3,68 +3,82 @@
 '@swirls/create-spools': minor
 ---
 
-A Spool can run headless: the CRM's server with no interface, behind a front end of your own.
+Spools is headless. It is the backend for custom business software, behind an HTTP API, and draws nothing: the
+front end is yours, on any framework.
 
-- **Operations.** Everything the CRM does for whoever asks is now defined once, as an
-  operation (`@swirls/spools/operations`). The interface's server functions run them, and
-  so does everything below.
-- **The HTTP API.** `httpApi()` from `@swirls/spools/http` is one `Request` to `Response`
-  handler that answers every operation at `POST /api/v1/<name>`, on any server. Whoever
-  calls is checked as in the interface: the access list, record scopes and role access all
-  apply. A caller is known by the session cookie on the same site, or by a sign-in token
-  sent as a bearer token, which is taken only from the front ends you name.
-- **A typed client.** `createClient` from `@swirls/spools/client` knows every operation by
-  name, what it takes and what it answers.
-- **Your objects, typed.** `spools gen` writes `src/crm.types.ts` from the config, and
-  `createClient<Crm>()` then knows every field: `crm.records('deals').create({ ... })`.
-  `GET /api/v1/openapi.json` describes the API as OpenAPI 3.1.
+**Removed.** The interface a Spool came with is gone, with everything that existed only to
+describe it:
+
+- The pages, views and components (`@swirls/spools/pages/*`, `ui/*`, `theme.css`,
+  `auth/*/ui`), the framework's own server functions, and the starter's `src/routes`,
+  `src/spool.ui.ts`, `vite.config.ts` and build.
+- Layouts (`ui` in `spool.config.json`, `spools ui`), in-app guides (`guides`,
+  `@swirls/spools/guides`, the `guide_progress` table) and alerts.
+- A module's browser half, routes, guides and sections.
+- From the config: an object's `icon` and `sections`; a view's `type`, `columns`, `groupBy`
+  and stored calculations (a view is now a named filter and sort, and `records.list` takes
+  `pageSize`, `fields` and `calculations`); a role's `record`, `hide` and `home.create`;
+  `home.create`, `home.counts` and `home.links`; `assistant.greeting` and
+  `assistant.suggestions`.
+- `bun create @swirls/spools --headless`: there is one template, and it is headless.
+- `@swirls/spools/vault/aes`, `VAULT_KEY` and `VAULT_OLD_KEYS`. `vault: cipherstash()` seals
+  everything a Spool keeps secret, and a production server does not start without the
+  `CS_*` variables.
+
+**What a Spool is now.**
+
+- **Operations.** Everything a Spool does for whoever asks is defined once, as an operation
+  (`@swirls/spools/operations`).
+- **The server.** `headlessServer()` from `@swirls/spools/headless` answers the API and
+  every endpoint a Spool has (sign-in, files, the assistant, webhooks, cron), with no web
+  framework, and takes `routes` for endpoints of your own. A new Spool's `src/server.ts` is
+  that, and `bun run dev` serves it with no build.
+- **The HTTP API.** `httpApi()` from `@swirls/spools/http` answers every operation at
+  `POST /api/v1/<name>`, on any server, and describes itself at `GET /api/v1` and as OpenAPI
+  3.1 at `/api/v1/openapi.json`. A caller is known by the session cookie on the same site, a
+  sign-in token from a front end you name, or an API key. The access list, record scopes,
+  role access and record rules apply to every one of them.
 - **API keys.** `spools keys create --name ... --as <email>` makes a key for a script or a
-  service, once the server says it takes keys (`keys: true`). It acts as that teammate,
-  with their access and no more, can be read-only, and ends after 90 days unless you say
-  otherwise. What is kept is sealed by the vault: the hash of the key and what
-  it may do, so neither reading the table nor writing to it yields a working key. A Spool
-  with no vault has no keys.
-- **In a TanStack Start app.** `serveApi` from `@swirls/spools/api/http` mounts the API
-  as two route files, `startClient` from `@swirls/spools/start/client` is the typed client
-  that asks the API in-process on the server and over HTTP in the browser, and
-  `createQueries` from `@swirls/spools/query` gives every operation as query and mutation
-  options for TanStack Query. A new Spool serves the API at `/api/v1`. To have it in an
-  existing one, add `src/routes/api/v1.ts` and `src/routes/api/v1.$.ts`
-  (docs/upgrading.md).
-- **CipherStash is the vault.** `@swirls/spools/vault/aes`, `VAULT_KEY` and `VAULT_OLD_KEYS`
-  are removed. `vault: cipherstash()` seals everything a Spool keeps secret, and a production
-  server does not start without the `CS_*` variables. Without them outside production a
-  stand-in seals with a key that is in the source, which protects nothing and which a server
-  with CipherStash does not open.
-- **A headless server and template.** `headlessServer()` from `@swirls/spools/headless`
-  answers everything a Spool answers except pages, with no TanStack Start, and
-  `bun create @swirls/spools my-crm --headless` starts a Spool that is only that.
+  service, once the server says `keys: true`. It acts as that teammate, can be read-only,
+  and ends after 90 days unless you say otherwise. What is kept is sealed by the vault.
+- **A typed client.** `createClient<SpoolObjects>()` from `@swirls/spools/client` knows every
+  operation and, through the `src/spool.types.ts` that `spools gen` writes, every field of
+  your objects.
+- **Query options.** `createQueries` from `@swirls/spools/query` gives every operation as
+  query and mutation options for TanStack Query.
+- **React hooks.** `useListState`, `useRecordForm` and `useRelationSearch` from
+  `@swirls/spools/react` hold the state of a list, a record's form and a relation picker,
+  and draw nothing. The rules they are made of are in `@swirls/spools/state`, for any
+  framework.
+- **In a TanStack Start app.** `serveApi` from `@swirls/spools/api/http` mounts the API as
+  two route files, `startClient` from `@swirls/spools/start/client` asks it in-process on the
+  server and over HTTP in the browser, and `staffHandler` from `@swirls/spools/handlers` checks
+  who is asking in your own server functions. `examples/tanstack-start` is a small front
+  end that uses all of it.
 - **Clerk without TanStack Start.** `clerk()` from `@swirls/spools/auth/clerk/backend` reads
-  the session from the request with Clerk's backend SDK. It takes a session cookie only
-  from the front end at `APP_URL`, or the origins in `clerk({ authorizedParties })`.
+  the session from the request with Clerk's backend SDK.
 - **Better Auth in an app.** `betterAuth({ bearer: true })` lets a phone or desktop app
-  carry its session as a bearer token, handed over in a `set-auth-token` header at sign-in.
-- **Answers in the API's description.** The reference and the OpenAPI document say what the
-  record operations answer, not only what they take.
-- **No web framework on the server's side.** Nothing but `@swirls/spools/start` and the
-  server functions imports TanStack Start, and React and TanStack are now optional peer
-  dependencies. See [Headless](https://spools.codes/docs/headless).
+  carry its session as a bearer token.
+- **Where your front end is.** `frontEnd` in `defineSpool` says where its sign-in,
+  integrations and unsubscribe pages are, for the few answers that send a browser to one.
+  Without an unsubscribe page the server answers the link in an email itself.
+- **Routes that check who is calling.** `headlessServer` refuses to start with a route
+  whose handler was not made with `apiRoute`, `cronRoute` or `publicRoute`.
+- **More in the answers.** `marketing.get` answers the tag report with install code and each
+  ad's click rate and costs, `files.startUpload` takes a `contentType`, and
+  `@swirls/spools/state` has the search matching and the marketing checks.
 
-This version changes the tables: it adds `api_keys`. After updating run `bun run crm:gen`,
-then `bun run db:push` or your migration.
+**Renamed.** The names that said `crm` say `spool`: `spool.config.json`, `src/spool.types.ts`,
+`bun run gen`, `defineSpool({ config })`, `spoolConfig()`, `SpoolConfig`, `staffHandler`,
+`StaffUser`, `SpoolRecord` and the rest, and `spool_event` and the `spool_*` workflows in
+`.swirls` files. [Upgrading](https://spools.codes/docs/upgrading) has the whole list.
 
-Things to know for an app that uses the interface:
+**Built-in modules.** Email sequences, mailbox and calendar sync, marketing and contact
+tracking are modules now, from `@swirls/spools/modules`. A Spool has each only when it lists
+it: add `modules: [sequences, mailbox, marketing, contactTracking]` to `defineSpool` to keep
+all four. Without one, its tables are not made, its operations and routes are not there, and
+its part of the config is refused. `session.get` answers the ones listed as `features`.
 
-- `spools gen` now also writes `src/crm.types.ts`. Commit it, and add it to what your
-  formatter, linter and any generated-files check in CI leave alone or look at.
-
-- The spans of server functions are named after their operations now (`records.get` where
-  it was `crm.getRecord`). A dashboard or alert that reads span names needs the new ones.
-- **Clerk checks which front end a session was issued to.** On a production server
-  `clerk()` takes a session only from the origin of `APP_URL`. If people use the CRM at
-  another address as well, name them all with `clerk({ authorizedParties: [...] })`.
-- With Better Auth, a sign-in link opened from another site signs nobody in.
-- A write repeated with its `Idempotency-Key` by someone whose access has changed since is
-  answered with its status and `Idempotent-Body: withheld`.
-- The request middleware moved from `src/server/middleware.ts` to `src/start.ts` inside
-  the package. Apps import it as `@swirls/spools/start`, which is unchanged.
+This version changes the tables: it adds `api_keys`, and removes `guide_progress` and the
+`type` column of `saved_views`. After updating run `bun run gen`, then `bun run db:push`
+or your migration. See [Upgrading](https://spools.codes/docs/upgrading).

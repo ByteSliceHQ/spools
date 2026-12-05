@@ -17,7 +17,7 @@ let sent = 0
 beforeAll(async () => {
   process.env['APP_SECRET'] = 's'.repeat(40)
   // A sequence email needs somewhere for its unsubscribe link to lead.
-  process.env['APP_URL'] = 'https://crm.example.com'
+  process.env['APP_URL'] = 'https://api.example.com'
 
   await installStandIns({
     email: Email.layerTest(async () => {

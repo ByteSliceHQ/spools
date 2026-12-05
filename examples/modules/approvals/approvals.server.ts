@@ -14,7 +14,7 @@ import { Decisions } from './tables'
 
 /**
  * Approvals: a record of an object the app chooses (`modules.approvals.object`
- * in crm.config.json) is sent for approval, someone approves or rejects the
+ * in spool.config.json) is sent for approval, someone approves or rejects the
  * request, and the record's Approval field says how it went. A small example
  * of everything a module can contribute; see docs/modules.md.
  */
@@ -68,7 +68,6 @@ export const approvals = defineModule({
       approvalRequests: {
         label: 'Approval request',
         labelPlural: 'Approval requests',
-        icon: 'check',
         titleField: 'title',
         fields: {
           title: { type: 'text', required: true, searchable: true },
@@ -86,13 +85,12 @@ export const approvals = defineModule({
           decidedBy: { type: 'user' },
         },
         views: [
-          { id: 'queue', label: 'Queue', type: 'board', groupBy: 'status' },
           {
-            id: 'all',
-            label: 'All requests',
-            type: 'table',
-            columns: ['title', 'status', 'subject', 'requestedBy', 'decidedBy'],
+            id: 'waiting',
+            label: 'Waiting',
+            filters: [{ field: 'status', op: 'in', value: ['pending'] }],
           },
+          { id: 'all', label: 'All requests' },
         ],
         actions: [
           { id: 'approve', label: 'Approve', run: 'local:approvalsApprove' },
@@ -117,18 +115,6 @@ export const approvals = defineModule({
     },
     roles: {
       approver: { label: 'Approver' },
-    },
-    guides: {
-      approvals: {
-        title: 'Approvals',
-        where: 'list:approvalRequests',
-        steps: [
-          {
-            title: 'Requests waiting for you',
-            body: 'Each card is a request someone sent. Open one to approve or reject it.',
-          },
-        ],
-      },
     },
     automations: [
       {
@@ -213,21 +199,4 @@ export const approvals = defineModule({
       },
     },
   },
-
-  routes: [
-    {
-      kind: 'page',
-      path: '/_crm/approvals',
-      file: 'src/routes/_crm/approvals.tsx',
-      from: '@spools/examples/modules/approvals/pages',
-      export: 'approvalsPage',
-    },
-    {
-      kind: 'endpoint',
-      path: '/api/approvals/$id',
-      file: 'src/routes/api/approvals.$id.ts',
-      from: '@spools/examples/modules/approvals/api',
-      export: 'approvalHandlers',
-    },
-  ],
 })

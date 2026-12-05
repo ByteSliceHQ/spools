@@ -2,10 +2,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, spyOn, te
 
 import { PGlite } from '@electric-sql/pglite'
 import { Effect, Layer } from 'effect'
-import { createElement } from 'react'
-import { renderToString } from 'react-dom/server'
 
-import { betterAuthClient, explain } from '../../src/adapters/auth/better-auth/client'
 import { storeDatabase } from '../../src/adapters/auth/better-auth/database'
 import { microsoftVouches } from '../../src/adapters/auth/better-auth/providers'
 import {
@@ -22,7 +19,7 @@ import {
   authTables,
 } from '../../src/adapters/auth/better-auth/tables'
 import { pglite } from '../../src/adapters/database/pglite/server'
-import { PROVIDERS } from '../../src/crm/mailbox'
+import { PROVIDERS } from '../../src/core/mailbox'
 import { environmentProblems } from '../../src/server/env'
 import { disposeRuntime } from '../../src/server/runtime/app'
 import { Auth } from '../../src/server/runtime/auth'
@@ -30,17 +27,18 @@ import { Email, type OutboundEmail } from '../../src/server/runtime/email'
 import { DatabaseError } from '../../src/server/runtime/errors'
 import { httpLayer } from '../../src/server/runtime/http'
 import { Tokens } from '../../src/server/runtime/tokens'
-import { defineSpool, type Spool, spool } from '../../src/server/spool'
+import { defineSpool, restoreSpool, spool, type Spool } from '../../src/server/spool'
 import { allTables, schemaSql } from '../../src/server/store/schema-sql'
 import { makeStore, Store } from '../../src/server/store/store'
 import { isAllowed, Users } from '../../src/server/users'
 import { db, failure, installStandIns, run, testRuntime } from '../../src/testing/run'
 import example from '../fixtures/example.config.json' with { type: 'json' }
+import { everyFeature } from '../support/features'
 
 // Sign-in kept in the Spool's own database, on Postgres in this process. Google
 // and Microsoft are stand-ins for `fetch`; nothing here reaches the network.
 
-const ORIGIN = 'https://crm.acme.test'
+const ORIGIN = 'https://api.acme.test'
 
 const crm = {
   ...example,
@@ -103,7 +101,13 @@ beforeAll(async () => {
   usualEnv()
   client = await PGlite.create()
   const auth = adapter
-  const made = defineSpool({ crm, auth, database: pglite({ client }) })
+
+  const made = defineSpool({
+    config: crm,
+    auth,
+    database: pglite({ client }),
+    modules: everyFeature,
+  })
 
   for (const statement of schemaSql(allTables(made.config, [auth]))) {
     await client.exec(statement)
@@ -116,7 +120,7 @@ afterAll(async () => {
   globalThis.fetch = realFetch
   setEnv(saved)
   // The other test files in this process go on with the Spool and the services they had.
-  const back = defineSpool({ ...before, crm: before.config })
+  const back = restoreSpool(before)
   await disposeRuntime()
   await client.close()
   expect(back.config).toEqual(before.config)
@@ -637,8 +641,8 @@ describe('signing in with a link by email', () => {
     expect(session?.userId).toBe(user!.id)
     expect(await session?.getToken({ template: 'swirls' })).toBeNull()
 
-    // And the CRM lets them in.
-    expect(await run(Users.use((u) => u.crmUser(user!.id)))).toEqual({
+    // And the Spool lets them in.
+    expect(await run(Users.use((u) => u.staffUser(user!.id)))).toEqual({
       id: user!.id,
       email: 'ana@acme.test',
       name: 'ana@acme.test',
@@ -1420,7 +1424,7 @@ describe('who may have an account', () => {
     expect(() => admit({ email: 'ana@acme.test', emailVerified: true })).not.toThrow()
 
     expect(() => admit({ email: 'ana@elsewhere.test', emailVerified: true })).toThrow(
-      'may not use this CRM',
+      'may not use this Spool',
     )
 
     expect(() => admit({ email: 'ana@acme.test', emailVerified: false })).toThrow(
@@ -1553,7 +1557,7 @@ describe('the directory', () => {
     expect([everyone.length, everyone[0]?.id, everyone.at(-1)?.id]).toEqual([200, 'u001', 'u200'])
   })
 
-  test("an address that isn't verified never reaches the CRM, though it is on the list", async () => {
+  test("an address that isn't verified never reaches the Spool, though it is on the list", async () => {
     const user = await db.insert(AuthUser, {
       name: 'Mallory',
       email: 'boss@acme.test',
@@ -1561,7 +1565,7 @@ describe('the directory', () => {
     })
 
     expect((await directory(Auth.use((a) => a.getUser(user.id)))).email).toBeNull()
-    expect(await run(Users.use((u) => u.crmUser(user.id)))).toBeNull()
+    expect(await run(Users.use((u) => u.staffUser(user.id)))).toBeNull()
 
     expect(
       toPerson({ id: '1', name: '', email: 'boss@acme.test', emailVerified: false }, []),
@@ -1698,7 +1702,7 @@ describe("a token for someone's account", () => {
     expect(requests.length).toBe(1)
   })
 
-  test("refused because of this CRM's own client id or secret is the deployment's to fix", async () => {
+  test("refused because of this Spool's own client id or secret is the deployment's to fix", async () => {
     await runOut()
     provider(() => Response.json({ error: 'invalid_client' }, { status: 401 }))
     const refused = await failure(token(userId))
@@ -1773,15 +1777,15 @@ describe('what must be set', () => {
     process.env['NODE_ENV'] = 'production'
     expect(problems({})).toEqual(['BETTER_AUTH_SECRET is not set', 'APP_URL is not set'])
 
-    expect(problems({ BETTER_AUTH_SECRET: 'short', APP_URL: 'crm.example.com' })).toEqual([
+    expect(problems({ BETTER_AUTH_SECRET: 'short', APP_URL: 'api.example.com' })).toEqual([
       'BETTER_AUTH_SECRET must be at least 32 characters',
-      "APP_URL must be the app's address, like https://crm.example.com",
+      "APP_URL must be the app's address, like https://api.example.com",
     ])
 
     expect(problems({ BETTER_AUTH_SECRET: 'x'.repeat(32), APP_URL: 'ftp://x' }).length).toBe(1)
 
     expect(
-      problems({ BETTER_AUTH_SECRET: 'x'.repeat(32), APP_URL: 'https://crm.example.com' }),
+      problems({ BETTER_AUTH_SECRET: 'x'.repeat(32), APP_URL: 'https://api.example.com' }),
     ).toEqual([])
   })
 
@@ -1844,40 +1848,6 @@ describe('what must be set', () => {
       'Sign in with Google',
       'Sign in with Microsoft',
     ])
-  })
-})
-
-// ── The browser half ────────────────────────────────────────────────────────
-
-describe('the browser half', () => {
-  test("is the same provider's", () => {
-    expect(betterAuthClient.id).toBe(adapter.id)
-  })
-
-  test("the first page drawn is the plain form, which can't be sent before the page is running", () => {
-    const html = renderToString(
-      createElement(betterAuthClient.SignIn, { path: '/sign-in', redirectTo: '/' }),
-    )
-
-    expect(html).toContain('<label for="sign-in-email"')
-    expect(html).toContain('Email me a link')
-    expect(html).toMatch(/<button type="submit" disabled=""/)
-    expect(html).not.toContain('Continue with')
-  })
-
-  test('what went wrong is said in words, also for something new', () => {
-    for (const code of [
-      'INVALID_TOKEN',
-      'not_allowed',
-      'email_not_verified',
-      'account_not_linked',
-      'state_mismatch',
-    ]) {
-      expect(explain(code)).not.toBe(explain('a_code_from_the_future'))
-      expect(explain(code)).not.toContain('_')
-    }
-
-    expect(explain('<script>')).toBe('Something went wrong. Try again.')
   })
 })
 

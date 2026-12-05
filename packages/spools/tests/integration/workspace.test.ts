@@ -51,17 +51,19 @@ afterAll(async () => {
 exampleTest('config views resolve, can be customised, and reset to the config', async () => {
   const before = (await go(views.resolveViews('contacts'))).find((v) => v.id === 'all')!
   expect(before.source).toBe('config')
-  expect(before.settings.columns).toEqual(['name', 'email', 'company', 'status', 'createdAt'])
+  expect(before.settings.sort).toEqual([{ field: 'createdAt', dir: 'desc' }])
 
   await go(
     views.saveView(
       'contacts',
       'all',
       {
-        columns: ['name', 'status', 'noSuchField'],
+        sort: [
+          { field: 'name', dir: 'asc' },
+          { field: 'noSuchField', dir: 'asc' },
+        ],
         // The older form, a map of exact values, is still read: views saved before filters had operators hold it.
         filters: { status: 'lead', email: 'x@example.com', nope: '1' } as never,
-        calculations: { status: 'filled', nope: 'sum' },
       },
       userId,
     ),
@@ -69,27 +71,23 @@ exampleTest('config views resolve, can be customised, and reset to the config', 
 
   const after = (await go(views.resolveViews('contacts'))).find((v) => v.id === 'all')!
   expect(after.customised).toBe(true)
-  expect(after.settings.columns).toEqual(['name', 'status']) // unknown columns dropped
+  expect(after.settings.sort).toEqual([{ field: 'name', dir: 'asc' }]) // unknown fields dropped
   // Unknown fields are dropped, and so is "email is one of": a text field has no such operator.
   expect(after.settings.filters).toEqual([[{ field: 'status', op: 'in', value: ['lead'] }]])
-  expect(after.settings.calculations).toEqual({ status: 'filled' })
 
   await go(views.deleteView('contacts', 'all', userId))
   const reset = (await go(views.resolveViews('contacts'))).find((v) => v.id === 'all')!
   expect(reset.customised).toBe(false)
-  expect(reset.settings.columns).toEqual(before.settings.columns)
+  expect(reset.settings.sort).toEqual(before.settings.sort)
 })
 
 exampleTest('a new view copies another, and deleting it leaves config views alone', async () => {
-  const id = await go(
-    views.createView('deals', { label: `Won ${tag}`, type: 'table', copyFrom: 'all' }, userId),
-  )
+  const id = await go(views.createView('deals', { label: `Won ${tag}`, copyFrom: 'all' }, userId))
 
   const won = [[{ field: 'stage', op: 'in' as const, value: ['won'] }]]
   await go(views.saveView('deals', id, { filters: won, label: `Won deals ${tag}` }, userId))
   const view = (await go(views.resolveViews('deals'))).find((v) => v.id === id)!
-  expect(view).toMatchObject({ source: 'saved', label: `Won deals ${tag}`, type: 'table' })
-  expect(view.settings.columns).toEqual(['title', 'value', 'stage', 'company', 'closeDate'])
+  expect(view).toMatchObject({ source: 'saved', label: `Won deals ${tag}` })
   expect(view.settings.filters).toEqual(won)
 
   await expect(go(views.saveView('deals', 'no-such-view', {}, userId))).rejects.toThrow(

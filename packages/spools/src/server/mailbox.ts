@@ -1,27 +1,27 @@
 import { Effect, Schedule } from 'effect'
 import { HttpClient, HttpClientRequest } from 'effect/http'
 
-import { canRead, canSend, PROVIDERS, type ProviderId } from '../crm/mailbox'
+import { canRead, canSend, PROVIDERS, type ProviderId } from '../core/mailbox'
 import { getAccessToken, listMailboxConnections, type MailboxConnection } from './integrations'
 import { MailboxError } from './runtime/errors'
 import { type Json, jsonValue } from './runtime/json'
 import { policies } from './runtime/policies'
 import { type MailboxAccount, SignIns } from './sign-ins'
 import { spool } from './spool'
-import type { CrmUser } from './users'
+import type { StaffUser } from './users'
 
 /**
- * A teammate's mailboxes. There are two ways the CRM reaches one:
+ * A teammate's mailboxes. There are two ways the Spool reaches one:
  *
- * - The Google or Microsoft account they sign in with. The CRM stores no tokens
+ * - The Google or Microsoft account they sign in with. The Spool stores no tokens
  *   for it: the auth provider holds them, and `SignIns` (src/server/sign-ins.ts) asks it
  *   for a current access token each time one is needed.
- * - A mailbox they connected on the Integrations page (a second address, or the
- *   only one when they sign in some other way). Its tokens are the CRM's to keep,
+ * - A mailbox they connected (a second address, or the
+ *   only one when they sign in some other way). Its tokens are the Spool's to keep,
  *   encrypted (src/server/integrations.ts).
  *
  * Either way, what an account may do is decided by the scopes it was granted
- * (src/crm/mailbox.ts lists the ones the CRM needs), and everything past this
+ * (src/core/mailbox.ts lists the ones the Spool needs), and everything past this
  * module treats the two alike.
  */
 
@@ -103,7 +103,7 @@ export const listMailboxAccounts = Effect.fn('mailbox.listMailboxAccounts')(func
 
   const names = new Map((yield* signIns.people).map((u) => [u.id, u.name]))
 
-  // A connection whose owner may no longer use the CRM is left unread.
+  // A connection whose owner may no longer use the Spool is left unread.
   const connected = connections.flatMap((c) => {
     const name = names.get(c.userId)
     return name === undefined ? [] : [fromConnection(c, name)]
@@ -113,7 +113,9 @@ export const listMailboxAccounts = Effect.fn('mailbox.listMailboxAccounts')(func
 })
 
 /** One teammate's mailboxes. */
-export const mailboxAccountsOf = Effect.fn('mailbox.mailboxAccountsOf')(function* (user: CrmUser) {
+export const mailboxAccountsOf = Effect.fn('mailbox.mailboxAccountsOf')(function* (
+  user: StaffUser,
+) {
   const signIns = yield* SignIns
 
   const [signIn, connections] = yield* Effect.all(
@@ -286,7 +288,7 @@ const encodedWord = (value: string) =>
 
 /** The message as RFC 822 text with a plain and an HTML part, for Gmail's send API. */
 export function buildMime(from: { name: string; email: string }, message: MailboxMessage): string {
-  const boundary = `crm-${crypto.randomUUID()}`
+  const boundary = `spool-${crypto.randomUUID()}`
   const name = oneLine(from.name).replace(/["\\]/g, '')
   const display = /^[\x20-\x7e]*$/.test(name) ? `"${name}"` : encodedWord(name)
   return [
@@ -317,14 +319,14 @@ const GRAPH_SEND = 'https://graph.microsoft.com/v1.0/me/sendMail'
 /**
  * Send an email from one of the teammate's own mailboxes, so it sits in their
  * Sent folder and replies come back to them. `from` names the mailbox they
- * picked; without it the CRM chooses.
+ * picked; without it the Spool chooses.
  *
  * Returns null when they have no mailbox that may send; the caller then uses the
  * app's email provider. Fails with a MailboxError when a mailbox should have
  * worked and didn't.
  */
 export const sendFromMailbox = Effect.fn('mailbox.sendFromMailbox')(function* (
-  user: CrmUser,
+  user: StaffUser,
   message: MailboxMessage,
   from?: { provider: ProviderId; accountEmail: string },
 ) {
@@ -338,7 +340,7 @@ export const sendFromMailbox = Effect.fn('mailbox.sendFromMailbox')(function* (
     return yield* failWith(`${from.accountEmail} can't send for you right now.`, 'account')
   }
 
-  // Left to the CRM: the address it knows them by, then their sign-in, then a connected mailbox.
+  // Left to the Spool: the address it knows them by, then their sign-in, then a connected mailbox.
   const account = chosen ?? able.find((a) => sameAddress(a.accountEmail, user.email)) ?? able[0]
 
   if (!account) {

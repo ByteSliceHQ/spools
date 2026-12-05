@@ -16,7 +16,7 @@ import {
   scopeKey,
   type ScopeSession,
   SYSTEM_ACCESS,
-} from '../crm/scopes'
+} from '../core/scopes'
 import { editsNothing } from './object-access'
 import type { RecordInput } from './records'
 import {
@@ -36,15 +36,15 @@ import {
   ScopeRefused,
   type Timeout,
 } from './runtime/errors'
-import { crmConfig, objectTable, spool } from './spool'
-import type { CrmRecord } from './store/objects'
-import type { CrmUser } from './users'
+import { spoolConfig, objectTable, spool } from './spool'
+import type { SpoolRecord } from './store/objects'
+import type { StaffUser } from './users'
 
 /**
  * Record scopes on the server: who holds which scope (`Scopes`), and running a
  * program as someone (`asUser`), as the server itself (`asSystem`) or with an
  * access worked out some other way (`withAccess`). What a scope is, is in
- * src/crm/scopes.ts; where it is enforced, in src/server/store/scope.ts.
+ * src/core/scopes.ts; where it is enforced, in src/server/store/scope.ts.
  *
  */
 
@@ -59,7 +59,7 @@ export class Scopes extends Context.Service<
   Scopes,
   {
     /** The scopes a person holds, each with a role from `scopes.roles` in the config. */
-    readonly grants: (user: CrmUser) => Effect.Effect<ScopeGrant[], Failure>
+    readonly grants: (user: StaffUser) => Effect.Effect<ScopeGrant[], Failure>
     /** Every scope, for the switcher of someone whose role reaches all of them. */
     readonly list: Effect.Effect<ScopeInfo[], Failure>
   }
@@ -123,7 +123,7 @@ export class Scopes extends Context.Service<
 
   /**
    * The same answers, with only the scopes there are in this Spool
-   * (`holdableScopes` in src/crm/scopes.ts): a scope a person holds counts
+   * (`holdableScopes` in src/core/scopes.ts): a scope a person holds counts
    * only when it is one, and the list is only of those. Every resolver is
    * behind this (runtime/app.ts), so nothing downstream has to ask again, and a
    * scope someone got themselves handed at the sign-in provider (an
@@ -141,7 +141,7 @@ export class Scopes extends Context.Service<
 
         return Scopes.of({
           grants: Effect.fn('Scopes.holdable.grants')(function* (user) {
-            const roles = crmConfig().scopes?.roles ?? {}
+            const roles = spoolConfig().scopes?.roles ?? {}
             const granted = yield* scopes.grants(user)
             const everywhere = (role: string) => Object.hasOwn(roles, role) && roles[role]?.all
 
@@ -153,7 +153,7 @@ export class Scopes extends Context.Service<
             const listed = yield* scopes.list
 
             const holdable = holdableScopes(
-              crmConfig(),
+              spoolConfig(),
               listed.map((each) => each.key),
             )
 
@@ -161,7 +161,7 @@ export class Scopes extends Context.Service<
           }),
           list: Effect.map(scopes.list, (listed) => {
             const holdable = holdableScopes(
-              crmConfig(),
+              spoolConfig(),
               listed.map((each) => each.key),
             )
 
@@ -218,7 +218,7 @@ export const scopeOnly = (scope: string | null): ScopeAccess =>
  */
 export const mustWrite = Effect.fn('scopes.mustWrite')(function* (
   objectKey: string,
-  record?: CrmRecord,
+  record?: SpoolRecord,
   values?: RecordInput,
 ) {
   if (!scopesOn()) {
@@ -244,7 +244,7 @@ export const mustWrite = Effect.fn('scopes.mustWrite')(function* (
     return yield* new Invalid({ message: 'You can look at these records, but not change them.' })
   }
 
-  const marker = Object.hasOwn(crmConfig().objects, objectKey)
+  const marker = Object.hasOwn(spoolConfig().objects, objectKey)
     ? objectTable(objectKey).scope
     : undefined
 
@@ -253,7 +253,7 @@ export const mustWrite = Effect.fn('scopes.mustWrite')(function* (
   // What the scope may be is the store's to say ("*", a value the field doesn't offer). Here it
   // is only whether a scope the store would take is one this person may write.
   if (Predicate.isString(named) && named !== '' && named !== scope && offered(objectKey, named)) {
-    const label = (crmConfig().scopes?.label ?? 'scope').toLowerCase()
+    const label = (spoolConfig().scopes?.label ?? 'scope').toLowerCase()
 
     return access.write.includes(named)
       ? undefined
@@ -269,7 +269,7 @@ export const mustWrite = Effect.fn('scopes.mustWrite')(function* (
 
 /** Whether a value could be a record's scope at all: not "*", and one of the options when the scope field is a select. */
 const offered = (objectKey: string, scope: string): boolean => {
-  const crm = crmConfig()
+  const crm = spoolConfig()
   const fieldKey = crm.scopes?.objects[objectKey]
   const field = fieldKey === undefined ? undefined : crm.objects[objectKey]?.fields[fieldKey]
 
@@ -292,10 +292,10 @@ const offered = (objectKey: string, scope: string): boolean => {
 export const mustBeScope = Effect.fn('scopes.mustBeScope')(function* (
   objectKey: string,
   values: RecordInput,
-  record?: CrmRecord,
+  record?: SpoolRecord,
 ) {
   const marker =
-    scopesOn() && Object.hasOwn(crmConfig().objects, objectKey)
+    scopesOn() && Object.hasOwn(spoolConfig().objects, objectKey)
       ? objectTable(objectKey).scope
       : undefined
 
@@ -314,7 +314,7 @@ export const mustBeScope = Effect.fn('scopes.mustBeScope')(function* (
   return known.length === 0 || known.some((each) => each.key === scope)
     ? undefined
     : yield* new Invalid({
-        message: `There is no ${(crmConfig().scopes?.label ?? 'scope').toLowerCase()} "${scope}".`,
+        message: `There is no ${(spoolConfig().scopes?.label ?? 'scope').toLowerCase()} "${scope}".`,
       })
 })
 
@@ -325,7 +325,7 @@ export const mustBeScope = Effect.fn('scopes.mustBeScope')(function* (
  * every scope. Null when there is nothing to say.
  */
 export const unlistedNotice = (listed: number): string | null => {
-  const crm = crmConfig()
+  const crm = spoolConfig()
 
   const open = Object.entries(crm.scopes?.objects ?? {}).flatMap(([objectKey, fieldKey]) =>
     crm.objects[objectKey]?.fields[fieldKey]?.type === 'select' ? [] : [objectKey],
@@ -381,8 +381,8 @@ export const mustChange = Effect.fn('scopes.mustChange')(function* (said: string
   return (yield* changesNothing) ? yield* new Invalid({ message: said }) : undefined
 })
 
-/** Whether this Spool has scopes at all (`scopes` in crm.config.json). */
-export const scopesOn = (): boolean => crmConfig().scopes !== undefined
+/** Whether this Spool has scopes at all (`scopes` in spool.config.json). */
+export const scopesOn = (): boolean => spoolConfig().scopes !== undefined
 
 /** Runs a program with this access, whatever was set outside it. */
 export const withAccess =
@@ -411,11 +411,11 @@ export const asSystem = <A, E, R>(program: Effect.Effect<A, E, R>): Effect.Effec
 
 /** What a person may reach, working in `wanted`: from what `Scopes` says they hold and the config's roles. */
 export const accessOf = Effect.fn('scopes.accessOf')(function* (
-  user: CrmUser,
+  user: StaffUser,
   wanted?: string | null,
 ) {
   const grants = yield* (yield* Scopes).grants(user)
-  return accessFrom(crmConfig().scopes?.roles ?? {}, grants, wanted)
+  return accessFrom(spoolConfig().scopes?.roles ?? {}, grants, wanted)
 })
 
 /**
@@ -426,7 +426,7 @@ export const accessOf = Effect.fn('scopes.accessOf')(function* (
  * In a Spool without scopes there is nothing to narrow, and nobody is asked.
  */
 export const asUser =
-  (user: CrmUser, wanted?: string | null) =>
+  (user: StaffUser, wanted?: string | null) =>
   <A, E, R>(program: Effect.Effect<A, E, R>): Effect.Effect<A, E | Failure, R | Scopes> =>
     scopesOn()
       ? Effect.flatMap(accessOf(user, wanted), (access) =>
@@ -451,7 +451,7 @@ export const SCOPE_HEADER = 'x-spools-scope'
  * it doesn't say.
  */
 export const wantedScope = (headers: Headers): string | null | undefined => {
-  // A caller that isn't a page of the CRM's own (the HTTP API) says it in a header instead.
+  // A caller that isn't a page of the Spool's own (the HTTP API) says it in a header instead.
   const named = headers.get(SCOPE_HEADER)?.trim()
 
   if (named) {
@@ -484,10 +484,10 @@ export const wantedScope = (headers: Headers): string | null | undefined => {
  * Null in a Spool without scopes.
  */
 export const scopeSession = Effect.fn('scopes.scopeSession')(function* (
-  user: CrmUser,
+  user: StaffUser,
   wanted?: string | null,
 ) {
-  const roles = crmConfig().scopes?.roles
+  const roles = spoolConfig().scopes?.roles
 
   if (!roles) {
     return null
@@ -515,8 +515,8 @@ export const scopeSession = Effect.fn('scopes.scopeSession')(function* (
 /** The header a call to the tool API carries its grant in. */
 export const GRANT_HEADER = 'x-spools-grant'
 
-/** How long a grant is good for: `scopes.grantMinutes` in crm.config.json, a quarter of an hour unless it says. */
-const grantTtlMs = () => (crmConfig().scopes?.grantMinutes ?? DEFAULT_GRANT_MINUTES) * 60_000
+/** How long a grant is good for: `scopes.grantMinutes` in spool.config.json, a quarter of an hour unless it says. */
+const grantTtlMs = () => (spoolConfig().scopes?.grantMinutes ?? DEFAULT_GRANT_MINUTES) * 60_000
 
 /**
  * What a grant says, as it is signed: what can be read and written, the active
@@ -666,8 +666,8 @@ export const withGrant =
  * object's, and for one with none. "*" is none: it stands for every scope, and
  * no record is filed under it (`ownScope` in store/scope.ts).
  */
-export const recordScope = (objectKey: string, record: CrmRecord) => {
-  const marker = Object.hasOwn(crmConfig().objects, objectKey)
+export const recordScope = (objectKey: string, record: SpoolRecord) => {
+  const marker = Object.hasOwn(spoolConfig().objects, objectKey)
     ? objectTable(objectKey).scope
     : undefined
 
@@ -685,11 +685,11 @@ type Hung = {
 /**
  * The scope a hanging row is to be taken as belonging to. Its own, unless that
  * is "*" on a record of an object that is no longer shared (`everyonesNow` in
- * src/crm/scopes.ts): such a row has no scope anyone can be given it by, as a
+ * src/core/scopes.ts): such a row has no scope anyone can be given it by, as a
  * row written before scopes were turned on has none, until the backfill.
  */
 export const hungScope = (row: Hung): string | null =>
-  row.scope === EVERY_SCOPE && !everyonesNow(crmConfig(), row.objectKey, row.recordId)
+  row.scope === EVERY_SCOPE && !everyonesNow(spoolConfig(), row.objectKey, row.recordId)
     ? null
     : row.scope
 
@@ -704,7 +704,7 @@ export const hungScope = (row: Hung): string | null =>
  */
 export const grantFor = Effect.fn('scopes.grantFor')(function* (
   objectKey: string,
-  record: CrmRecord,
+  record: SpoolRecord,
   options: { userId?: string; trigger?: string; ttlMs?: number } = {},
 ) {
   const access = yield* CurrentAccess

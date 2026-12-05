@@ -165,7 +165,7 @@ export type KeyHolder = { readonly userId: string; readonly readOnly: boolean }
 
 /**
  * Who a key acts as, or null: not a key, unknown, revoked, expired, or its
- * secret is wrong. Whether that teammate may still use the CRM is checked where
+ * secret is wrong. Whether that teammate may still use the Spool is checked where
  * it is for everyone (`forStaff`), not here.
  */
 export const keyHolder = Effect.fn('apiKeys.keyHolder')(function* (token: string) {
@@ -267,7 +267,7 @@ export const createKey = Effect.fn('apiKeys.createKey')(function* (asked: NewKey
 
   if (!person) {
     return yield* new Invalid({
-      message: `${asked.email} is not a teammate who can use this CRM: they must have signed in once, and be on the access list`,
+      message: `${asked.email} is not a teammate who can use this Spool: they must have signed in once, and be on the access list`,
     })
   }
 

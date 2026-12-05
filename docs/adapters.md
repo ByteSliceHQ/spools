@@ -7,17 +7,17 @@ choose them in `src/spool.server.ts`:
 ```ts
 import { defineSpool } from '@swirls/spools'
 import { swirls } from '@swirls/spools/agents/swirls'
-import { clerk } from '@swirls/spools/auth/clerk'
+import { clerk } from '@swirls/spools/auth/clerk/backend'
 import { postgres } from '@swirls/spools/database/postgres'
 import { resend } from '@swirls/spools/email/resend'
 import { drive, s3Blobs } from '@swirls/spools/files/drive'
 import { cipherstash } from '@swirls/spools/vault/cipherstash'
 
-import crm from '../crm.config.json' with { type: 'json' }
+import config from '../spool.config.json' with { type: 'json' }
 import extensions from './app/extensions'
 
 export default defineSpool({
-  crm,
+  config,
   extensions,
   auth: clerk(),
   database: postgres(),
@@ -34,21 +34,22 @@ an adapter can't do without stops a production server from starting.
 
 ## What ships
 
-| Port        | Import                              | Needs                                                                      |
-| ----------- | ----------------------------------- | -------------------------------------------------------------------------- |
-| Auth        | `@swirls/spools/auth/clerk`         | `CLERK_PUBLISHABLE_KEY`, `CLERK_SECRET_KEY`, `@clerk/tanstack-react-start` |
-|             | `@swirls/spools/auth/better-auth`   | `BETTER_AUTH_SECRET`, `APP_URL`, `better-auth`. See [Signing in](auth.md)  |
-|             | `@swirls/spools/auth/dev`           | Nothing. Refuses to run in production                                      |
-| Database    | `@swirls/spools/database/postgres`  | `DATABASE_URL`, `@effect/sql-pg`. See [Database](database.md)              |
-|             | `@swirls/spools/database/pglite`    | Nothing but `@effect/sql-pglite`                                           |
-|             | `@swirls/spools/database/prisma`    | `DATABASE_URL`, `@prisma/orm-postgres`                                     |
-| Files       | `@swirls/spools/files/drive`        | A `Blobs`: `localBlobs()` or `s3Blobs()`. See [Files](files.md)            |
-|             | `@swirls/spools/files/flashdrive`   | `FLASHDRIVE_API_KEY`, `FLASHDRIVE_DRIVE_ID`                                |
-| Email       | `@swirls/spools/email/resend`       | `RESEND_API_KEY`, `EMAIL_FROM`, `resend`                                   |
-| Vault       | `@swirls/spools/vault/cipherstash`  | The `CS_*` variables, `@cipherstash/stack`. See below                      |
-| Agents      | `@swirls/spools/agents/swirls`      | `SWIRLS_PROJECT_ID`. See [Swirls](swirls.md)                               |
-| Rate limits | `@swirls/spools/rate-limits/memory` | Nothing. The default: counts per server instance                           |
-|             | `@swirls/spools/rate-limits/store`  | The `rate_limit_slots` table. Counts the same on every instance            |
+| Port        | Import                              | Needs                                                                        |
+| ----------- | ----------------------------------- | ---------------------------------------------------------------------------- |
+| Auth        | `@swirls/spools/auth/clerk/backend` | `CLERK_PUBLISHABLE_KEY`, `CLERK_SECRET_KEY`, `@clerk/backend`                |
+|             | `@swirls/spools/auth/clerk`         | The same keys and `@clerk/tanstack-react-start`, in an app on TanStack Start |
+|             | `@swirls/spools/auth/better-auth`   | `BETTER_AUTH_SECRET`, `APP_URL`, `better-auth`. See [Signing in](auth.md)    |
+|             | `@swirls/spools/auth/dev`           | Nothing. Refuses to run in production                                        |
+| Database    | `@swirls/spools/database/postgres`  | `DATABASE_URL`, `@effect/sql-pg`. See [Database](database.md)                |
+|             | `@swirls/spools/database/pglite`    | Nothing but `@effect/sql-pglite`                                             |
+|             | `@swirls/spools/database/prisma`    | `DATABASE_URL`, `@prisma/orm-postgres`                                       |
+| Files       | `@swirls/spools/files/drive`        | A `Blobs`: `localBlobs()` or `s3Blobs()`. See [Files](files.md)              |
+|             | `@swirls/spools/files/flashdrive`   | `FLASHDRIVE_API_KEY`, `FLASHDRIVE_DRIVE_ID`                                  |
+| Email       | `@swirls/spools/email/resend`       | `RESEND_API_KEY`, `EMAIL_FROM`, `resend`                                     |
+| Vault       | `@swirls/spools/vault/cipherstash`  | The `CS_*` variables, `@cipherstash/stack`. See below                        |
+| Agents      | `@swirls/spools/agents/swirls`      | `SWIRLS_PROJECT_ID`. See [Swirls](swirls.md)                                 |
+| Rate limits | `@swirls/spools/rate-limits/memory` | Nothing. The default: counts per server instance                             |
+|             | `@swirls/spools/rate-limits/store`  | The `rate_limit_slots` table. Counts the same on every instance              |
 
 The packages named here are optional peer dependencies: install the ones your
 adapters use.
@@ -57,7 +58,7 @@ adapters use.
 
 Everything a Spool keeps that must stay secret is sealed by the vault before it reaches
 the database: the tokens of accounts teammates connect, the seal of an
-[API key](headless.md#api-keys), an answer kept for a repeated request, and whatever your
+[API key](front-ends.md#api-keys), an answer kept for a repeated request, and whatever your
 own code seals with `sealText`. There is one vault, [CipherStash](https://cipherstash.com),
 which gives each value a key of its own and keeps the root of them outside your database
 and your server's environment.
@@ -71,17 +72,16 @@ production.
 
 ### Changing one
 
-Change its line in `src/spool.server.ts`. Auth also has a browser half, listed in
-`src/spool.ui.ts`; the page uses the one whose id matches the server's and says so if
-there is none.
+Change its line in `src/spool.server.ts`. With a new auth adapter, your front end signs
+people in with that provider's own kit ([Signing in](auth.md)).
 
-Three things to know before changing one on a Spool with data in it:
+Two things to know before changing one on a Spool with data in it:
 
 - **Auth.** Records keep the user ids of whoever made and owns them, and those ids are
   the auth provider's. A new provider means new ids: owners and "created by" will not
   match until they are mapped over.
 - **Vault.** A vault can only open what it sealed. Change it and people reconnect their
-  accounts on the Integrations page, and what your app sealed with `sealText` must be sealed
+  accounts, and what your app sealed with `sealText` must be sealed
   again.
 
 ### Your app's own secrets
@@ -130,7 +130,7 @@ export default defineSpool({
 })
 ```
 
-`storeRateLimits()` adds the `rate_limit_slots` table: run `bun run crm:gen` and
+`storeRateLimits()` adds the `rate_limit_slots` table: run `bun run gen` and
 `bun run db:push` (or plan a migration) after choosing it.
 
 - `memoryRateLimits()` (the default) keeps counts in this server's memory. Each instance has its
@@ -351,7 +351,7 @@ A backend built on `sqlBackend` does all of it. Run the integration tests on you
 
 An adapter may keep tables in the Spool's database. Describe them with the table
 definitions the framework uses, list them in `tables`, and they are created and
-migrated with the rest (`bun run crm:gen`):
+migrated with the rest (`bun run gen`):
 
 ```ts
 import { table } from '@swirls/spools/adapter'
@@ -385,7 +385,7 @@ TEST_STORE=postgres DATABASE_URL=postgresql://localhost/spools_test bun run test
 
 ## How it fits together
 
-The framework (`packages/spools/src/crm`, `src/server`, `src/pages`) never imports an
+The framework (`packages/spools/src/core`, `src/server`, `src/api`) never imports an
 adapter, a vendor's SDK or your app; lint refuses it. It asks for a port
 (`yield* Store`), and the one Effect runtime per process is built from the Spool's
 adapters (`packages/spools/src/server/runtime/app.ts`). Tests build the same runtime

@@ -15,7 +15,7 @@ export * from './core'
  *   CLERK_PUBLISHABLE_KEY, CLERK_SECRET_KEY   from the Clerk dashboard (API keys)
  *   CLERK_JWT_KEY                             optional: the instance's public key, so its
  *                                             keys are never fetched
- *   APP_URL                                   the site people use the CRM on: only session
+ *   APP_URL                                   the site people use the Spool on: only session
  *                                             tokens issued to it count (or `authorizedParties`)
  *
  * A session Clerk would renew by sending the browser away and back (its

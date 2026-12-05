@@ -1,4 +1,4 @@
-// Runs on the `contacts.created` automation (crm.config.json).
+// Runs on the `contacts.created` automation (spool.config.json).
 // Qualifies the lead with AI, alerts the team (with a suggested reply to review),
 // sends a fixed acknowledgement to website-form leads, and writes the AI summary
 // back to the contact's timeline.
@@ -10,7 +10,7 @@ workflow new_contact {
   root {
     type: code
     label: "Read contact"
-    inputSchema: crm_event
+    inputSchema: spool_event
     outputSchema: @json {
       {
         "type": "object",
@@ -76,9 +76,9 @@ workflow new_contact {
   node notify_team {
     type: email
     label: "Alert the team"
-    secrets: { crm_mail: [FROM_EMAIL, TEAM_EMAIL] }
-    from: @ts { return context.secrets.crm_mail.FROM_EMAIL }
-    to: @ts { return context.secrets.crm_mail.TEAM_EMAIL }
+    secrets: { spool_mail: [FROM_EMAIL, TEAM_EMAIL] }
+    from: @ts { return context.secrets.spool_mail.FROM_EMAIL }
+    to: @ts { return context.secrets.spool_mail.TEAM_EMAIL }
     subject: @ts {
       const c = context.nodes.root.output
       return "New lead (" + Math.round(context.nodes.qualify.output.score) + "/100): " + c.name
@@ -113,10 +113,10 @@ workflow new_contact {
   node auto_reply {
     type: email
     label: "Auto-reply to lead"
-    secrets: { crm_mail: [FROM_EMAIL, TEAM_EMAIL] }
-    from: @ts { return context.secrets.crm_mail.FROM_EMAIL }
+    secrets: { spool_mail: [FROM_EMAIL, TEAM_EMAIL] }
+    from: @ts { return context.secrets.spool_mail.FROM_EMAIL }
     to: @ts { return context.nodes.root.output.email }
-    replyTo: @ts { return context.secrets.crm_mail.TEAM_EMAIL }
+    replyTo: @ts { return context.secrets.spool_mail.TEAM_EMAIL }
     subject: @ts { return "Thanks for getting in touch" }
     // A fixed message: the address came from a public form and is unverified, so never
     // put model output or submitted text in front of it.
@@ -135,14 +135,14 @@ workflow new_contact {
     type: http
     label: "Write summary to timeline"
     method: "POST"
-    secrets: { crm_app: [CRM_APP_URL, CRM_APP_TOKEN] }
-    url: @ts { return context.secrets.crm_app.CRM_APP_URL + "/api/swirls/tools/add_note" }
+    secrets: { spool_app: [SPOOL_APP_URL, SPOOL_APP_TOKEN] }
+    url: @ts { return context.secrets.spool_app.SPOOL_APP_URL + "/api/swirls/tools/add_note" }
     headers: @ts {
       const headers = {
-        "Authorization": "Bearer " + context.secrets.crm_app.CRM_APP_TOKEN,
+        "Authorization": "Bearer " + context.secrets.spool_app.SPOOL_APP_TOKEN,
         "Content-Type": "application/json"
       }
-      // With record scopes the CRM hands this run a grant: it goes back in this header, and nowhere else.
+      // With record scopes the Spool hands this run a grant: it goes back in this header, and nowhere else.
       const grant = context.nodes.root.input.grant
       return grant ? { ...headers, "X-Spools-Grant": String(grant) } : headers
     }

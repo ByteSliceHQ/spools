@@ -2,12 +2,12 @@
 /**
  * Makes a new Spool in a folder of its own:
  *
- *   bun create @swirls/spools my-crm
- *   bun create @swirls/spools my-crm --name "Acme" --domain acme.com --yes
- *   bun create @swirls/spools my-crm --headless     the backend alone, for a front end of your own
+ *   bun create @swirls/spools my-app
+ *   bun create @swirls/spools my-app --name "Acme" --domain acme.com --yes
  *
- * Nothing it makes needs an account: the new CRM keeps its records in a Postgres
- * inside the server and signs you straight in until you choose real services.
+ * What it makes is the backend of a CRM: an API for a front end of your own. Nothing
+ * it makes needs an account: it keeps its records in a Postgres inside the server
+ * and takes every request as you until you choose real services.
  */
 import { existsSync, readdirSync, statSync } from 'node:fs'
 import { cp, readdir, rename } from 'node:fs/promises'
@@ -24,7 +24,6 @@ const { values: args, positionals } = parseArgs({
     domain: { type: 'string' },
     email: { type: 'string' },
     yes: { type: 'boolean', short: 'y' },
-    headless: { type: 'boolean' },
     'no-install': { type: 'boolean' },
     help: { type: 'boolean', short: 'h' },
   },
@@ -36,7 +35,6 @@ if (args.help || positionals.length > 1) {
   --name <text>      your business, as the CRM shows it
   --domain <domain>  who may use the CRM: everyone with an address here
   --email <address>  or one person
-  --headless         the backend alone: an API for a front end of your own, and no pages
   --yes              take the defaults instead of asking
   --no-install       don't install packages (or run the first-time setup)`)
 
@@ -45,7 +43,7 @@ if (args.help || positionals.length > 1) {
 
 const folder =
   positionals[0] ??
-  (args.yes ? 'my-crm' : prompt('Folder for the new CRM (my-crm):')?.trim() || 'my-crm')
+  (args.yes ? 'my-app' : prompt('Folder for the new CRM (my-app):')?.trim() || 'my-app')
 
 const target = resolve(folder)
 
@@ -59,7 +57,7 @@ if (existsSync(target) && readdirSync(target).length > 0) {
   process.exit(1)
 }
 
-const template = join(import.meta.dir, args.headless ? '../template-headless' : '../template')
+const template = join(import.meta.dir, '../template')
 
 if (!existsSync(template)) {
   console.error(
@@ -84,7 +82,7 @@ const slug =
   basename(target)
     .toLowerCase()
     .replace(/[^a-z0-9-]+/g, '-')
-    .replace(/^-+|-+$/g, '') || 'my-crm'
+    .replace(/^-+|-+$/g, '') || 'my-app'
 
 await Bun.write(
   manifest,
@@ -115,9 +113,7 @@ if (args['no-install']) {
 
 steps.push(
   'bun run db:seed   # demo companies, contacts and deals',
-  args.headless
-    ? 'bun run dev       # the API on http://localhost:3000/api/v1'
-    : 'bun run dev       # http://localhost:3000',
+  'bun run dev       # the API on http://localhost:3000/api/v1',
 )
 
 console.log(`\n${steps.map((s) => `  ${s}`).join('\n')}\n`)

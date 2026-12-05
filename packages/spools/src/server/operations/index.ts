@@ -1,21 +1,19 @@
+import { hasFeature } from '../features'
 import * as assistant from './assistant'
-import * as crm from './crm'
+import * as core from './core'
 import type { AnyOperation } from './define'
 import * as email from './email'
 import * as files from './files'
-import * as guides from './guides'
 import * as integrations from './integrations'
-import * as layouts from './layouts'
 import * as mailbox from './mailbox'
 import * as marketing from './marketing'
 import * as roles from './roles'
 import * as workspace from './workspace'
 
 /**
- * Every operation the CRM has, by name. The HTTP API answers exactly these
+ * Every operation the Spool has, by name. The HTTP API answers exactly these
  * (src/server/http.ts), and `Operations` is what a typed client is made from
- * (src/client.ts). An operation that isn't here has no way in but its own
- * server function.
+ * (src/client.ts).
  */
 
 /**
@@ -24,12 +22,10 @@ import * as workspace from './workspace'
  */
 const areas = {
   assistant,
-  crm,
+  core,
   email,
   files,
-  guides,
   integrations,
-  layouts,
   mailbox,
   marketing,
   roles,
@@ -58,25 +54,20 @@ for (const area of Object.values(areas)) {
   }
 }
 
-/** The operation of this name, if there is one. */
-export const operationNamed = (name: string): AnyOperation | undefined => named.get(name)
+/** Whether this Spool has the operation: one of a built-in feature needs that feature's module. */
+const present = (operation: AnyOperation) =>
+  operation.feature === undefined || hasFeature(operation.feature)
 
-/** Every operation, in name order. */
-export const operations = (): AnyOperation[] =>
-  [...named.values()].toSorted((a, b) => a.name.localeCompare(b.name))
-
-export {
-  assistant,
-  crm,
-  email,
-  files,
-  guides,
-  integrations,
-  layouts,
-  mailbox,
-  marketing,
-  roles,
-  workspace,
+/** The operation of this name, if this Spool has it. */
+export const operationNamed = (name: string): AnyOperation | undefined => {
+  const found = named.get(name)
+  return found && present(found) ? found : undefined
 }
+
+/** Every operation this Spool has, in name order. */
+export const operations = (): AnyOperation[] =>
+  [...named.values()].filter(present).toSorted((a, b) => a.name.localeCompare(b.name))
+
+export { assistant, core, email, files, integrations, mailbox, marketing, roles, workspace }
 export { callAs, callOpen } from '../api'
 export type { AnyOperation, Kind, OpenOperation, StaffOperation } from './define'

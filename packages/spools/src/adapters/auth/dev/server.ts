@@ -1,6 +1,6 @@
 import { Effect, Layer } from 'effect'
 
-import type { ScopeGrant, ScopeInfo } from '../../../crm/scopes'
+import type { ScopeGrant, ScopeInfo } from '../../../core/scopes'
 import { Auth, type AuthAdapter, type AuthUser } from '../../../server/runtime/auth'
 import { AuthError } from '../../../server/runtime/errors'
 import { Tokens } from '../../../server/runtime/tokens'
@@ -11,7 +11,7 @@ import { spool } from '../../../server/spool'
  * Sign-in for development, tests and demos: no accounts, no passwords, no
  * outside service. Every request is signed in as one person, whose address is
  * `DEV_AUTH_EMAIL`, or else the first the config's access list lets in. The
- * access list still decides whether they may use the CRM, so it can be tried
+ * access list still decides whether they may use the Spool, so it can be tried
  * out too.
  *
  *   DEV_AUTH_EMAIL        who everyone is

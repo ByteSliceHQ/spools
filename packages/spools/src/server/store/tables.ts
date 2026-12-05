@@ -1,3 +1,4 @@
+import type { Feature } from '../../core/features'
 import {
   type AnyTable,
   type TableScope,
@@ -17,7 +18,7 @@ import {
 
 /**
  * A row that hangs off a record keeps a copy of that record's scope, in a
- * Spool with record scopes (src/crm/scopes.ts): the guard every store is
+ * Spool with record scopes (src/core/scopes.ts): the guard every store is
  * behind fills it in and reads by it (scope.ts). "*" on a shared object's
  * record; the scope the row was made in when it is on no record. Empty in a
  * Spool without scopes, and on rows written before scopes were turned on
@@ -39,7 +40,7 @@ const onRecord: TableScope = {
  * their keys can't be used as object keys.
  *
  * To add one: describe it here, list it in `systemTables`, and run
- * `bun run crm:gen` and `bun run db:push`.
+ * `bun run gen` and `bun run db:push`.
  */
 
 export const Activity = defineTable({
@@ -134,7 +135,7 @@ export const Note = defineTable({
 export const SavedView = defineTable({
   model: 'SavedView',
   name: 'saved_views',
-  doc: 'Views created or customised in the app. When key is set, it overrides the config view with that id.',
+  doc: 'Views someone made or changed. When key is set, it overrides the config view with that id.',
   columns: {
     id: id(),
     createdAt: createdAt(),
@@ -142,8 +143,7 @@ export const SavedView = defineTable({
     objectKey: text(),
     key: optional(text()),
     label: text(),
-    type: text(),
-    settings: text({ doc: 'JSON: columns, sort, filters, groupBy, cardFields, calculations' }),
+    settings: text({ doc: 'JSON: sort, filters, private' }),
     createdBy: optional(text()),
   },
   indexes: [['objectKey']],
@@ -177,7 +177,7 @@ export const MailboxSync = defineTable({
   model: 'MailboxSync',
   name: 'mailbox_sync',
   doc: `How far the mail and calendar sync has read one of a teammate's mailboxes: the
-account they sign in with, or one connected on the Integrations page.
+account they sign in with, or one connected.
 Holds no credentials (see src/server/mailbox.ts).`,
   columns: {
     id: id(),
@@ -195,7 +195,7 @@ Holds no credentials (see src/server/mailbox.ts).`,
 export const Integration = defineTable({
   model: 'Integration',
   name: 'integrations',
-  doc: `An account a teammate connected on the Integrations page: another mailbox, or
+  doc: `An account a teammate connected: another mailbox, or
 a service an extension adds. A person can connect several accounts per provider.
 Most are that teammate's own. One whose provider is shared belongs to the team or
 to one group of it, whoever connected it.`,
@@ -311,7 +311,7 @@ the store has the file, and forgotten if the upload is abandoned.`,
 export const SequenceRun = defineTable({
   model: 'SequenceRun',
   name: 'sequence_runs',
-  doc: `One record's way through an email sequence (a campaign in crm.config.json):
+  doc: `One record's way through an email sequence (a campaign in spool.config.json):
 which email is next and when it is due. See src/server/campaigns.ts.`,
   columns: {
     id: id(),
@@ -345,34 +345,17 @@ minutes ahead, so a second sender leaves the run alone.`,
   indexes: [['status', 'dueAt'], ['scope']],
 })
 
-export const GuideProgress = defineTable({
-  model: 'GuideProgress',
-  name: 'guide_progress',
-  doc: `The guides (src/crm/guides.ts) a teammate has finished or dismissed, so each
-is offered to them once, on whatever device they sign in.`,
-  columns: {
-    id: id(),
-    createdAt: createdAt(),
-    userId: text(),
-    guideId: text({
-      doc: 'A guide\'s id, or "*" when the person asked not to be offered guides at all.',
-    }),
-    outcome: text({ doc: '"finished" or "dismissed".' }),
-  },
-  unique: [['userId', 'guideId']],
-})
-
 export const TeamRole = defineTable({
   model: 'TeamRole',
   name: 'team_roles',
-  doc: `Who holds which role (\`roles\` in crm.config.json), one row for each role a person
+  doc: `Who holds which role (\`roles\` in spool.config.json), one row for each role a person
 holds. By email, not user id, so someone can be given their role before they first sign
 in. Set on the Team page by the people \`access.admins\` names (src/server/roles.ts).`,
   columns: {
     id: id(),
     createdAt: createdAt(),
     email: text({ doc: 'The address they sign in with, in lower case.' }),
-    role: text({ doc: 'A key of `roles` in crm.config.json.' }),
+    role: text({ doc: 'A key of `roles` in spool.config.json.' }),
     setBy: optional(text({ doc: "The admin who gave it (the auth provider's user id)." })),
   },
   unique: [['email', 'role']],
@@ -382,7 +365,7 @@ export const MarketingSite = defineTable({
   model: 'MarketingSite',
   name: 'marketing_sites',
   doc: `What the CRM knows about the business's website (\`marketing.website\` in
-crm.config.json): the tracking tags its pages carry, and what the agent engine
+spool.config.json): the tracking tags its pages carry, and what the agent engine
 learned about the business from it. See src/server/marketing.ts.`,
   columns: {
     id: id(),
@@ -409,7 +392,7 @@ learned about the business from it. See src/server/marketing.ts.`,
 export const MarketingPost = defineTable({
   model: 'MarketingPost',
   name: 'marketing_posts',
-  doc: `A post for one social channel (\`marketing.channels\` in crm.config.json):
+  doc: `A post for one social channel (\`marketing.channels\` in spool.config.json):
 a draft, one waiting for its time, or one that went out. See src/server/marketing.ts.`,
   columns: {
     id: id(),
@@ -567,7 +550,23 @@ Touched after every committed change to a record, its timeline, tasks and notes
   unique: [['key']],
 })
 
-/** Every system table, in the order they are written to the schema. */
+/**
+ * The tables a built-in feature keeps (src/core/features.ts): a Spool has them only with the
+ * feature's module, which is what lists them (src/modules.ts).
+ */
+export const featureTables: Readonly<Record<Feature, readonly AnyTable[]>> = {
+  sequences: [Suppression, SequenceRun],
+  mailbox: [MailboxSync],
+  marketing: [MarketingSite, MarketingPost, MarketingAd],
+  contactTracking: [],
+}
+
+const ofFeatures = new Set(Object.values(featureTables).flat())
+
+/**
+ * Every table the framework describes, in the order they are written to the schema. Their names
+ * are the framework's whether or not a Spool has the feature (an object can't take one).
+ */
 export const systemTables: readonly AnyTable[] = [
   Activity,
   Task,
@@ -580,7 +579,6 @@ export const systemTables: readonly AnyTable[] = [
   RecordFolder,
   FileUpload,
   SequenceRun,
-  GuideProgress,
   TeamRole,
   MarketingSite,
   MarketingPost,
@@ -589,3 +587,7 @@ export const systemTables: readonly AnyTable[] = [
   ApiKey,
   ChangeSignal,
 ]
+
+/** The system tables a Spool has: every one of no feature, and those of the features it has. */
+export const systemTablesWith = (kept: readonly AnyTable[]): AnyTable[] =>
+  systemTables.filter((table) => !ofFeatures.has(table) || kept.includes(table))

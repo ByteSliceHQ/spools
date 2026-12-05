@@ -1,0 +1,33 @@
+{
+  "name": "@spools/example-tanstack-start",
+  "version": "0.0.1",
+  "private": true,
+  "description": "A small front end on TanStack Start with a Spool behind it",
+  "license": "Apache-2.0",
+  "type": "module",
+  "scripts": {
+    "dev": "bunx --bun vite dev",
+    "build": "bunx --bun vite build",
+    "check-types": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@effect/sql-pglite": "4.1.5",
+    "@swirls/spools": "workspace:*",
+    "@tanstack/react-query": "^5.108.4",
+    "@tanstack/react-router": "^1.170.46",
+    "@tanstack/react-router-ssr-query": "^1.167.3",
+    "@tanstack/react-start": "^1.169.5",
+    "effect": "4.1.5",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@types/bun": "^1.4.4",
+    "@types/react": "^19.3.0",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.3.0",
+    "typescript": "^7.0.2",
+    "vite": "^8.3.8"
+  }
+}

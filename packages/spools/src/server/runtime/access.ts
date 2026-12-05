@@ -2,11 +2,11 @@ import { AsyncLocalStorage } from 'node:async_hooks'
 
 import { Context } from 'effect'
 
-import type { ScopeAccess } from '../../crm/scopes'
+import type { ScopeAccess } from '../../core/scopes'
 
 /**
  * What the program running may reach, in a Spool with record scopes
- * (src/crm/scopes.ts). Null means nobody said: a scoped table then refuses the
+ * (src/core/scopes.ts). Null means nobody said: a scoped table then refuses the
  * call (src/server/store/scope.ts). Set by the boundary for a signed-in person,
  * by the tool route from a signed grant, and by `asSystem` for the server's own
  * work (src/server/scopes.ts).
@@ -42,7 +42,7 @@ export const CurrentRecord = Context.Reference<BoundRecord | null>('spools/acces
 /**
  * What a person may not do, object by object (role access, docs/roles.md#access):
  * the objects they never reach (`hidden`: their records are "not found") and
- * the ones they only read (src/crm/roles.ts `objectAccess`). Null when nothing
+ * the ones they only read (src/core/roles.ts `objectAccess`). Null when nothing
  * is kept from them. Enforced by src/server/object-access.ts; defined here, with
  * the rest of what a program is running for, so it is carried into the app's
  * code the same way.

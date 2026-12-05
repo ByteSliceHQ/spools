@@ -4,15 +4,14 @@ import type { Adapter } from './adapter'
 import { FilesError } from './errors'
 
 /**
- * The file store: folders and files, kept outside the CRM's own tables. The
- * Files page and a record's Files tab are a file browser over it
+ * The file store: folders and files, kept outside the Spool's own tables. Whatever a front end lists is read from it
  * (src/server/files.ts builds breadcrumbs, record folders and uploads on top).
  * Adapters are in src/adapters/files/.
  *
  * Every folder and file has an id that stays the same when it is renamed or
  * moved. It is a UUID: links, pages and server functions take nothing else.
  * `null` as a folder is the top level. Names have been made safe (`safeName` in
- * src/crm/files.ts) before they get here.
+ * src/core/files.ts) before they get here.
  *
  * Failures are `FilesError`s whose message a teammate can act on; `status` 404
  * means the thing is no longer there.
@@ -35,7 +34,7 @@ export type StoredFile = {
   folderId: string | null
   /** Where it is, from the top level, with its name. `null` when the store doesn't say. */
   path: string | null
-  /** The teammate who added it through the CRM; `null` for a file put there another way. */
+  /** The teammate who added it through the Spool; `null` for a file put there another way. */
   addedBy: string | null
   /** When it was added, as an ISO date; `null` when the store doesn't say. */
   addedAt: string | null
@@ -60,7 +59,7 @@ export type UploadOutcome =
       state: 'kept'
       fileId: string
       /**
-       * How large the file the store kept is, when it says: the CRM removes a
+       * How large the file the store kept is, when it says: the Spool removes a
        * file larger than its upload declared (a quota is counted from what was
        * declared). Left out by a store that can't say.
        */
@@ -81,7 +80,7 @@ export class FileStore extends Context.Service<
   FileStore,
   {
     /**
-     * What is missing before files can be used, in words for whoever runs the CRM; empty when ready.
+     * What is missing before files can be used, in words for whoever runs the Spool; empty when ready.
      * Read from the settings alone: an app's hooks ask it without waiting (`filesConfigured`).
      */
     readonly problems: Effect.Effect<string[]>
@@ -113,7 +112,7 @@ export class FileStore extends Context.Service<
     /** Delete a file. One already gone is fine. */
     readonly deleteFile: (id: string) => Call<void>
     readonly open: (id: string) => Call<OpenedFile>
-    /** Reserve an upload. `id` is the CRM's own for it: the same one again is the same upload. */
+    /** Reserve an upload. `id` is the Spool's own for it: the same one again is the same upload. */
     readonly startUpload: (upload: {
       id: string
       name: string
@@ -139,12 +138,12 @@ export class FileStore extends Context.Service<
     readonly finishUpload: (uploadId: string) => Call<UploadOutcome>
   }
 >()('spools/FileStore') {
-  /** A Spool with no file store: the Files pages say so. */
+  /** A Spool with no file store: the file operations say so. */
   static readonly none = Layer.sync(FileStore, () => {
     const problem = 'No file store is set up'
 
     const off = Effect.fail(
-      new FilesError({ message: "Files haven't been set up for this CRM yet." }),
+      new FilesError({ message: "Files haven't been set up for this Spool yet." }),
     )
 
     const refuse = () => off

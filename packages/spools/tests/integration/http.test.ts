@@ -24,7 +24,7 @@ import { installLiveServices, installStandIns, run } from '../../src/testing/run
 import { exampleTest } from './example-app'
 
 /**
- * The CRM over HTTP (src/server/http.ts), with no web framework anywhere: the
+ * The Spool over HTTP (src/server/http.ts), with no web framework anywhere: the
  * handler is mounted on a plain `Bun.serve` and called with `fetch`, as a front
  * end of someone's own would. On the starter's objects, signed in by the
  * development sign-in (whose session stands for a cookie), and by the tokens
@@ -87,7 +87,7 @@ const post = (name: string, body?: string, headers: Record<string, string> = {})
 
 /** A request straight to a handler, for what `fetch` won't send (a browser's own headers). */
 const direct = (name: string, init: RequestInit = {}) =>
-  new Request(`https://crm.example.com/api/v1/${name}`, { method: 'POST', ...init })
+  new Request(`https://api.example.com/api/v1/${name}`, { method: 'POST', ...init })
 
 const create = async (name: string, headers?: Record<string, string>) => {
   const response = await post(
@@ -282,22 +282,22 @@ exampleTest('a browser on a named origin is told it may call, and no other', asy
 exampleTest(
   'the typed client calls it by name, and a refusal is an error with its code',
   async () => {
-    const crm = createClient({ baseUrl: base })
+    const spool = createClient({ baseUrl: base })
 
-    const { id } = await crm.call('records.create', {
+    const { id } = await spool.call('records.create', {
       objectKey: 'companies',
       values: { name: `Client ${tag}` },
     })
 
     made.push(id)
 
-    const { record } = await crm.call('records.get', { objectKey: 'companies', id })
+    const { record } = await spool.call('records.get', { objectKey: 'companies', id })
     expect(record?.['name']).toBe(`Client ${tag}`)
 
     // An operation that takes nothing is called by name alone.
-    expect((await crm.call('brand.get')).name.length).toBeGreaterThan(0)
+    expect((await spool.call('brand.get')).name.length).toBeGreaterThan(0)
 
-    const refused = await crm
+    const refused = await spool
       .call('records.update', { objectKey: 'companies', id: crypto.randomUUID(), values: {} })
       .catch((error: unknown) => error)
 
@@ -533,7 +533,7 @@ exampleTest('a key is made only for a teammate on the access list', async () => 
 })
 
 /** The part of the example's objects these tests use, as `spools gen` would write it. */
-type Crm = {
+type SpoolObjects = {
   companies: {
     record: { id: string; createdAt: string; updatedAt: string; name: string }
     values: { name: string; employees?: number | null }
@@ -541,8 +541,8 @@ type Crm = {
 }
 
 exampleTest('the client knows an object by its fields, and the API describes itself', async () => {
-  const crm = createClient<Crm>({ baseUrl: base })
-  const companies = crm.records('companies')
+  const spool = createClient<SpoolObjects>({ baseUrl: base })
+  const companies = spool.records('companies')
 
   const { id } = await companies.create({ name: `Typed ${tag}` })
   made.push(id)
@@ -574,7 +574,7 @@ exampleTest(
     const spools = headlessServer()
 
     const ask = (path: string, init: RequestInit = {}) =>
-      spools.fetch(new Request(`https://crm.example.com${path}`, init))
+      spools.fetch(new Request(`https://api.example.com${path}`, init))
 
     expect(await (await ask('/healthz')).text()).toBe('ok')
 
@@ -601,6 +601,36 @@ exampleTest(
     // There are no pages.
     expect((await ask('/')).status).toBe(404)
     expect((await ask('/contacts')).status).toBe(404)
+
+    // Signed out, a link opened in a browser goes to the front end's sign-in page.
+    const { pageAddress } = await import('../../src/server/front-end')
+    expect(pageAddress({}, 'signIn')).toBe('/sign-in')
+
+    // The unsubscribe link from an email is answered here when the front end has no page for it:
+    // opening it changes nothing, and a link nobody signed is refused.
+    const forged = await ask('/unsubscribe?t=forged')
+    expect(forged.status).toBe(400)
+    expect(forged.headers.get('content-type')).toContain('text/html')
+  },
+)
+
+exampleTest(
+  'a route of the app whose handler no route adapter made is refused at start',
+  async () => {
+    const { headlessServer } = await import('../../src/headless')
+    const { publicRoute } = await import('../../src/server/handlers')
+
+    const bare = () => Promise.resolve(new Response('anyone'))
+    const checked = publicRoute('test.hello', () => new Response('hello'))
+
+    expect(() => headlessServer({ routes: { '/api/open': { GET: bare, POST: checked } } })).toThrow(
+      'GET /api/open',
+    )
+
+    const served = headlessServer({ routes: { '/api/hello': { GET: checked } } })
+    const answer = await served.fetch(new Request('https://api.example.com/api/hello'))
+
+    expect(await answer.text()).toBe('hello')
   },
 )
 

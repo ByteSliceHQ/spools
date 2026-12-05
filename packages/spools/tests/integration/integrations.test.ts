@@ -16,7 +16,7 @@ import { bodyText, db, installLiveServices, installStandIns, run } from '../../s
 
 // Connecting, refreshing and disconnecting accounts against a real database,
 // with the providers' HTTP APIs and CipherStash both stubbed. Integrations are a
-// system table, so these run whatever objects crm.config.json defines.
+// system table, so these run whatever objects spool.config.json defines.
 const tag = `int${Date.now()}`
 const userId = `user_${tag}`
 const otherUser = `other_${tag}`
@@ -29,7 +29,7 @@ const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } })
 
 beforeAll(async () => {
-  process.env['APP_URL'] = 'https://crm.example.com'
+  process.env['APP_URL'] = 'https://api.example.com'
   process.env['APP_SECRET'] = 's'.repeat(40)
   process.env['GOOGLE_CLIENT_ID'] = 'google-client'
   process.env['GOOGLE_CLIENT_SECRET'] = 'google-secret'
@@ -135,7 +135,7 @@ test('connecting stores the account with its tokens encrypted', async () => {
   expect(exchange.get('code_verifier')).toMatch(/^[\w-]{43}$/)
 
   expect(exchange.get('redirect_uri')).toBe(
-    'https://crm.example.com/api/integrations/google/callback',
+    'https://api.example.com/api/integrations/google/callback',
   )
 
   const row = await db.first(Integration, { where: { id: connection.id } })
@@ -238,7 +238,7 @@ test('a refused refresh marks the connection as needing to be reconnected', asyn
   expect(connection.status).toBe('error')
 
   expect(connection.lastError).toBe(
-    'Google no longer accepts this connection. Reconnect ada@example.com on the Integrations page.',
+    'Google no longer accepts this connection. Reconnect ada@example.com.',
   )
 
   // Connecting again clears it.

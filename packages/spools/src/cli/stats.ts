@@ -13,14 +13,14 @@
 import { refreshStats } from '../server/records'
 import { disposeRuntime, runServer } from '../server/runtime/app'
 import { asSystem } from '../server/scopes'
-import { crmConfig } from '../server/spool'
+import { spoolConfig } from '../server/spool'
 
 // The app's Spool: its config and its database.
 await import(`${process.cwd()}/src/spool.server.ts`)
 
 let failed = 0
 
-for (const objectKey of Object.keys(crmConfig().objects)) {
+for (const objectKey of Object.keys(spoolConfig().objects)) {
   try {
     // Every record of every scope: this is the system's own work.
     await runServer(asSystem(refreshStats(objectKey)))

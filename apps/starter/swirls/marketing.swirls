@@ -1,17 +1,17 @@
-// Marketing: the workflow the CRM's Marketing page starts to learn the business.
+// Marketing: the workflow the Spool's Marketing page starts to learn the business.
 //
 //   site_profile   reads the business's website and says what the business is
 //
-// It answers through the CRM's tool API (save_site_profile).
+// It answers through the Spool's tool API (save_site_profile).
 //
-// Posts and ad results need nothing here: the CRM reaches LinkedIn, X,
+// Posts and ad results need nothing here: the Spool reaches LinkedIn, X,
 // Facebook, Meta Ads and Google Ads itself. To send them through Swirls
 // connections instead, set "via": "swirls" on a channel or an ad account and
 // copy examples/swirls/marketing-networks.swirls in here. docs/marketing.md
 
 workflow site_profile {
   label: "Read the website"
-  description: "Read the business's website and tell the CRM what the business does, who it sells to and how it writes"
+  description: "Read the business's website and tell the Spool what the business does, who it sells to and how it writes"
 
   root {
     type: code
@@ -81,12 +81,12 @@ workflow site_profile {
 
   node save {
     type: http
-    label: "Tell the CRM"
+    label: "Tell the Spool"
     method: "POST"
-    secrets: { crm_app: [CRM_APP_URL, CRM_APP_TOKEN] }
-    url: @ts { return context.secrets.crm_app.CRM_APP_URL + "/api/swirls/tools/save_site_profile" }
+    secrets: { spool_app: [SPOOL_APP_URL, SPOOL_APP_TOKEN] }
+    url: @ts { return context.secrets.spool_app.SPOOL_APP_URL + "/api/swirls/tools/save_site_profile" }
     headers: @ts {
-      return { "Authorization": "Bearer " + context.secrets.crm_app.CRM_APP_TOKEN, "Content-Type": "application/json" }
+      return { "Authorization": "Bearer " + context.secrets.spool_app.SPOOL_APP_TOKEN, "Content-Type": "application/json" }
     }
     body: @ts {
       const d = context.nodes.describe.output

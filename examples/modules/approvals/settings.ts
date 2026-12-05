@@ -3,7 +3,7 @@ import { z } from 'zod'
 import { defineModuleSettings } from '@swirls/spools/module'
 
 /**
- * The module's settings: `modules.approvals` in crm.config.json.
+ * The module's settings: `modules.approvals` in spool.config.json.
  *
  *   "modules": { "approvals": { "object": "deals" } }
  */

@@ -1,24 +1,24 @@
 import { Clock, Effect } from 'effect'
 
-import type { Actor, Hooks } from '../crm/extensions'
-import { fieldLabel } from '../crm/naming'
-import { deniedBeside } from '../crm/roles'
-import { isUntrustedField } from '../crm/rules'
+import type { Actor, Hooks } from '../core/extensions'
+import { fieldLabel } from '../core/naming'
+import { deniedBeside } from '../core/roles'
+import { isUntrustedField } from '../core/rules'
 import { fireAutomations } from './actions'
 import { mustEdit } from './object-access'
 import { auditTrail, clashOr, readonlyRefusal } from './record-rules'
-import type { CrmRecord, CrmValue, RecordInput } from './records'
+import type { SpoolRecord, SpoolValue, RecordInput } from './records'
 import * as records from './records'
 import { fromHook } from './runtime/errors'
 import { mustBeScope, mustWrite } from './scopes'
-import { crmConfig, getObject, objectTable, spool } from './spool'
+import { spoolConfig, getObject, objectTable, spool } from './spool'
 import { startsWith } from './store/query'
 import { Store } from './store/store'
 import { Activity } from './store/tables'
 
 /**
  * Record changes with everything that goes with them: extension hooks, the
- * activity timeline and config automations. The CRM UI and the assistant's tool
+ * activity timeline and config automations. The Spool UI and the assistant's tool
  * API both write through here, so behaviour is identical whoever makes the
  * change. (`records.ts` is the raw data layer underneath.)
  *
@@ -50,7 +50,7 @@ type Change = { field: string; summary: string }
  * not which.
  */
 const namesOutOfScope = (objectKey: string, to: string): boolean =>
-  crmConfig().scopes !== undefined &&
+  spoolConfig().scopes !== undefined &&
   objectTable(objectKey).scope === undefined &&
   objectTable(to).scope !== undefined
 
@@ -63,7 +63,7 @@ const namesOutOfScope = (objectKey: string, to: string): boolean =>
  * lost, and never which.
  */
 const namesHidden = (objectKey: string, to: string): boolean =>
-  namesOutOfScope(objectKey, to) || deniedBeside(crmConfig(), objectKey, to)
+  namesOutOfScope(objectKey, to) || deniedBeside(spoolConfig(), objectKey, to)
 
 /** Whether an object's records are titled by words someone outside the team wrote. */
 const titleUntrusted = (objectKey: string): boolean =>
@@ -76,8 +76,8 @@ const titleUntrusted = (objectKey: string): boolean =>
  */
 function describeChanges(
   objectKey: string,
-  previous: CrmRecord,
-  next: CrmRecord,
+  previous: SpoolRecord,
+  next: SpoolRecord,
   links: readonly records.LinksChanged[],
 ): Change[] {
   const obj = getObject(objectKey)
@@ -99,7 +99,7 @@ function describeChanges(
 
     const label = fieldLabel(key, field)
 
-    const show = (value: CrmValue): string => {
+    const show = (value: SpoolValue): string => {
       if (field.type === 'select') {
         return field.options.find((o) => o.value === value)?.label ?? records.valueText(value)
       }
@@ -185,7 +185,7 @@ export const redactHiddenTitles = Effect.fn('service.redactHiddenTitles')(functi
   const store = yield* Store
   let changed = 0
 
-  for (const [objectKey, obj] of Object.entries(crmConfig().objects)) {
+  for (const [objectKey, obj] of Object.entries(spoolConfig().objects)) {
     for (const [key, field] of Object.entries(obj.fields)) {
       if (
         (field.type !== 'relation' && field.type !== 'relations') ||
@@ -248,7 +248,7 @@ export const createRecord = Effect.fn('service.createRecord')(function* (
   yield* mustEdit(objectKey)
   yield* mustWrite(objectKey, undefined, values)
 
-  // A `readonly` field is the server's own (src/crm/rules.ts): whoever a change is put down to
+  // A `readonly` field is the server's own (src/core/rules.ts): whoever a change is put down to
   // can't set one. Code writing as nobody (`actor: null`) is the server, and so is the app's hook,
   // whose values are checked after this.
   const refused = actor === null ? null : readonlyRefusal(objectKey, values)
@@ -302,7 +302,7 @@ export const createRecord = Effect.fn('service.createRecord')(function* (
 const IMPORT_ERRORS = 50
 
 /**
- * Create records from parsed CSV rows. Each row is on its own: one the CRM
+ * Create records from parsed CSV rows. Each row is on its own: one the Spool
  * refuses (a value of the wrong kind, a relation to nothing) is reported with
  * its line in the file, and the rest are still created. Automations don't fire
  * for imports, so one upload can't start hundreds of workflows.
@@ -380,7 +380,7 @@ export const updateRecord = Effect.fn('service.updateRecord')(function* (
 
         const previous = yield* records.getRecord(objectKey, id)
 
-        // A person's change to an audited field adds a line to its trail (src/crm/rules.ts), in the
+        // A person's change to an audited field adds a line to its trail (src/core/rules.ts), in the
         // same write. Checked values only: values that don't check are refused by the change itself.
         const checked = previous
           ? yield* Effect.option(records.parseInput(objectKey, next, true))

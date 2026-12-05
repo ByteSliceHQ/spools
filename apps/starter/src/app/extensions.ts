@@ -7,7 +7,7 @@ import { addActivity, defineExtensions, updateRecord } from '@swirls/spools/exte
  * but upstream updates never change it. See docs/extending.md.
  */
 export default defineExtensions({
-  // Referenced from crm.config.json as "run": "local:<name>".
+  // Referenced from spool.config.json as "run": "local:<name>".
   handlers: {
     async logTouch(ctx) {
       await addActivity({

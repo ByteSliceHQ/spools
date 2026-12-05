@@ -1,10 +1,10 @@
-// Payload the CRM app sends when it runs a workflow from a config action or automation
+// Payload the Spool app sends when it runs a workflow from a config action or automation
 // (see src/server/actions.ts). `record` is the record as stored, relations included.
 // `grant` is there in a Spool with record scopes: a signed token good for this record, which
 // each call to /api/swirls/tools/* sends back as the X-Spools-Grant header (docs/swirls.md).
 // Keep it out of prompts and messages.
 
-schema crm_event {
+schema spool_event {
   label: "CRM record event"
   schema: @json {
     {

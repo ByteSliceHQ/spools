@@ -23,9 +23,9 @@ import type {
 } from '@prisma/orm-postgres/contract/types';
 
 export type StorageHash =
-  StorageHashBase<'b031e71e45bfa65f3f1e58c953c324dc8898ce3a022562b12d93604a7512ff00'>;
+  StorageHashBase<'dc95be2afcc630b7000659f0ad892f5ff87e92fac1032b1c52c8b101f645a615'>;
 export type ExecutionHash =
-  ExecutionHashBase<'17e28539c7a94011a7c8515872735e7bb180ef39f82fb88658ea83abdfac5ecb'>;
+  ExecutionHashBase<'9d15fa5f3c20056ad90e4cdb94038a03e8c5e7504d8ccf02b4a131e6433bb88e'>;
 export type ProfileHash =
   ProfileHashBase<'3916f444a8a17ad749191acf9e08dad97d1a327b88c2f1d45d12f240296aa8b2'>;
 
@@ -427,14 +427,6 @@ export namespace Models {
     uploadedByName: FieldOutputTypes['public']['FileUpload']['uploadedByName'];
     readonly [RelationKeys]?: never;
   };
-  export type public_GuideProgress = {
-    createdAt: FieldOutputTypes['public']['GuideProgress']['createdAt'];
-    guideId: FieldOutputTypes['public']['GuideProgress']['guideId'];
-    id: FieldOutputTypes['public']['GuideProgress']['id'];
-    outcome: FieldOutputTypes['public']['GuideProgress']['outcome'];
-    userId: FieldOutputTypes['public']['GuideProgress']['userId'];
-    readonly [RelationKeys]?: never;
-  };
   export type public_IdempotentRequest = {
     answer: FieldOutputTypes['public']['IdempotentRequest']['answer'];
     answerDigest: FieldOutputTypes['public']['IdempotentRequest']['answerDigest'];
@@ -568,7 +560,6 @@ export namespace Models {
     label: FieldOutputTypes['public']['SavedView']['label'];
     objectKey: FieldOutputTypes['public']['SavedView']['objectKey'];
     settings: FieldOutputTypes['public']['SavedView']['settings'];
-    type: FieldOutputTypes['public']['SavedView']['type'];
     updatedAt: FieldOutputTypes['public']['SavedView']['updatedAt'];
     readonly [RelationKeys]?: never;
   };
@@ -629,7 +620,6 @@ export declare const models: {
     Deal: Models.public_Deal;
     Favorite: Models.public_Favorite;
     FileUpload: Models.public_FileUpload;
-    GuideProgress: Models.public_GuideProgress;
     IdempotentRequest: Models.public_IdempotentRequest;
     Integration: Models.public_Integration;
     MailboxSync: Models.public_MailboxSync;
@@ -1434,46 +1424,6 @@ type ContractBase = Omit<
               };
               primaryKey: { readonly columns: readonly ['id'] };
               uniques: readonly [];
-              indexes: readonly [];
-              foreignKeys: readonly [];
-            };
-            readonly guide_progress: {
-              columns: {
-                readonly created_at: {
-                  readonly dataType: 'pg/timestamptz';
-                  readonly codecId: 'pg/timestamptz-date@1';
-                  readonly nullable: false;
-                  readonly default: { readonly kind: 'function'; readonly expression: 'now()' };
-                  readonly typeParams: { readonly precision: 3 };
-                  readonly many: false;
-                };
-                readonly guide_id: {
-                  readonly dataType: 'pg/text';
-                  readonly codecId: 'pg/text@1';
-                  readonly nullable: false;
-                  readonly many: false;
-                };
-                readonly id: {
-                  readonly dataType: 'pg/text';
-                  readonly codecId: 'pg/text@1';
-                  readonly nullable: false;
-                  readonly many: false;
-                };
-                readonly outcome: {
-                  readonly dataType: 'pg/text';
-                  readonly codecId: 'pg/text@1';
-                  readonly nullable: false;
-                  readonly many: false;
-                };
-                readonly user_id: {
-                  readonly dataType: 'pg/text';
-                  readonly codecId: 'pg/text@1';
-                  readonly nullable: false;
-                  readonly many: false;
-                };
-              };
-              primaryKey: { readonly columns: readonly ['id'] };
-              uniques: readonly [{ readonly columns: readonly ['user_id', 'guide_id'] }];
               indexes: readonly [];
               foreignKeys: readonly [];
             };
@@ -2333,12 +2283,6 @@ type ContractBase = Omit<
                   readonly nullable: false;
                   readonly many: false;
                 };
-                readonly type: {
-                  readonly dataType: 'pg/text';
-                  readonly codecId: 'pg/text@1';
-                  readonly nullable: false;
-                  readonly many: false;
-                };
                 readonly updated_at: {
                   readonly dataType: 'pg/timestamptz';
                   readonly codecId: 'pg/timestamptz-date@1';
@@ -2639,10 +2583,6 @@ type ContractBase = Omit<
     readonly file_uploads: {
       readonly namespace: 'public' & NamespaceId;
       readonly model: 'FileUpload';
-    };
-    readonly guide_progress: {
-      readonly namespace: 'public' & NamespaceId;
-      readonly model: 'GuideProgress';
     };
     readonly idempotent_requests: {
       readonly namespace: 'public' & NamespaceId;
@@ -3378,46 +3318,6 @@ type ContractBase = Omit<
               };
             };
           };
-          readonly GuideProgress: {
-            readonly fields: {
-              readonly createdAt: {
-                readonly nullable: false;
-                readonly type: {
-                  readonly kind: 'scalar';
-                  readonly codecId: 'pg/timestamptz-date@1';
-                  readonly typeParams: { readonly precision: 3 };
-                };
-              };
-              readonly guideId: {
-                readonly nullable: false;
-                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
-              };
-              readonly id: {
-                readonly nullable: false;
-                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
-              };
-              readonly outcome: {
-                readonly nullable: false;
-                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
-              };
-              readonly userId: {
-                readonly nullable: false;
-                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
-              };
-            };
-            readonly relations: Record<string, never>;
-            readonly storage: {
-              readonly table: 'guide_progress';
-              readonly namespaceId: 'public';
-              readonly fields: {
-                readonly createdAt: { readonly column: 'created_at' };
-                readonly guideId: { readonly column: 'guide_id' };
-                readonly id: { readonly column: 'id' };
-                readonly outcome: { readonly column: 'outcome' };
-                readonly userId: { readonly column: 'user_id' };
-              };
-            };
-          };
           readonly IdempotentRequest: {
             readonly fields: {
               readonly answer: {
@@ -4149,10 +4049,6 @@ type ContractBase = Omit<
                 readonly nullable: false;
                 readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
               };
-              readonly type: {
-                readonly nullable: false;
-                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
-              };
               readonly updatedAt: {
                 readonly nullable: false;
                 readonly type: {
@@ -4174,7 +4070,6 @@ type ContractBase = Omit<
                 readonly label: { readonly column: 'label' };
                 readonly objectKey: { readonly column: 'object_key' };
                 readonly settings: { readonly column: 'settings' };
-                readonly type: { readonly column: 'type' };
                 readonly updatedAt: { readonly column: 'updated_at' };
               };
             };
@@ -4716,26 +4611,6 @@ type ContractBase = Omit<
           readonly ref: {
             readonly entry: 'file_uploads';
             readonly field: 'updated_at';
-            readonly namespace: 'public';
-          };
-        },
-        {
-          readonly onCreate: {
-            readonly id: 'timestampNow';
-            readonly kind: 'generator';
-            readonly params: { readonly precision: 3 };
-          };
-          readonly ref: {
-            readonly entry: 'guide_progress';
-            readonly field: 'created_at';
-            readonly namespace: 'public';
-          };
-        },
-        {
-          readonly onCreate: { readonly id: 'uuidv4'; readonly kind: 'generator' };
-          readonly ref: {
-            readonly entry: 'guide_progress';
-            readonly field: 'id';
             readonly namespace: 'public';
           };
         },

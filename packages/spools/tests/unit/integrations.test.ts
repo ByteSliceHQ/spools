@@ -23,7 +23,7 @@ import { Vault, VaultError } from '../../src/server/runtime/vault'
 import { testRuntime } from '../../src/testing/run'
 
 const vars = {
-  APP_URL: 'https://crm.example.com/',
+  APP_URL: 'https://api.example.com/',
   APP_SECRET: 's'.repeat(40),
   GOOGLE_CLIENT_ID: 'google-client',
   GOOGLE_CLIENT_SECRET: 'google-secret',
@@ -144,11 +144,11 @@ describe('provider setup', () => {
 
   test('the redirect URI comes from APP_URL without a doubled slash', () => {
     expect(redirectUri('google', env())).toBe(
-      'https://crm.example.com/api/integrations/google/callback',
+      'https://api.example.com/api/integrations/google/callback',
     )
 
     expect(redirectUri('microsoft', env())).toBe(
-      'https://crm.example.com/api/integrations/microsoft/callback',
+      'https://api.example.com/api/integrations/microsoft/callback',
     )
   })
 
@@ -225,7 +225,7 @@ describe('providers the app adds', () => {
       ).toBe(true)
 
       expect(redirectUri('books', env())).toBe(
-        'https://crm.example.com/api/integrations/books/callback',
+        'https://api.example.com/api/integrations/books/callback',
       )
 
       expect(validateIntegrations()).toEqual([])
@@ -249,7 +249,7 @@ describe('starting a connection', () => {
     expect(u.searchParams.get('client_id')).toBe('google-client')
 
     expect(u.searchParams.get('redirect_uri')).toBe(
-      'https://crm.example.com/api/integrations/google/callback',
+      'https://api.example.com/api/integrations/google/callback',
     )
 
     expect(u.searchParams.get('response_type')).toBe('code')
@@ -283,7 +283,7 @@ describe('starting a connection', () => {
 
     try {
       await expect(run(createAuthRequest('google', 'user_1'))).rejects.toThrow(
-        "Google isn't set up on this CRM yet",
+        "Google isn't set up on this Spool yet",
       )
     } finally {
       process.env['GOOGLE_CLIENT_ID'] = id

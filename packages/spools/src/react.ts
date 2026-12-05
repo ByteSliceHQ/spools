@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
 import type { AnswerOf, AnyObjects, createClient, Objects as ClientObjects } from './client'
-import type { Condition, Filters, Objects, Sort } from './crm/filters'
+import type { Condition, Filters, Objects, Sort } from './core/filters'
 import {
   addCondition,
   asSaved,
@@ -18,8 +18,8 @@ import {
   toggleSort,
   toPage,
   writeListState,
-} from './crm/list-state'
-import { fieldLabel } from './crm/naming'
+} from './core/list-state'
+import { fieldLabel } from './core/naming'
 import {
   changedFields,
   fieldsOffered,
@@ -32,13 +32,13 @@ import {
   setValue,
   startValues,
   valuesToSend,
-} from './crm/record-state'
-import type { RuleRow } from './crm/rules'
+} from './core/record-state'
+import type { RuleRow } from './core/rules'
 
 /**
  * React hooks for a front end of your own: the state behind a list, a record's
  * form and a relation picker, with no markup and no styles. Each holds what
- * the CRM's own pages hold and follows the same rules, and draws nothing: what
+ * the Spool's own pages hold and follows the same rules, and draws nothing: what
  * a list, a form or a picker looks like is yours.
  *
  * They need React and nothing else. Reading is left to whatever the app reads
@@ -46,8 +46,7 @@ import type { RuleRow } from './crm/rules'
  * query options (src/query.ts) or the client (src/client.ts).
  */
 
-export * from './crm/list-state'
-export * from './crm/record-state'
+export * from './state'
 
 // ── A list ──────────────────────────────────────────────────────────────────
 
@@ -129,7 +128,7 @@ export type RecordFormOptions<Saved = void> = {
   /** Values a new record starts with, over the config's defaults. */
   preset?: FormValues
   /**
-   * Saves what the form holds: `(values) => crm.records('deals').update(id, values)`,
+   * Saves what the form holds: `(values) => spool.records('deals').update(id, values)`,
    * or a mutation's `mutateAsync`. What it throws is shown as `error`.
    */
   onSubmit: (values: SentValues) => Promise<Saved>

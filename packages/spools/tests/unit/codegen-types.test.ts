@@ -1,14 +1,14 @@
 import { expect, test } from 'bun:test'
 
-import { generateTypes, typeNames } from '../../src/crm/codegen-types'
-import { crmConfigSchema } from '../../src/crm/config-schema'
+import { generateTypes, typeNames } from '../../src/core/codegen-types'
+import { spoolConfigSchema } from '../../src/core/config-schema'
 import example from '../fixtures/example.config.json' with { type: 'json' }
 import { relationsConfig } from '../support/relations-spool'
 
 // The record types `spools gen` writes for a front end of the app's own
-// (src/crm/codegen-types.ts): what each field type becomes, read and written.
+// (src/core/codegen-types.ts): what each field type becomes, read and written.
 
-const config = crmConfigSchema.parse(example)
+const config = spoolConfigSchema.parse(example)
 
 /** The body of one exported type. */
 const typeOf = (text: string, name: string) =>
@@ -22,7 +22,10 @@ test('every object has a record type and a values type, listed by key in Crm', (
   for (const [key, name] of names) {
     expect(text).toContain(`export type ${name} = RecordBase & {`)
     expect(text).toContain(`export type ${name}Values = {`)
-    expect(typeOf(text, 'Crm')).toContain(`${key}: { record: ${name}; values: ${name}Values }`)
+
+    expect(typeOf(text, 'SpoolObjects')).toContain(
+      `${key}: { record: ${name}; values: ${name}Values }`,
+    )
   }
 
   expect([...names.keys()]).toEqual(Object.keys(config.objects))
@@ -47,7 +50,7 @@ test('fields are typed as JSON carries them', () => {
 })
 
 test('a many-to-many field is read as records, ids and a count, and written as ids or a change', () => {
-  const relations = crmConfigSchema.parse(relationsConfig)
+  const relations = spoolConfigSchema.parse(relationsConfig)
   const text = generateTypes(relations)
 
   expect(text).toMatch(/\w+\?: Related<\w+>\[\]/)
@@ -65,7 +68,7 @@ test('a field only the server writes is not among the values, and names never cl
   // Two objects whose labels would be one type name.
   Object.assign(Object.values(copy.objects)[1] ?? {}, { label: object?.label })
 
-  const changed = crmConfigSchema.parse(copy)
+  const changed = spoolConfigSchema.parse(copy)
   const names = typeNames(changed)
   const text = generateTypes(changed)
 

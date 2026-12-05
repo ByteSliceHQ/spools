@@ -5,7 +5,8 @@ import { Decisions } from './tables'
 
 /**
  * GET /api/approvals/<id>: a request and every decision on it, for signed-in
- * teammates. Mounted by the app with src/routes/api/approvals.$id.ts.
+ * teammates. An app mounts it where it serves: `routes` of `headlessServer`,
+ * or a route file of its own web framework.
  */
 export const approvalHandlers = {
   GET: apiRoute<{ id: string }>('approvals.get', async ({ params }) => {

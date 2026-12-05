@@ -26,7 +26,7 @@ export type Expected = {
 export type Blobs = {
   /** What the environment switches on, for the boot report. */
   readonly features?: readonly Feature[]
-  /** What is missing before bytes can be kept, in words for whoever runs the CRM; empty when ready. Read from the settings alone. */
+  /** What is missing before bytes can be kept, in words for whoever runs the Spool; empty when ready. Read from the settings alone. */
   readonly problems: Effect.Effect<string[]>
   /** Where the browser sends an upload's bytes. */
   readonly target: (key: string, expected: Expected) => Call<UploadTarget>

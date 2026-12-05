@@ -1,14 +1,11 @@
 import { Effect } from 'effect'
 
+import { toPage } from '../server/front-end'
 import { createAuthRequest, isProvider, OAUTH_COOKIE } from '../server/integrations'
 import { apiRoute, type RouteInput } from '../server/runtime/boundary'
 import * as config from '../server/runtime/config'
 
-const back = (error: string) =>
-  new Response(null, {
-    status: 302,
-    headers: { location: `/integrations?error=${encodeURIComponent(error)}` },
-  })
+const back = (error: string) => toPage('integrations', { error })
 
 /**
  * Start connecting an account as the signed-in teammate: sets a short-lived
@@ -21,10 +18,11 @@ export const integrationConnectHandlers = {
   GET: apiRoute(
     'integrations.connect',
     ({ request, params, user }: RouteInput<{ provider: string }>) => {
-      // Only our own pages may start a connection for someone.
+      // Only our own pages may start a connection for someone: this origin's, or the front end's
+      // when it is on another host of the same site (app.acme.com beside api.acme.com).
       const site = request.headers.get('sec-fetch-site')
 
-      if (site && site !== 'same-origin' && site !== 'none') {
+      if (site && site !== 'same-origin' && site !== 'same-site' && site !== 'none') {
         return Effect.succeed(new Response('Forbidden', { status: 403 }))
       }
 
@@ -56,6 +54,6 @@ export const integrationConnectHandlers = {
         })
       }).pipe(Effect.catchTag('IntegrationError', (error) => Effect.succeed(back(error.message))))
     },
-    { signedOut: () => new Response(null, { status: 302, headers: { location: '/sign-in' } }) },
+    { signedOut: () => toPage('signIn') },
   ),
 }

@@ -1,10 +1,11 @@
 import { describe, expect, test } from 'bun:test'
 
-import raw from '../../../../apps/starter/crm.config.json'
-import { generatePrisma } from '../../src/crm/codegen'
-import { crmConfigSchema } from '../../src/crm/config-schema'
-import { fieldLabel, modelName } from '../../src/crm/naming'
+import raw from '../../../../apps/starter/spool.config.json'
+import { generatePrisma } from '../../src/core/codegen'
+import { spoolConfigSchema } from '../../src/core/config-schema'
+import { fieldLabel, modelName } from '../../src/core/naming'
 import example from '../fixtures/example.config.json'
+import { featureKeepers } from '../support/features'
 
 const base = {
   version: 1,
@@ -16,18 +17,18 @@ const base = {
       labelPlural: 'Companies',
       titleField: 'name',
       fields: { name: { type: 'text', required: true } },
-      views: [{ id: 'all', label: 'All', type: 'table', columns: ['name'] }],
+      views: [{ id: 'all', label: 'All' }],
     },
   },
 }
 
 const issues = (cfg: unknown) => {
-  const r = crmConfigSchema.safeParse(cfg)
+  const r = spoolConfigSchema.safeParse(cfg)
   return r.success ? [] : r.error.issues.map((i) => i.message)
 }
 
 describe('config schema', () => {
-  test('crm.config.json is valid', () => {
+  test('spool.config.json is valid', () => {
     expect(issues(raw)).toEqual([])
   })
 
@@ -41,31 +42,23 @@ describe('config schema', () => {
     expect(issues(cfg).join()).toContain('unknown object "nope"')
   })
 
-  test('rejects unknown view columns and non-select board grouping', () => {
+  test('rejects a view that sorts by an unknown field', () => {
     const cfg = structuredClone(base) as any
-    cfg.objects.companies.views.push({ id: 'b', label: 'B', type: 'board', groupBy: 'name' })
-    cfg.objects.companies.views[0].columns.push('missing')
-    const msgs = issues(cfg).join()
-    expect(msgs).toContain('unknown field "missing"')
-    expect(msgs).toContain('board views must group by a select field')
+    cfg.objects.companies.views[0].sort = { field: 'missing' }
+    expect(issues(cfg).join()).toContain('unknown field "missing"')
   })
 
-  test('rejects reserved field and object names', () => {
+  test('an object needs no views', () => {
+    const cfg = structuredClone(base) as any
+    delete cfg.objects.companies.views
+    expect(issues(cfg)).toEqual([])
+    expect(spoolConfigSchema.parse(cfg).objects['companies']?.views).toEqual([])
+  })
+
+  test('rejects reserved field names', () => {
     const cfg = structuredClone(base) as any
     cfg.objects.companies.fields.id = { type: 'text' }
-    cfg.objects.assistant = structuredClone(cfg.objects.companies)
-    const msgs = issues(cfg).join()
-    expect(msgs).toContain('reserved system field')
-    expect(msgs).toContain('reserved by a built-in CRM route')
-  })
-
-  // The CRM is served from the site root, so an object key is a top-level path.
-  test('rejects object names that would shadow a root route', () => {
-    for (const key of ['api', 'crm', 'unsubscribe', 'tasks']) {
-      const cfg = structuredClone(base) as any
-      cfg.objects[key] = structuredClone(cfg.objects.companies)
-      expect(issues(cfg).join()).toContain(`"${key}" is reserved by a built-in CRM route`)
-    }
+    expect(issues(cfg).join()).toContain('reserved system field')
   })
 
   test('encryption only on text-like fields, search needs a searchable mode', () => {
@@ -98,8 +91,6 @@ describe('config schema', () => {
     cfg.objects.companies.views.push({
       id: 'sales',
       label: 'Sales',
-      type: 'board',
-      groupBy: 'stage',
       filters: { pipeline: 'sales' },
     })
 
@@ -231,7 +222,7 @@ describe('config schema', () => {
         labelPlural: 'Contacts',
         titleField: 'name',
         fields: { name: { type: 'text' }, email: { type: 'email' } },
-        views: [{ id: 'all', label: 'All', type: 'table', columns: ['name'] }],
+        views: [{ id: 'all', label: 'All' }],
       }
 
       cfg.objects.companies.fields.contact = { type: 'relation', to: 'contacts' }
@@ -303,13 +294,9 @@ describe('config schema', () => {
       ...extra,
     })
 
-    test('a role has a label, and may hide objects', () => {
-      expect(issues(withRoles({ sales: { label: 'Sales', hide: ['companies'] } }))).toEqual([])
-      expect(issues(withRoles({ sales: { hide: [] } })).length).toBeGreaterThan(0)
-
-      expect(issues(withRoles({ sales: { label: 'Sales', hide: ['nope'] } })).join()).toContain(
-        'unknown object "nope"',
-      )
+    test('a role has a label', () => {
+      expect(issues(withRoles({ sales: { label: 'Sales' } }))).toEqual([])
+      expect(issues(withRoles({ sales: {} })).length).toBeGreaterThan(0)
     })
 
     test("a role's part of the pipeline needs a pipeline, and one of its owner fields", () => {
@@ -345,16 +332,10 @@ describe('config schema', () => {
         `is an admin but the access list doesn't let them in`,
       )
     })
-
-    test('"team" can no longer be the key of an object', () => {
-      const cfg = structuredClone(base) as any
-      cfg.objects.team = cfg.objects.companies
-      expect(issues(cfg).join()).toContain('"team" is reserved')
-    })
   })
 
   describe('home', () => {
-    const withDeals = (pipeline: Record<string, unknown>, create?: string) => {
+    const withDeals = (pipeline: Record<string, unknown>) => {
       const cfg = structuredClone(base) as any
 
       cfg.objects.deals = {
@@ -371,10 +352,10 @@ describe('config schema', () => {
           designer: { type: 'user' },
           closedOn: { type: 'date' },
         },
-        views: [{ id: 'all', label: 'All', type: 'table', columns: ['title'] }],
+        views: [{ id: 'all', label: 'All' }],
       }
 
-      cfg.home = { create, pipeline }
+      cfg.home = { pipeline }
       return cfg
     }
 
@@ -388,22 +369,16 @@ describe('config schema', () => {
       closed: 'closedOn',
     }
 
-    test('takes a pipeline and an object to add, and neither is required', () => {
-      expect(issues(withDeals(pipeline, 'deals'))).toEqual([])
+    test('takes a pipeline, which is not required', () => {
+      expect(issues(withDeals(pipeline))).toEqual([])
       expect(issues({ ...base, home: {} })).toEqual([])
-      expect(crmConfigSchema.parse({ ...base, home: {} }).home?.counts).toBe(true)
-      expect(crmConfigSchema.parse({ ...base, home: { counts: false } }).home?.counts).toBe(false)
 
       expect(
         issues(withDeals({ object: 'deals', stage: 'stage', owner: 'designer', won: ['won'] })),
       ).toEqual([])
     })
 
-    test('the objects it names must exist', () => {
-      expect(issues({ ...base, home: { create: 'nope' } }).join()).toContain(
-        'unknown object "nope"',
-      )
-
+    test('the object it names must exist', () => {
       expect(issues(withDeals({ ...pipeline, object: 'nope' })).join()).toContain(
         'unknown object "nope"',
       )
@@ -487,10 +462,10 @@ describe('naming', () => {
 })
 
 // Codegen is tested against a fixed fixture so these tests keep passing when
-// crm.config.json is replaced with your own objects.
+// spool.config.json is replaced with your own objects.
 describe('codegen', () => {
-  const cfg = crmConfigSchema.parse(example)
-  const { schema, warnings } = generatePrisma(cfg)
+  const cfg = spoolConfigSchema.parse(example)
+  const { schema, warnings } = generatePrisma(cfg, featureKeepers)
 
   test('emits the Prisma 8 directive and one model per object plus Activity', () => {
     expect(schema.startsWith('// use prisma-8')).toBe(true)

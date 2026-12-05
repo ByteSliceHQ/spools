@@ -45,20 +45,13 @@ const probes: Record<string, string> = {
   'packages/spools/src/server/new.functions.ts': `
     import { createServerFn } from '@tanstack/react-start'
     export const newFn = createServerFn({ method: 'GET' }).handler(async () => ({ ok: true }))`,
-  // A functions file that also exports something else: it would be bundled for the browser.
-  'packages/spools/src/server/mixed.functions.ts': `
-    import { createServerFn } from '@tanstack/react-start'
-    import { crmHandler } from './runtime/boundary'
-    export type Fine = string
-    export const okFn = createServerFn({ method: 'GET' }).handler(crmHandler('ok', () => okEffect))
-    export const helper = () => 1
-    export function another() {}`,
   // A handler of the framework's without a route adapter.
   'packages/spools/src/api/new.ts': `
     import { apiRoute } from '../server/runtime/boundary'
     export const newHandlers = { GET: apiRoute('new', () => ok), POST: async () => new Response('ok') }`,
-  // The same in an app's route.
-  'apps/starter/src/routes/api/new.ts': `
+  // The same in an app's route. The starter has no route files of its own, so an app's
+  // routes are probed where this repository's rules have the rule on: beside the framework's handlers.
+  'packages/spools/src/api/routes/new.ts': `
     import { createFileRoute } from '@tanstack/react-router'
     export const Route = createFileRoute('/api/new')({
       server: { handlers: { GET: async () => new Response('ok') } },
@@ -70,40 +63,40 @@ const probes: Record<string, string> = {
     import { createServerFn as make } from '@tanstack/react-start'
     import * as start from '@tanstack/react-start'
     import { createServerFn } from '@tanstack/react-start'
-    const crmHandler = (name, program) => program
+    const staffHandler = (name, program) => program
     const builder = createServerFn({ method: 'GET' })
     export const one = make({ method: 'GET' }).handler(async () => 1)
     export const two = start.createServerFn().handler(async () => 2)
     export const three = builder.handler(async () => 3)
-    export const four = createServerFn().handler(crmHandler('four', async () => 4))`,
+    export const four = createServerFn().handler(staffHandler('four', async () => 4))`,
   // The boundary under another name is still the boundary.
   'apps/starter/src/app/renamed.functions.ts': `
     import { createServerFn } from '@tanstack/react-start'
-    import { crmHandler as staff } from '@swirls/spools/handlers'
+    import { staffHandler as staff } from '@swirls/spools/handlers'
     export const fine = createServerFn().handler(staff('fine', () => program))`,
   // Route handlers the rule has to follow to see: a const in the file, handlers from a
   // module of the app's own, a function that makes them, and a route outside /api.
-  'apps/starter/src/routes/api/sly.ts': `
+  'packages/spools/src/api/routes/sly.ts': `
     import { createFileRoute } from '@tanstack/react-router'
     const open = { GET: async () => new Response('ok') }
     export const Route = createFileRoute('/api/sly')({ server: { handlers: open } })`,
-  'apps/starter/src/routes/api/borrowed.ts': `
+  'packages/spools/src/api/routes/borrowed.ts': `
     import { createFileRoute } from '@tanstack/react-router'
     import { openHandlers } from '../../app/open'
     export const Route = createFileRoute('/api/borrowed')({ server: { handlers: openHandlers } })`,
-  'apps/starter/src/routes/api/made.ts': `
+  'packages/spools/src/api/routes/made.ts': `
     import { createFileRoute } from '@tanstack/react-router'
     export const Route = createFileRoute('/api/made')({
       server: { handlers: ({ createHandlers }) => createHandlers({ GET: async () => new Response('ok') }) },
     })`,
-  'apps/starter/src/routes/export.csv.ts': `
+  'packages/spools/src/api/routes/export.csv.ts': `
     import { createFileRoute } from '@tanstack/react-router'
     const apiRoute = (name, program) => program
     export const Route = createFileRoute('/export.csv')({
       server: { handlers: { GET: apiRoute('export', async () => new Response('a,b')) } },
     })`,
   // The ways a route's handlers are meant to be written.
-  'apps/starter/src/routes/api/fine.ts': `
+  'packages/spools/src/api/routes/fine.ts': `
     import { createFileRoute } from '@tanstack/react-router'
     import { fileHandlers } from '@swirls/spools/api/file'
     import { apiRoute, publicRoute as open } from '@swirls/spools/handlers'
@@ -112,11 +105,11 @@ const probes: Record<string, string> = {
     export const Route = createFileRoute('/api/fine')({
       server: { handlers: { ...fileHandlers, ...mine, POST: ping, DELETE: apiRoute('del', () => program) } },
     })`,
-  'apps/starter/src/routes/api/fine-api.ts': `
+  'packages/spools/src/api/routes/fine-api.ts': `
     import { createFileRoute } from '@tanstack/react-router'
     import { serveApi } from '@swirls/spools/api/http'
     export const Route = createFileRoute('/api/fine-api')({ server: { handlers: serveApi({ keys: true }) } })`,
-  'apps/starter/src/routes/fine.tsx': `
+  'packages/spools/src/api/routes/fine.tsx': `
     import { createFileRoute } from '@tanstack/react-router'
     import { unsubscribeHandlers } from '@swirls/spools/api/unsubscribe'
     export const Route = createFileRoute('/fine')({ server: { handlers: unsubscribeHandlers } })`,
@@ -125,10 +118,10 @@ const probes: Record<string, string> = {
     import { listRecords } from '@swirls/spools/extensions'
     import { getRecord } from '@swirls/spools/server/records'
     export const used = [getRecord, listRecords]`,
-  // Browser code importing Effect, and an adapter.
-  'packages/spools/src/crm/ui/new-thing.ts': `
+  // Code shared with the browser importing Effect, and an adapter.
+  'packages/spools/src/core/new-thing.ts': `
     import { Effect } from 'effect'
-    import { postgres } from '../../adapters/database/postgres/server'
+    import { postgres } from '../adapters/database/postgres/server'
     export const one = [Effect.succeed(1), postgres]`,
   // The same as the first probe, in a file that stays plain TypeScript by design (pure query building).
   'packages/spools/src/server/store/sql.ts': `
@@ -220,49 +213,41 @@ describe('server code written the old way fails the lint', () => {
   })
 
   test('a server function that skips the boundary', () => {
-    saysAll('packages/spools/src/server/new.functions.ts', 'crmHandler(...) or publicHandler(...)')
-  })
-
-  test('a functions file that exports anything but server functions', () => {
     saysAll(
-      'packages/spools/src/server/mixed.functions.ts',
-      'exports only server functions',
-      'exports only server functions',
+      'packages/spools/src/server/new.functions.ts',
+      'staffHandler(...) or publicHandler(...)',
+      'free of any web framework',
     )
   })
 
   test('an API route without an adapter, in the framework and in an app', () => {
     saysAll('packages/spools/src/api/new.ts', 'route adapters')
-    saysAll('apps/starter/src/routes/api/new.ts', 'route adapters')
+    saysAll('packages/spools/src/api/routes/new.ts', 'route adapters')
   })
 
   test('a server function that skips the boundary under another name', () => {
     saysAll(
       'apps/starter/src/app/sly.functions.ts',
-      'crmHandler(...) or publicHandler(...)',
-      'crmHandler(...) or publicHandler(...)',
-      'crmHandler(...) or publicHandler(...)',
-      'crmHandler(...) or publicHandler(...)',
+      'staffHandler(...) or publicHandler(...)',
+      'staffHandler(...) or publicHandler(...)',
+      'staffHandler(...) or publicHandler(...)',
+      'staffHandler(...) or publicHandler(...)',
     )
   })
 
   test("route handlers that can't be shown to check who is calling", () => {
-    saysAll('apps/starter/src/routes/api/sly.ts', 'route adapters')
-    saysAll('apps/starter/src/routes/api/borrowed.ts', "in the route's own file")
-    saysAll('apps/starter/src/routes/api/made.ts', "in the route's own file")
-    saysAll('apps/starter/src/routes/export.csv.ts', 'route adapters')
+    saysAll('packages/spools/src/api/routes/sly.ts', 'route adapters')
+    saysAll('packages/spools/src/api/routes/borrowed.ts', "in the route's own file")
+    saysAll('packages/spools/src/api/routes/made.ts', "in the route's own file")
+    saysAll('packages/spools/src/api/routes/export.csv.ts', 'route adapters')
   })
 
   test("an app's code importing a framework module instead of the promise API", () => {
     saysAll('apps/starter/src/app/new-hook.ts', '@swirls/spools/extensions')
   })
 
-  test('browser code importing Effect or an adapter', () => {
-    saysAll(
-      'packages/spools/src/crm/ui/new-thing.ts',
-      'server-only',
-      'Pages never import an adapter',
-    )
+  test('code shared with the browser importing Effect or an adapter', () => {
+    saysAll('packages/spools/src/core/new-thing.ts', 'server-only', 'never imports an adapter')
   })
 })
 
@@ -280,9 +265,9 @@ describe('what passes', () => {
   })
 
   test("a route's handlers: the framework's, the file's own, and the two together", () => {
-    saysAll('apps/starter/src/routes/api/fine.ts')
-    saysAll('apps/starter/src/routes/fine.tsx')
-    saysAll('apps/starter/src/routes/api/fine-api.ts')
+    saysAll('packages/spools/src/api/routes/fine.ts')
+    saysAll('packages/spools/src/api/routes/fine.tsx')
+    saysAll('packages/spools/src/api/routes/fine-api.ts')
   })
 
   test('a .handler(...) that is not a server function', () => {

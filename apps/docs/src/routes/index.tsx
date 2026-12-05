@@ -3,15 +3,14 @@ import { createFileRoute, Link } from '@tanstack/react-router'
 import { AskPanel } from '../components/ask-panel'
 import { CodeBlock } from '../components/code-block'
 import { CopyPrompt } from '../components/copy-prompt'
-import { LandingCrm } from '../components/landing-crm'
 import { SpoolBuilder } from '../components/spool-builder'
 import { Illustration } from '../illustrations/illustration'
 import { repositoryUrl, siteUrl } from '../site'
 
-const title = 'Spools: Vibe code your entire CRM on rock-solid engineering'
+const title = 'Spools: The backend for business software you vibe code'
 
 const description =
-  'Spools is an open source CRM framework. It gives your coding agents the sign-in, data layer, security, search, email and tests, so they only write what is specific to your business.'
+  'Spools handles sign-in, access rules, data, search, email and files behind one typed API, so your coding agents only write what is specific to your business.'
 
 export const Route = createFileRoute('/')({
   head: () => ({
@@ -21,7 +20,7 @@ export const Route = createFileRoute('/')({
       { property: 'og:title', content: title },
       {
         property: 'og:description',
-        content: 'The open source CRM framework for coding agents.',
+        content: 'The open source backend for business software you vibe code.',
       },
       { property: 'og:type', content: 'website' },
       { property: 'og:url', content: `${siteUrl}/` },
@@ -34,19 +33,19 @@ export const Route = createFileRoute('/')({
 
 const parts = [
   {
-    file: 'crm.config.json',
+    file: 'spool.config.json',
     title: 'Your business',
     text: 'Objects, fields, pipelines, automations and email sequences.',
   },
   {
     file: 'src/spool.server.ts',
     title: 'Your services',
-    text: 'Sign-in, database, files, email, encryption and agents.',
+    text: 'Sign-in, database, files, email and encryption, and the modules you want.',
   },
   {
-    file: 'src/app, src/routes',
+    file: 'src/app',
     title: 'Your code',
-    text: 'Hooks, handlers, pages and endpoints of your own.',
+    text: 'Hooks, handlers and endpoints of your own.',
   },
 ] as const
 
@@ -54,7 +53,7 @@ const parts = [
 const foundations = [
   {
     title: 'Access checked on every request',
-    text: 'Pages and endpoints check the session and the access list. Lint refuses one your agent writes without the check.',
+    text: 'Every operation and endpoint checks the session and the access list, and lint refuses an endpoint your agent writes without the check.',
   },
   {
     title: 'Typed Postgres tables',
@@ -66,15 +65,15 @@ const foundations = [
   },
   {
     title: 'Secrets kept on the server',
-    text: 'Tokens are sealed before they are stored, and the build fails if server code built on Effect reaches the browser.',
+    text: 'Tokens are sealed before they are stored, and API keys act as one teammate with that teammate’s access.',
   },
   {
     title: 'Time limits on outside calls',
-    text: 'Failures are typed with Effect, and calls are retried where that is safe.',
+    text: 'Every call to another service has a time limit, and is retried only when a repeat is safe.',
   },
   {
     title: 'More than 1,300 tests',
-    text: 'The server tests run on all three database adapters.',
+    text: 'The server tests run on every database Spools supports.',
   },
 ] as const
 
@@ -82,41 +81,52 @@ const benefits = [
   {
     illustration: 'adapters',
     title: 'Use the services you already have',
-    text: 'Bring Clerk, Supabase, Resend or S3. Each one is a line you can change.',
+    text: 'Spools runs on Clerk, Supabase, Resend or S3, and you swap one by changing a line.',
     link: 'See the adapters →',
     slug: 'adapters',
   },
   {
     illustration: 'store',
-    title: 'Own your customer data',
+    title: 'Keep your data in your own database',
     text: 'Records are ordinary tables in your Postgres, so your other software can read them.',
     link: 'Choose a database →',
     slug: 'database',
   },
   {
     illustration: 'agents',
-    title: 'Put agents to work on records',
-    text: 'The assistant and your Swirls workflows go through the same checks, hooks and timeline as your team.',
+    title: 'Put AI agents to work on your records',
+    text: 'The assistant and your Swirls workflows pass the same checks as your team and write to the same timeline.',
     link: 'Add an assistant →',
     slug: 'swirls',
   },
 ] as const
+
+/** A front end's side of a Spool. The names are the client's own: see docs/front-ends.md. */
+const clientExample = `import { createClient } from '@swirls/spools/client'
+
+import type { SpoolObjects } from './spool.types'
+
+const spool = createClient<SpoolObjects>({ baseUrl: 'https://api.acme.com/api/v1' })
+
+const { rows } = await spool.records('deals').list({
+  filters: [{ field: 'stage', op: 'in', value: ['proposal'] }],
+  fields: ['title', 'value', 'closeDate'],
+})
+
+await spool.records('deals').update(rows[0].id, { stage: 'won' })`
 
 function Landing() {
   return (
     <main id="main-content" className="mx-auto max-w-[68rem] px-5 py-14 md:px-8 md:py-20">
       <div className="grid items-center gap-10 lg:grid-cols-2">
         <div className="min-w-0">
-          <p className="text-muted mb-5 font-mono text-xs tracking-[0.08em] uppercase">
-            Open source CRM framework
-          </p>
           <h1 className="text-foreground mb-6 text-[clamp(2rem,3.5vw,2.8rem)] leading-[1.12] font-semibold tracking-[-0.035em]">
-            Vibe code your entire CRM on <span className="whitespace-nowrap">rock-solid</span>{' '}
-            engineering
+            The backend for business software you vibe code
           </h1>
           <p className="text-[1.1rem] leading-[1.65]">
-            Spools gives your coding agents the sign-in, data layer, security, search, email and
-            tests, so they only write what is specific to your business.
+            Spools handles sign-in, access rules, data, search, email and files behind one typed
+            API, so your coding agents only write what is specific to your business. It is open
+            source, and your records stay in your own Postgres.
           </p>
           <CopyPrompt className="mt-7" />
           <div className="my-7 flex flex-wrap items-center gap-5 text-[0.9rem]">
@@ -131,17 +141,19 @@ function Landing() {
         <figure className="hero-spool mx-auto w-full max-w-[34rem]">
           <Illustration name="spool" className="block h-auto w-full" />
           <figcaption className="text-muted -mt-3 text-center font-mono text-xs">
-            Your config, services and code in one CRM
+            Your config, services and code behind one API
           </figcaption>
         </figure>
       </div>
 
       <section className="mt-28 max-[640px]:mt-18">
         <h2 className="text-foreground mb-4 text-[1.8rem] leading-[1.25] font-medium tracking-[-0.025em]">
-          Describe your business and let your agents build the CRM
+          Describe your business and let your agents build the software
         </h2>
         <p className="mb-4 max-w-[44rem] leading-[1.75]">
-          They work in three places, and Spools handles everything underneath. You can{' '}
+          Your agents write three files and Spools runs everything else. A new Spool starts as a
+          working CRM, and you turn it into a job tracker, a policy book or an order desk by
+          changing the config. You can{' '}
           <Link to="/docs/$slug" params={{ slug: 'coding-agents' }} hash="moving-from-another-crm">
             import your records
           </Link>{' '}
@@ -182,7 +194,7 @@ function Landing() {
           </h2>
           <p className="mb-4 max-w-[44rem] leading-[1.75]">
             Open your Spool in Claude Code, Cursor or Codex and say what you need. Most changes are
-            a few lines you can read, and one command tells your agent what to fix.
+            a few lines of config you can read, and one command tells your agent what it got wrong.
           </p>
           <Link to="/docs/$slug" params={{ slug: 'quickstart' }} className="text-[0.9rem]">
             Make your first change →
@@ -193,10 +205,11 @@ function Landing() {
 
       <section className="mt-28 max-[640px]:mt-18">
         <h2 className="text-foreground mb-4 text-[1.8rem] leading-[1.25] font-medium tracking-[-0.025em]">
-          Access, data, security and email come built in
+          Keep access, data and email safe from agent mistakes
         </h2>
         <p className="mb-8 max-w-[44rem] leading-[1.75]">
-          Your agents build on code that is already written and tested.
+          Spools already has the access checks, the data layer and the email sending, with tests.
+          When your agent writes something that would skip a check, lint or the server refuses it.
         </p>
         <dl className="border-line m-0 grid border-t border-l sm:grid-cols-2 lg:grid-cols-3">
           {foundations.map((foundation) => (
@@ -236,34 +249,32 @@ function Landing() {
       <section className="mt-28 grid items-start gap-10 max-[640px]:mt-18 md:grid-cols-2">
         <div className="min-w-0">
           <h2 className="text-foreground mb-4 text-[1.8rem] leading-[1.25] font-medium tracking-[-0.025em]">
-            Get tables, boards and records from one config
+            Build the front end in any framework
           </h2>
           <p className="mb-4 max-w-[44rem] leading-[1.75]">
-            A few lines give you inline editing, filters, totals and links your team can share.
+            Everything a Spool does is one call on its HTTP API. Call it from Next.js, TanStack
+            Start, a mobile app or a script, and the client knows the types of your own records.
           </p>
-          <Link
-            to="/docs/$slug"
-            params={{ slug: 'configuration' }}
-            hash="views"
-            className="text-[0.9rem]"
-          >
-            See every view option →
+          <Link to="/docs/$slug" params={{ slug: 'front-ends' }} className="text-[0.9rem]">
+            Build a front end →
           </Link>
         </div>
-        <LandingCrm />
+        <CodeBlock lang="ts" className="mt-0! mb-0!">
+          {clientExample}
+        </CodeBlock>
       </section>
 
       <section className="mt-28 max-[640px]:mt-18">
         <h2 className="text-foreground mb-4 text-[1.8rem] leading-[1.25] font-medium tracking-[-0.025em]">
-          Make your first Spool
+          Run a Spool on your own machine
         </h2>
         <p className="mb-4 max-w-[44rem] leading-[1.75]">
-          Give your agent the prompt, or run one command yourself. It runs on your machine with demo
-          data and no accounts.
+          Give your agent the prompt, or run one command yourself. It starts with demo data and
+          needs no accounts.
         </p>
         <CopyPrompt className="mt-7" />
         <CodeBlock lang="bash" className="mb-0! max-w-[34rem]">
-          {'bun create @swirls/spools my-crm'}
+          {'bun create @swirls/spools my-app'}
         </CodeBlock>
         <div className="my-7 flex flex-wrap items-center gap-5">
           <Link to="/docs/$slug" params={{ slug: 'quickstart' }} className="text-[0.9rem]">

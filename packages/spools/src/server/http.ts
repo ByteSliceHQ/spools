@@ -21,7 +21,7 @@ import { SCOPE_HEADER } from './scopes'
 import { spool } from './spool'
 
 /**
- * The CRM over HTTP, for a front end that is not the one a Spool comes with: a
+ * The Spool over HTTP, for a front end that is not the one a Spool comes with: a
  * design of your own on any framework, a mobile app, a script. One handler,
  * `Request` in and `Response` out, that any server can mount:
  *
@@ -202,7 +202,7 @@ const openApi = (base: string) => ({
         type: 'apiKey',
         in: 'cookie',
         name: 'session',
-        description: "The auth adapter's session cookie, from the CRM's own site only.",
+        description: "The auth adapter's session cookie, from the Spool's own site only.",
       },
       bearer: {
         type: 'http',

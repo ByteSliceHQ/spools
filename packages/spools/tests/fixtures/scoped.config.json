@@ -77,9 +77,7 @@
       "views": [
         {
           "id": "all",
-          "label": "All companies",
-          "type": "table",
-          "columns": ["name", "city", "branch"]
+          "label": "All companies"
         }
       ],
       "files": {
@@ -144,9 +142,7 @@
       "views": [
         {
           "id": "all",
-          "label": "All contacts",
-          "type": "table",
-          "columns": ["name", "email", "company", "status", "owner", "branch"]
+          "label": "All contacts"
         }
       ],
       "actions": [
@@ -221,16 +217,11 @@
       "views": [
         {
           "id": "all",
-          "label": "All deals",
-          "type": "table",
-          "columns": ["title", "value", "stage", "contact", "product", "branch"]
+          "label": "All deals"
         },
         {
           "id": "board",
-          "label": "Pipeline",
-          "type": "board",
-          "groupBy": "stage",
-          "cardFields": ["value", "contact"]
+          "label": "Pipeline"
         }
       ]
     },
@@ -256,9 +247,7 @@
       "views": [
         {
           "id": "all",
-          "label": "All products",
-          "type": "table",
-          "columns": ["name", "sku"]
+          "label": "All products"
         }
       ]
     },
@@ -283,9 +272,7 @@
       "views": [
         {
           "id": "all",
-          "label": "All kits",
-          "type": "table",
-          "columns": ["name", "maker"]
+          "label": "All kits"
         }
       ]
     },
@@ -307,9 +294,7 @@
       "views": [
         {
           "id": "all",
-          "label": "All parts",
-          "type": "table",
-          "columns": ["name", "product"]
+          "label": "All parts"
         }
       ]
     },
@@ -326,9 +311,7 @@
       "views": [
         {
           "id": "all",
-          "label": "All regions",
-          "type": "table",
-          "columns": ["name"]
+          "label": "All regions"
         }
       ]
     },
@@ -349,9 +332,7 @@
       "views": [
         {
           "id": "all",
-          "label": "All depots",
-          "type": "table",
-          "columns": ["name", "region"]
+          "label": "All depots"
         }
       ]
     },
@@ -374,9 +355,7 @@
       "views": [
         {
           "id": "all",
-          "label": "All tags",
-          "type": "table",
-          "columns": ["name", "contacts"]
+          "label": "All tags"
         }
       ]
     }
@@ -394,22 +373,33 @@
   "roles": {
     "sales": {
       "label": "Sales",
-      "hide": ["depots", "kits", "parts"],
-      "home": { "pipeline": { "owner": "owner" } }
+      "home": {
+        "pipeline": {
+          "owner": "owner"
+        }
+      }
     },
     "designer": {
       "label": "Designer",
-      "hide": ["depots", "regions"],
-      "home": { "pipeline": { "owner": "designer" } }
+      "home": {
+        "pipeline": {
+          "owner": "designer"
+        }
+      }
     },
     "office": {
       "label": "Office",
-      "hide": ["deals", "depots"],
-      "home": { "create": false, "pipeline": false }
+      "home": {
+        "pipeline": false
+      }
     },
     "manager": {
       "label": "Manager",
-      "home": { "pipeline": { "team": true } }
+      "home": {
+        "pipeline": {
+          "team": true
+        }
+      }
     }
   },
   "automations": [

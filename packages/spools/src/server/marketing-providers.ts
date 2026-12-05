@@ -1,13 +1,13 @@
 import { z } from 'zod'
 
-import type { CrmMarketing } from '../crm/config-schema'
+import type { SpoolMarketing } from '../core/config-schema'
 import type { IntegrationProvider } from './integrations'
-import { crmConfig, spool } from './spool'
+import { spoolConfig, spool } from './spool'
 
 /**
  * The accounts the built-in marketing networks post and read through, as
- * providers for the Integrations page. One is offered only while a channel or
- * an ad account in crm.config.json uses its network directly, so a Spool that
+ * providers for a front end's integrations page. One is offered only while a channel or
+ * an ad account in spool.config.json uses its network directly, so a Spool that
  * does no marketing sees none of them.
  *
  * Each needs an OAuth app of your own with the network, as Google and
@@ -29,7 +29,7 @@ export const NETWORK_PROVIDERS = {
 } as const
 
 /** A marketing account is the team's to post through, whoever connected it. */
-const SHARED = 'Anyone on the team can publish through it from the Marketing page'
+const SHARED = 'Anyone on the team can publish through it'
 
 /**
  * Whose these connections are: the team's (integrations.ts). They were used by
@@ -41,7 +41,7 @@ const team = { shared: 'team', adoptExisting: true } as const
 const linkedin = (pages: boolean): IntegrationProvider => ({
   ...team,
   label: 'LinkedIn',
-  // Said on the Integrations page, whose other accounts are only their owner's to use.
+  // Said, whose other accounts are only their owner's to use.
   description: `${pages ? 'Post to your company page' : 'Post to LinkedIn'}. ${SHARED}`,
   clientId: 'LINKEDIN_CLIENT_ID',
   clientSecret: 'LINKEDIN_CLIENT_SECRET',
@@ -96,7 +96,7 @@ const googleAds: IntegrationProvider = {
  * src/app/extensions.ts); without one, anyone on the access list may.
  */
 export function providersFor(
-  marketing: CrmMarketing | undefined,
+  marketing: SpoolMarketing | undefined,
   canManage?: IntegrationProvider['canManage'],
 ) {
   const offered: [string, IntegrationProvider][] = []
@@ -133,4 +133,4 @@ export function providersFor(
 
 /** The providers the config's marketing uses now, managed by whoever the app says: none without a `marketing` block. */
 export const marketingProviders = () =>
-  providersFor(crmConfig().marketing, spool().extensions.marketing?.canManage)
+  providersFor(spoolConfig().marketing, spool().extensions.marketing?.canManage)

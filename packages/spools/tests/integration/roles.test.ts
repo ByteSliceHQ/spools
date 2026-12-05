@@ -52,14 +52,14 @@ test('an admin gives someone exactly the roles named, in the order the config ha
   expect(await as('hana', roles.roleSession(hana), null)).toEqual({ held: [], admin: true })
 })
 
-test('a role the config lacks, or an address the CRM does not let in, is refused', async () => {
+test('a role the config lacks, or an address the Spool does not let in, is refused', async () => {
   const set = (email: string, list: string[]) =>
     as('hana', Effect.flip(roles.setRoles(hana, { email, roles: list })), null)
 
   expect((await set(nora.email, ['pilot'])).message).toBe('Unknown role "pilot"')
 
   expect((await set('someone@elsewhere.test', ['sales'])).message).toContain(
-    "is not on the CRM's access list",
+    "is not on the Spool's access list",
   )
 })
 
@@ -68,7 +68,7 @@ test('someone can be given a role before they have signed in', async () => {
 
   const { people: team, managedIn } = await as('hana', roles.listTeam(hana, [nora, hana]), null)
 
-  // The CRM keeps these roles itself: the Team page sets them.
+  // The Spool keeps these roles itself: a front end's team page sets them.
   expect(managedIn).toBeNull()
   const row = (email: string) => team.find((p) => p.email === email)
 

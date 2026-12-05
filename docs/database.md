@@ -1,6 +1,6 @@
 # Database
 
-Records and the CRM's own tables are kept through one port, the **store**. Server code
+Records and the Spool's own tables are kept through one port, the **store**. Server code
 asks it questions in terms of tables and conditions, never SQL or an ORM, so what is
 underneath is a choice you make in `src/spool.server.ts`.
 
@@ -49,7 +49,7 @@ database: postgres({ maxConnections: 20 }),
 
 ## Schema and migrations
 
-`bun run crm:gen` writes `prisma/schema.prisma` from `crm.config.json`, the system
+`bun run gen` writes `prisma/schema.prisma` from `spool.config.json`, the system
 tables, and any tables your adapters keep. An object has a table, and so has each
 [`relations`](configuration.md#many-related-records) field that owns its links:
 `<object>_<field>`, with `source_id` and `target_id`, one row per pair, and a foreign
@@ -78,7 +78,7 @@ CREATE UNIQUE INDEX "visits_oneOpenVisit_<hash>" ON "public"."visits" ("member",
 
 PGlite makes them from the config as it starts (`packages/spools/src/server/store/schema-sql.ts`),
 and the Prisma schema has them as ``@@index([member, jobId], unique: true, where: sql`"checked_out_at"
-IS NULL`, name: "visits_oneOpenVisit")`` (`packages/spools/src/crm/codegen.ts`), which Prisma 8
+IS NULL`, name: "visits_oneOpenVisit")`` (`packages/spools/src/core/codegen.ts`), which Prisma 8
 applies to Postgres: Prisma's PSL has no partial `@@unique`, but its `@@index` takes `unique`
 and a `where` predicate, and names the index `<name>_<hash of what it says>`. Both are made from
 one function (`conditionSql`), so the two say the same `WHERE`. A rule that changes is a new
@@ -87,14 +87,14 @@ index under a new name; the old one is dropped (by Prisma's migration, or by PGl
 The data layer looks for a clash before it writes and refuses it as a `Conflict`. The index is
 what holds when two writes race past that look, and the write it refuses is said as the same
 `Conflict` (`clashOr` in `packages/spools/src/server/record-rules.ts`, which asks again once the
-failed transaction is undone). Code that catches `DatabaseError` for one of the CRM's own
+failed transaction is undone). Code that catches `DatabaseError` for one of the Spool's own
 unique indexes (synced emails, sequence runs) is unchanged: those are system tables.
 
 **Adding or changing a rule on a database that has records.** Postgres won't make a unique
 index over rows that already share values, so check first:
 
 ```sh
-bun run crm:gen
+bun run gen
 bunx spools rules             # lists each group of records that breaks a rule, by id
 # put them right: change or delete all but one of each, then run it again
 bun run db:push               # development
@@ -114,19 +114,20 @@ loses no data.
 every change. The data layer touches it after every create, change and delete of a record,
 and every activity, task and note on one: once the change is kept (`afterCommit` in
 `store/store.ts`, which runs work when the outermost transaction commits, never when it is
-undone), and never in a way that can fail the change. A page asks whether its keys moved with
-one read of an indexed table ([Live updates](configuration.md#live-updates)). The table grows
-by a row per record ever changed, and is safe to empty: a page that finds its mark gone simply
+undone), and never in a way that can fail the change. A front end asks whether its keys moved with the
+`changes.since` operation, which is one read of an indexed table
+([Live updates](configuration.md#live-updates)). The table grows by a row per record ever
+changed, and is safe to empty: a caller that finds its mark gone is told its keys changed, and
 reloads once.
 
 ## Record scopes
 
 Seven system tables (`activities`, `tasks`, `notes`, `favorites`, `record_folders`,
 `file_uploads`, `sequence_runs`) have a nullable `scope` column with an index on it: a copy of
-the scope of the record each row hangs off. It is empty and unused unless `crm.config.json`
+the scope of the record each row hangs off. It is empty and unused unless `spool.config.json`
 has [`scopes`](configuration.md#scopes), and an object named there gets an index on its scope
 field. Upgrading to the version that added them is one schema change and no data change:
-`bun run crm:gen`, then `bun run db:push` in development, or `bun run db:plan -- --name
+`bun run gen`, then `bun run db:push` in development, or `bun run db:plan -- --name
 record-scopes` and `bun run db:migrate` for a production database. When you turn scopes on,
 `bun run db:scopes` fills the column in for rows that were already there, and puts it right
 again after any change to which objects are scoped.

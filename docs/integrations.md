@@ -1,10 +1,13 @@
 # Integrations: accounts teammates connect
 
-The Integrations page (`/integrations`) is where a teammate sees every account the
-CRM works with on their behalf, and connects more:
+A Spool keeps track of every account it works with on a teammate's behalf, and lets them
+connect more. `integrations.list` answers what the signed-in teammate can connect
+(`providers`), what they have connected (`connections`), what is shared with the team
+(`shared`), their mailboxes (`mailboxes`) and, under `problems`, why accounts can't be connected on this deployment yet.
+The accounts are:
 
 - **The account they sign in with.** A Google or Microsoft sign-in is a mailbox
-  already; nothing is connected and the CRM stores no tokens for it. See
+  already; nothing is connected and the Spool stores no tokens for it. See
   [Mailbox](mailbox.md).
 - **More mailboxes.** A second address, a shared inbox, or the only mailbox of
   someone who signs in with an email and password. Google and Microsoft are built
@@ -15,12 +18,11 @@ CRM works with on their behalf, and connects more:
   everyone, or once for each branch or region. See [Shared connections](#shared-connections).
 - **The accounts your marketing posts through** (LinkedIn, X, Google Ads), once a channel
   or an ad account in the config uses one. These are shared with the team: whoever
-  connects one, any teammate can publish through it from the Marketing page. See
-  [Marketing](marketing.md).
+  connects one, any teammate can publish through it. See [Marketing](marketing.md).
 
 Each person connects their own accounts. Nobody else can see or remove them, and nobody
-else can use them. A shared connection is the exception, and the page lists those under
-their own heading.
+else can use them. A shared connection is the exception, and `integrations.list` answers
+those apart, under `shared`.
 
 > **Status:** built and tested against stubbed providers and a stand-in for
 > CipherStash. It has not yet been run against live Google, Microsoft or
@@ -33,25 +35,25 @@ A connected mailbox is treated exactly like the sign-in one:
 - Its mail and finished meetings with known contacts are logged on timelines, on
   the same [schedule](mailbox.md#the-schedule), credited to the teammate who
   connected it. Only the subject, a short preview and the time are kept.
-- The teammate can send from it. "Compose email" shows a **From** choice when
-  they have more than one mailbox that may send. Left alone, the CRM uses the
+- The teammate can send from it. `email.send` takes `from` (`provider`, `accountEmail`)
+  when they have more than one mailbox that may send. Without it, the Spool uses the
   address it knows them by, then their sign-in, then a connected mailbox.
 - A person can connect several mailboxes, including several from one provider.
-- Connecting the address you already sign in with is harmless: the CRM uses
+- Connecting the address you already sign in with is harmless: the Spool uses
   whichever of the two has the access it needs, and the sign-in when both do.
-  This is also the way to give the CRM mail access without adding the mail scopes
+  This is also the way to give the Spool mail access without adding the mail scopes
   to your Clerk connection.
-- When a teammate is removed from `access` in `crm.config.json`, their connected
+- When a teammate is removed from `access` in `spool.config.json`, their connected
   mailboxes stop being read. The stored tokens stay until they are disconnected
   or the rows are deleted.
 
-Connecting asks for the scopes listed in [`packages/spools/src/crm/mailbox.ts`](../packages/spools/src/crm/mailbox.ts)
+Connecting asks for the scopes listed in [`packages/spools/src/core/mailbox.ts`](../packages/spools/src/core/mailbox.ts)
 (read mail and calendar, send mail), the same ones the sign-in uses.
 
 ## Shared connections
 
 Some accounts are the business's, not a person's: one accounting system for the
-company, or one for each branch, used by whoever presses "Create invoice" and still
+company, or one for each branch, used by whoever runs a "Create invoice" action and still
 working after the person who connected it has left. A provider says so with `shared`
 (see [Share a provider with the team](#share-a-provider-with-the-team)):
 
@@ -61,17 +63,17 @@ working after the person who connected it has left. A provider says so with `sha
 | `shared: 'team'`  | The team. There can be more than one | Everyone on the access list             |
 | `shared: 'group'` | One group, chosen when connecting    | Everyone on the access list (see below) |
 
-On the page, shared connections are under **Shared with the team**, for everyone:
-which account, the whole team or which group, who connected it and when, and
-"Needs reconnecting" when the provider has turned the stored grant down.
+`integrations.list` answers shared connections to everyone, under `shared`: which account, the whole team
+or which group, who connected it and when, and whether it needs reconnecting because the
+provider has turned the stored grant down.
 
 - **Who may connect, reconnect and disconnect.** Anyone on the access list, unless the
   provider has `canManage`: then only the people it names. In a Spool with
   [record scopes](security.md#record-scopes), never someone who can change nothing (a
   read-only role, or no scope at all), whatever `canManage` says: they see the connection,
   can use it, and manage only accounts of their own. Everyone else sees the
-  connection and can use it, without the buttons, and the server refuses them whatever
-  they send. Connecting an account that is already connected for the team (or for that
+  connection and can use it, and the server refuses them whatever they send. Each
+  provider and group in `integrations.list` carries `canManage` for the person asking. Connecting an account that is already connected for the team (or for that
   group) replaces its tokens and records who did it; the connection keeps its id.
 - **One connection for each account.** An account is connected once for the team, or once
   for each group, whoever connects it: the database refuses a second row, so two people
@@ -81,40 +83,41 @@ which account, the whole team or which group, who connected it and when, and
   [Add a provider](#add-a-provider)).
 - **When whoever connected it leaves.** Nothing changes. A shared connection belongs to
   the team, so nothing that uses, lists or manages it asks whether that person is still
-  on the access list. The page goes on saying who connected it, from the name kept at
-  the time. This is the opposite of a connected mailbox, which is a person's and stops
+  on the access list. `integrations.list` goes on saying who connected it, from the name
+  kept at the time. This is the opposite of a connected mailbox, which is a person's and stops
   being read when they are removed: the built-in Google and Microsoft mailboxes can't
   be shared, so that rule is as it was.
 - **Groups.** A group is a key and a label that your app lists: branches, regions,
   whatever the business is divided by. The key is a plain string of your choosing. Today
   a group's connection can be used by anyone on the access list who asks for that group;
-  the CRM has no notion yet of which groups a person belongs to. Limit who may _manage_
+  the Spool has no notion yet of which groups a person belongs to. Limit who may _manage_
   a group's connection with `canManage`, which is told the group.
 - **Record scopes.** Connections are shared across
   [record scopes](security.md#record-scopes): which scope a person holds or works in changes
   nothing about which connections they see and use. A group is not a scope, even when both
   are named after the same branches: a group picks an account, and a scope decides who
   reaches a record. A handler that uses a connection still reads and writes records with the
-  access of whoever pressed the button, so `group: ctx.record.branch` picks that branch's
+  access of whoever ran the action, so `group: ctx.record.branch` picks that branch's
   account for a record the person could already open, and gives them no other record.
 - **Changing your mind.** Whose a connection is was decided when it was made, and is
   stored with it. Adding `shared` to a provider people have already connected for
   themselves does not hand those connections to the team: each stays with its owner,
-  who sees a note on the page, until that person connects the same account again. That
+  and is listed to them as theirs alone, until that person connects the same account again. That
   turns their connection into the team's; nobody else's is touched. Removing `shared`
   leaves existing shared connections shared.
 
 ## How tokens are stored
 
 The sign-in's tokens stay with the auth provider. A connected account's tokens are the
-CRM's to keep, so they are sealed by the [vault](adapters.md): by default with [CipherStash](https://cipherstash.com)
+Spool's to keep, so they are sealed by the [vault](adapters.md): by default with [CipherStash](https://cipherstash.com)
 (`@cipherstash/stack`) inside the app before they are written to the
 `integrations` table, each value under its own key from ZeroKMS. The database
 only holds ciphertext, so a database dump or a leaked backup cannot be used to
 read anyone's mail.
 
 There is no plaintext fallback. Without its keys the vault refuses
-to store anything and the page says more accounts can't be connected yet. The
+to store anything and `integrations.list` says under `problems` that more accounts can't
+be connected yet. The
 code is in [`packages/spools/src/server/runtime/vault.ts`](../packages/spools/src/server/runtime/vault.ts).
 
 Each connection's tokens are sealed for the row they are stored on. For a connection of
@@ -123,7 +126,7 @@ is the provider, the account, and that it is the team's or which group's. Tokens
 onto another row, or a row edited in the database to turn a personal connection into a
 shared one or to move it to another group, are refused.
 
-Disconnecting deletes the stored copy, and asks the provider to revoke the token where it
+Disconnecting (`integrations.disconnect`, with the connection's `id`) deletes the stored copy, and asks the provider to revoke the token where it
 offers that. There is one case where it does not ask: when another connection holds the
 same account at the same OAuth client (a teammate's own beside the team's, two people who
 each connected one shared inbox, a Google mailbox and Google Ads on one Google account).
@@ -193,8 +196,10 @@ and not the other. The server logs which parts are on at start-up.
 
 ## How connecting works
 
-1. **Connect** opens `/api/integrations/<provider>/connect` (with `?group=<key>` for a
-   provider shared by group). It checks the CRM session and, for a shared provider,
+1. The front end sends the browser to `GET /api/integrations/<provider>/connect` (with
+   `?group=<key>` for a provider shared by group), as a navigation from a page on the
+   server's own site: a request another site started is refused. It checks the Spool session
+   and, for a shared provider,
    that the group is one the provider lists and that this person may manage the
    connection. It sets a ten-minute, HttpOnly cookie holding a nonce and a PKCE
    verifier, and redirects to the provider with a signed `state` that names the
@@ -211,6 +216,15 @@ and not the other. The server logs which parts are on at start-up.
    which account the new token is for, the tokens are encrypted and the row is written.
    Connecting the same account again replaces its tokens. The write checks and changes
    in one step, so two callbacks for the same account can't leave two rows.
+4. The callback sends the browser to `/integrations?connected=<connection id>`, or to
+   `/integrations?error=<what went wrong, in words for staff>`. That page is the front
+   end's to draw. Someone who isn't signed in is sent to `/sign-in`. Both addresses are
+   `frontEnd.integrations` and `frontEnd.signIn` in `defineSpool`, for a front end that has
+   them elsewhere ([Front ends](front-ends.md#the-server)).
+
+A connection is started and finished with the session cookie, in the browser, so a front
+end on another site than the server puts both under one address (a proxy, or the API
+mounted in its own routes: [Front ends](front-ends.md)).
 
 `getAccessToken(connectionId, { as })` (from `@swirls/spools/extensions`) returns a valid
 access token, refreshing it when it is about to expire. `as` is the person the call is
@@ -220,7 +234,7 @@ connection of their own. When `as` names nobody (`ctx.actor` is `null` in a hand
 automation ran), the call is refused. Code nobody is behind, such as a schedule, says so
 by leaving the second argument out: `getAccessToken(connectionId)`. If the provider turns the
 refresh down (the person revoked access, or a password change invalidated it), the
-connection shows "Needs reconnecting" and is left alone until it is connected
+connection is marked as needing to be reconnected and is left alone until it is connected
 again. A provider that is merely unavailable is tried again later. A token renewed while
 its connection was being connected again, or handed to the team, is thrown away and the
 new one is used. One renewal runs at a time for a connection, and it runs to its end (or to
@@ -230,7 +244,7 @@ teammate closing a tab never leaves a connection half renewed.
 ## Add a provider
 
 Anything that speaks OAuth 2 with the authorization-code flow can be added in
-`integrations` in `src/app/extensions.ts`. The framework shows it on the page,
+`integrations` in `src/app/extensions.ts`. The framework lists it in `integrations.list`,
 runs the flow, encrypts and refreshes the tokens. Your code decides what to do
 with them.
 
@@ -260,13 +274,13 @@ export default defineExtensions({
   handlers: {
     // "run": "local:createInvoice" on an action or automation.
     async createInvoice(ctx) {
-      // The books of whoever pressed the button: a connection is its teammate's own
+      // The books of whoever ran the action: a connection is its teammate's own
       // unless the provider says it is shared (see below).
       const [connection] = ctx.actor
         ? await findConnections({ provider: 'books', userId: ctx.actor.id })
         : []
 
-      if (!connection) return { message: 'Connect Acme Books on the Integrations page first' }
+      if (!connection) return { message: 'Connect Acme Books first' }
       // `as` is who the token is for. With no actor (an automation ran this) it is refused.
       const token = await getAccessToken(connection.id, { as: ctx.actor })
       await fetch('https://books.example.com/api/invoices', {
@@ -284,13 +298,13 @@ export default defineExtensions({
   the provider.
 - The provider must issue a refresh token; a connection without one is refused. For a
   provider that only gives a long-lived access token, set `refreshToken: 'optional'`: the
-  connection then works until that token runs out, and shows "Needs reconnecting" after.
+  connection then works until that token runs out, and needs reconnecting after.
 - An id is lower-case letters, digits, `-` or `_`. `google` and `microsoft` are
   taken. A provider with a bad id is left out, with a warning at start-up.
 - **`account` must ask the provider.** `get` calls the provider's API with the token it
   just issued, so its answer is about the account that was really authorized. The
   callback's query string (`query`) is not: it came through the browser, and whoever is
-  connecting can change it before it reaches the CRM. Some providers name the account
+  connecting can change it before it reaches the Spool. Some providers name the account
   only there (a `companyId` or `realmId` parameter). Use that value to know what to ask
   for, and let the provider confirm it:
 
@@ -312,7 +326,7 @@ export default defineExtensions({
   teammate could authorize a company of their own, change `companyId` to the team's, and
   leave the team's connection holding their tokens: every invoice after that would go to
   the wrong company. So a shared connection is refused unless its `account` got an answer
-  from the provider through `get`. The CRM can't check what you asked, so ask for
+  from the provider through `get`. The Spool can't check what you asked, so ask for
   something only the right account can answer.
 
 - `findConnections` and `getAccessToken` are for server code. Never return a
@@ -355,11 +369,11 @@ handlers: {
     const [connection] = await findConnections({
       provider: 'books',
       shared: 'team',
-      // Only what the person who pressed the button may use.
+      // Only what the person who ran the action may use.
       usableBy: ctx.actor,
     })
 
-    if (!connection) return { message: 'Ask finance to connect Acme Books on the Integrations page' }
+    if (!connection) return { message: 'Ask finance to connect Acme Books' }
     const token = await getAccessToken(connection.id, { as: ctx.actor })
     // ...call the provider with the token...
     return { message: 'Invoice created' }
@@ -409,17 +423,17 @@ names were kept). `userId` is who connected it.
 
 ## Troubleshooting
 
-| What you see                                                 | What it means                                                                                                                                                           |
-| ------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| "More accounts can't be connected yet"                       | The list under it names what is missing: `APP_URL`, `APP_SECRET` or the `CS_*` variables                                                                                |
-| "… hasn't been set up for this CRM yet"                      | That provider's client id and secret are not set                                                                                                                        |
-| "That sign-in link expired or was opened in another browser" | The consent screen was left open for more than ten minutes, or finished in a different browser. Connect again                                                           |
-| "… didn't grant ongoing access"                              | The provider sent no refresh token. Remove the CRM from the account's connected apps, then connect again                                                                |
-| "Needs reconnecting"                                         | The provider turned the stored grant down. **Reconnect** and pick the same account                                                                                      |
-| "The CRM already reaches this mailbox through your sign-in"  | The connection duplicates the sign-in account and is not used. Disconnect it, or leave it                                                                               |
-| "Only the people who manage … for this CRM can connect it"   | The provider has `canManage` and it doesn't name you. Ask someone it does                                                                                               |
-| "Who … is connected for changed while you were connecting"   | The provider's `shared` setting was changed while the consent screen was open. Connect again                                                                            |
-| "Yours alone: it was connected before … was shared"          | You connected it before the provider was shared. Connect the account again under **Shared with the team**                                                               |
-| "… which account it is was not confirmed with …"             | A shared provider's `account` took the name from the callback's address without asking the provider. Make it call `get` (see [Add a provider](#add-a-provider))         |
-| "Could not read the … account"                               | The provider refused the question `account` asked with the new token: the account named in the address is not the one that was authorized, or the scopes don't cover it |
-| "That account can only be used for someone signed in"        | A handler passed `as: ctx.actor` and nobody was signed in (an automation ran it). Decide in the handler what should happen then                                         |
+| What the server says                                          | What it means                                                                                                                                                           |
+| ------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| "More accounts can't be connected yet"                        | The list under it names what is missing: `APP_URL`, `APP_SECRET` or the `CS_*` variables                                                                                |
+| "… hasn't been set up for this Spool yet"                     | That provider's client id and secret are not set                                                                                                                        |
+| "That sign-in link expired or was opened in another browser"  | The consent screen was left open for more than ten minutes, or finished in a different browser. Connect again                                                           |
+| "… didn't grant ongoing access"                               | The provider sent no refresh token. Remove the Spool from the account's connected apps, then connect again                                                              |
+| A connection that needs reconnecting                          | The provider turned the stored grant down. Connect again and pick the same account                                                                                      |
+| "The Spool already reaches this mailbox through your sign-in" | The connection duplicates the sign-in account and is not used. Disconnect it, or leave it                                                                               |
+| "Only the people who manage … for this Spool can connect it"  | The provider has `canManage` and it doesn't name you. Ask someone it does                                                                                               |
+| "Who … is connected for changed while you were connecting"    | The provider's `shared` setting was changed while the consent screen was open. Connect again                                                                            |
+| "Yours alone: it was connected before … was shared"           | You connected it before the provider was shared. Connect the account again, and it becomes the team's                                                                   |
+| "… which account it is was not confirmed with …"              | A shared provider's `account` took the name from the callback's address without asking the provider. Make it call `get` (see [Add a provider](#add-a-provider))         |
+| "Could not read the … account"                                | The provider refused the question `account` asked with the new token: the account named in the address is not the one that was authorized, or the scopes don't cover it |
+| "That account can only be used for someone signed in"         | A handler passed `as: ctx.actor` and nobody was signed in (an automation ran it). Decide in the handler what should happen then                                         |

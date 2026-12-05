@@ -77,7 +77,7 @@ const isDevelopment = Effect.fn('callers.isDevelopment')(function* () {
  * not among `authorizedParties` (the origins of the front ends whose tokens
  * are taken, a token's `azp`). With none named, only a developer's or a
  * test's server takes a token from any front end; anywhere else every token is
- * null, so a teammate's token from the CRM itself never opens an endpoint
+ * null, so a teammate's token from the Spool itself never opens an endpoint
  * meant for another front end. Null too when the adapter can't check tokens.
  */
 export const verifyToken = Effect.fn('callers.verifyToken')(function* (

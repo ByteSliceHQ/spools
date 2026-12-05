@@ -400,7 +400,7 @@ exampleTest('synced mail and meetings reach the team activity report', async () 
   expect(report.rows.find((r) => r.id === ben)).toMatchObject({ emails: 1, meetings: 1 })
 })
 
-exampleTest("an email written in the CRM goes out from the teammate's own mailbox", async () => {
+exampleTest("an email written in the Spool goes out from the teammate's own mailbox", async () => {
   posted.length = 0
 
   const message = {
@@ -441,66 +441,73 @@ exampleTest("an email written in the CRM goes out from the teammate's own mailbo
   ).rejects.toThrow(MailboxError)
 })
 
-exampleTest("the mailbox's copy of an email the CRM sent is not logged a second time", async () => {
-  const sentAt = at(0.1)
+exampleTest(
+  "the mailbox's copy of an email the Spool sent is not logged a second time",
+  async () => {
+    const sentAt = at(0.1)
 
-  const mine = await go(
-    records.addActivity({
-      objectKey: 'contacts',
-      recordId: contactId,
-      kind: 'email',
-      summary: records.emailSummary('sent', 'Next steps'),
-      body: 'Shall we book it?',
-      actor: 'Ada',
-      actorId: ada,
-      outcome: 'sent',
-    }),
-  )
-
-  gmail['m5'] = {
-    id: 'm5',
-    labelIds: ['SENT'],
-    internalDate: String(sentAt.getTime()),
-    snippet: 'Shall we book it?',
-    payload: {
-      headers: h({
-        From: 'ada@acme.example.com',
-        To: client,
-        Subject: 'Next steps',
-        'Message-ID': `<m5.${tag}>`,
+    const mine = await go(
+      records.addActivity({
+        objectKey: 'contacts',
+        recordId: contactId,
+        kind: 'email',
+        summary: records.emailSummary('sent', 'Next steps'),
+        body: 'Shall we book it?',
+        actor: 'Ada',
+        actorId: ada,
+        outcome: 'sent',
       }),
-    },
-  }
-
-  try {
-    const later = new Date(now.getTime() + 200_000)
-    expect(await go(syncMailbox(account(ada), { now: later }))).toEqual({ emails: 0, meetings: 0 })
-
-    const all = (await go(records.listActivities('contacts', contactId))).filter((a) =>
-      a.summary.includes('Next steps'),
     )
 
-    expect(all.length).toBe(1)
+    gmail['m5'] = {
+      id: 'm5',
+      labelIds: ['SENT'],
+      internalDate: String(sentAt.getTime()),
+      snippet: 'Shall we book it?',
+      payload: {
+        headers: h({
+          From: 'ada@acme.example.com',
+          To: client,
+          Subject: 'Next steps',
+          'Message-ID': `<m5.${tag}>`,
+        }),
+      },
+    }
 
-    // The CRM's own entry, with the full body it was written with, now carries the mailbox's id.
-    expect(all[0]).toMatchObject({
-      id: mine.id,
-      body: 'Shall we book it?',
-      externalId: `email:<m5.${tag}>`,
-    })
+    try {
+      const later = new Date(now.getTime() + 200_000)
 
-    // And a further run still leaves one.
-    await go(syncMailbox(account(ada), { now: new Date(later.getTime() + 60_000) }))
+      expect(await go(syncMailbox(account(ada), { now: later }))).toEqual({
+        emails: 0,
+        meetings: 0,
+      })
 
-    expect(
-      (await go(records.listActivities('contacts', contactId))).filter((a) =>
+      const all = (await go(records.listActivities('contacts', contactId))).filter((a) =>
         a.summary.includes('Next steps'),
-      ).length,
-    ).toBe(1)
-  } finally {
-    delete gmail['m5']
-  }
-})
+      )
+
+      expect(all.length).toBe(1)
+
+      // The Spool's own entry, with the full body it was written with, now carries the mailbox's id.
+      expect(all[0]).toMatchObject({
+        id: mine.id,
+        body: 'Shall we book it?',
+        externalId: `email:<m5.${tag}>`,
+      })
+
+      // And a further run still leaves one.
+      await go(syncMailbox(account(ada), { now: new Date(later.getTime() + 60_000) }))
+
+      expect(
+        (await go(records.listActivities('contacts', contactId))).filter((a) =>
+          a.summary.includes('Next steps'),
+        ).length,
+      ).toBe(1)
+    } finally {
+      delete gmail['m5']
+    }
+  },
+)
 
 exampleTest('a provider that denies access is recorded on the account', async () => {
   gmailDenied = true

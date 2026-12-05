@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test'
 
-import type { Filters } from '../../src/crm/filters'
+import type { Filters } from '../../src/core/filters'
 import * as records from '../../src/server/records'
 import { backfillScopes } from '../../src/server/scope-backfill'
 import * as service from '../../src/server/service'
@@ -169,11 +169,7 @@ test('a saved view shared by another scope gives away no titles', async () => {
 
   const viewId = await as(
     'sam',
-    views.createView(
-      'contacts',
-      { label: 'Key accounts', type: 'table', settings: { filters } },
-      sam.id,
-    ),
+    views.createView('contacts', { label: 'Key accounts', settings: { filters } }, sam.id),
   )
 
   try {
@@ -203,10 +199,7 @@ test('saved views: whoever writes nothing changes no view everyone shares, and k
   const { ned, otto } = people
   const made: string[] = []
 
-  const keys = await as(
-    'sam',
-    views.createView('contacts', { label: 'Key accounts', type: 'table' }, sam.id),
-  )
+  const keys = await as('sam', views.createView('contacts', { label: 'Key accounts' }, sam.id))
 
   made.push(keys)
 
@@ -245,7 +238,15 @@ test('saved views: whoever writes nothing changes no view everyone shares, and k
 
       // A view the config declares: no override row is written for everyone, and none is reset.
       await expect(
-        as(who, views.saveView('contacts', configId, { columns: ['name'] }, person.id)),
+        as(
+          who,
+          views.saveView(
+            'contacts',
+            configId,
+            { sort: [{ field: 'name', dir: 'asc' }] },
+            person.id,
+          ),
+        ),
       ).rejects.toThrow('not change the views everyone shares')
 
       await expect(as(who, views.deleteView('contacts', configId, person.id))).rejects.toThrow(
@@ -254,17 +255,13 @@ test('saved views: whoever writes nothing changes no view everyone shares, and k
 
       // And no new one is made for everyone.
       await expect(
-        as(who, views.createView('contacts', { label: 'Reader view', type: 'table' }, person.id)),
+        as(who, views.createView('contacts', { label: 'Reader view' }, person.id)),
       ).rejects.toThrow('not change the views everyone shares')
 
       // A view only they see is theirs: made, changed and deleted.
       const own = await as(
         who,
-        views.createView(
-          'contacts',
-          { label: 'My reading list', type: 'table', private: true },
-          person.id,
-        ),
+        views.createView('contacts', { label: 'My reading list', private: true }, person.id),
       )
 
       made.push(own)

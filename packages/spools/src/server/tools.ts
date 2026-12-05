@@ -1,10 +1,12 @@
 import { Cause, Effect } from 'effect'
 import { z } from 'zod'
 
-import type { CrmField } from '../crm/field-types'
-import { cleanFilters } from '../crm/filters'
-import { idsKey } from '../crm/links'
-import { conflictMessage, describeConditions, isUntrustedField } from '../crm/rules'
+import type { Feature } from '../core/features'
+import type { SpoolField } from '../core/field-types'
+import { cleanFilters } from '../core/filters'
+import { idsKey } from '../core/links'
+import { conflictMessage, describeConditions, isUntrustedField } from '../core/rules'
+import { hasFeature } from './features'
 import * as marketing from './marketing'
 import { toolAccess, withObjectAccess } from './object-access'
 import * as records from './records'
@@ -13,8 +15,8 @@ import { Invalid, messageOf, NotFound } from './runtime/errors'
 import type { Json } from './runtime/json'
 import { scopesOn } from './scopes'
 import * as service from './service'
-import { crmConfig, getObject } from './spool'
-import type { CrmRecord, CrmValue } from './store/objects'
+import { spoolConfig, getObject } from './spool'
+import type { SpoolRecord, SpoolValue } from './store/objects'
 import { createNote } from './workspace'
 
 /**
@@ -50,7 +52,9 @@ function protectedFields(objectKey: string): Set<string> {
 
 /** The objects the tool API may reach: all but the ones `assistant.deny` keeps from it. */
 const toolObjects = () =>
-  Object.keys(crmConfig().objects).filter((k) => !(crmConfig().assistant?.deny ?? []).includes(k))
+  Object.keys(spoolConfig().objects).filter(
+    (k) => !(spoolConfig().assistant?.deny ?? []).includes(k),
+  )
 
 const objectKey = z.string().refine((k) => toolObjects().includes(k), {
   error: () => `Unknown object. Valid objects: ${toolObjects().join(', ')}`,
@@ -67,7 +71,7 @@ export type UntrustedText = { untrusted: true; text: string }
 
 const said = z.union([z.string().min(1), z.number()])
 
-const wrap = (value: CrmValue): CrmValue | UntrustedText => {
+const wrap = (value: SpoolValue): SpoolValue | UntrustedText => {
   const text = said.safeParse(value).data
   return text === undefined ? value : { untrusted: true, text: String(text) }
 }
@@ -95,19 +99,19 @@ export const markActivity = <
 
 /** A record with its `untrusted` values wrapped. */
 export interface MarkedRecord {
-  [key: string]: CrmValue | UntrustedText | MarkedRecord
+  [key: string]: SpoolValue | UntrustedText | MarkedRecord
 }
 
-const nested = z.record(z.string(), z.custom<CrmValue>())
+const nested = z.record(z.string(), z.custom<SpoolValue>())
 const nestedList = z.array(nested)
 
 /**
  * A record as the tool API hands it to the assistant: each `untrusted` field's
  * value wrapped (`UntrustedText`), and the same done to the related records it
- * carries, by their own object's fields. Nothing else changes, so the Ask page
- * still finds the records a reply names (src/crm/assistant.ts).
+ * carries, by their own object's fields. Nothing else changes, so a front end
+ * still finds the records a reply names (src/core/assistant.ts).
  */
-export function markUntrusted(key: string, record: CrmRecord): MarkedRecord {
+export function markUntrusted(key: string, record: SpoolRecord): MarkedRecord {
   const obj = getObject(key)
   // SAFETY: a record is a marked record with nothing wrapped yet; `satisfies` checks it, and the
   // widening lets wrapped values be put in below.
@@ -181,7 +185,7 @@ const tool =
 
 /** What the assistant is told about a field: its type, and how to write it. */
 type FieldSummary = {
-  type: CrmField['type']
+  type: SpoolField['type']
   required: boolean | undefined
   options?: string[]
   dependsOn?: string
@@ -189,7 +193,7 @@ type FieldSummary = {
   to?: string
   writeAs?: string
   searchable?: true
-  /** Only the CRM itself writes it: the assistant can't. */
+  /** Only the Spool itself writes it: the assistant can't. */
   readonly?: true
   /** Set when a record is made, never changed afterwards. */
   immutable?: true
@@ -197,7 +201,7 @@ type FieldSummary = {
   untrusted?: true
 }
 
-function describeField(key: string, f: CrmField): FieldSummary {
+function describeField(key: string, f: SpoolField): FieldSummary {
   const summary: FieldSummary = { type: f.type, required: f.required }
 
   if (f.type === 'select') {
@@ -298,7 +302,7 @@ const tools = {
       limit: z.number().int().min(1).max(25).optional(),
     }),
     (i) => {
-      const filters = cleanFilters(crmConfig().objects, i.objectKey, i.filters ?? [])
+      const filters = cleanFilters(spoolConfig().objects, i.objectKey, i.filters ?? [])
 
       // A condition the config doesn't allow is an error here, not something to drop quietly: the assistant should hear about it.
       if ((i.filters?.length ?? 0) !== (filters[0]?.length ?? 0)) {
@@ -424,16 +428,16 @@ const tools = {
     }),
   ),
   // The assistant writes drafts and nothing more: a teammate schedules or publishes
-  // each one on the Marketing page. Text the model read could have written the post.
+  // each one on a front end's marketing page. Text the model read could have written the post.
   draft_post: tool(marketing.draftInput, (i) =>
     Effect.gen(function* () {
       // In a Spool with record scopes a draft is a change, and a change is somebody's. A chat's
       // call says nobody (it carries no grant), and the person chatting may be one who can change
-      // nothing: so the assistant does not draft there. A person writes it on the Marketing page.
+      // nothing: so the assistant does not draft there. A person writes it on a front end's marketing page.
       if (scopesOn() && !(yield* CurrentAccess)) {
         return yield* new Invalid({
           message:
-            "The assistant can't draft a post in this CRM: it keeps each group's records apart, and a chat can't say whose work a draft is. Write it on the Marketing page.",
+            "The assistant can't draft a post in this Spool: it keeps each group's records apart, and a chat can't say whose work a draft is. Someone on the team writes it instead.",
         })
       }
 
@@ -496,6 +500,15 @@ function refusedByGrant(name: ToolName, body: Json, bound: BoundRecord | null): 
     : "This call's grant is for one record, and the call is about another. It was not run."
 }
 
+/** The tools that are part of a built-in feature (src/core/features.ts). */
+const TOOL_FEATURES: Partial<Record<ToolName, Feature>> = {
+  save_site_profile: 'marketing',
+  post_result: 'marketing',
+  save_ads: 'marketing',
+  marketing_context: 'marketing',
+  draft_post: 'marketing',
+}
+
 /** Own names only: "constructor" and the like are not tools. */
 const isToolName = (name: string): name is ToolName => Object.hasOwn(tools, name)
 
@@ -505,6 +518,13 @@ const isToolName = (name: string): name is ToolName => Object.hasOwn(tools, name
  */
 export const runTool = Effect.fn('tools.runTool')(function* (name: string, body: Json) {
   if (!isToolName(name)) {
+    return { ok: false, error: `Unknown tool "${name}"` } satisfies ToolResult
+  }
+
+  const feature = TOOL_FEATURES[name]
+
+  // A built-in feature's tools are there only in a Spool that has the feature.
+  if (feature !== undefined && !hasFeature(feature)) {
     return { ok: false, error: `Unknown tool "${name}"` } satisfies ToolResult
   }
 

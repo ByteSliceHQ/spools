@@ -1,15 +1,16 @@
 import { z } from 'zod'
 
+import type { Feature } from '../../core/features'
 import type { Program } from '../runtime/boundary'
 import type { StaffError } from '../runtime/errors'
-import type { CrmUser } from '../users'
+import type { StaffUser } from '../users'
 
 /**
- * An operation: one thing the CRM does for whoever asks, defined once. Its
+ * An operation: one thing the Spool does for whoever asks, defined once. Its
  * name, what it takes, who may ask and the program that answers are all here,
- * and every way in is made from it: the interface's server functions
- * (src/server/*.functions.ts), the HTTP API (src/server/http.ts) and calls from
- * the server's own code (src/server/api.ts). So a rule that holds for one way
+ * and every way in is made from it: the HTTP API (src/server/http.ts), an app's
+ * own server functions (`staffHandler`) and calls from the server's own code
+ * (src/server/api.ts). So a rule that holds for one way
  * in holds for all of them, and none of them has a door the others lack.
  *
  * An operation never checks who is asking: the boundary does, before `run`
@@ -35,6 +36,11 @@ type Described<N extends string, S extends z.ZodType> = {
    * operations a front end is built on; the answer itself is never parsed with it.
    */
   readonly answer?: z.ZodType | undefined
+  /**
+   * The built-in feature it is part of (src/core/features.ts). A Spool without that feature's
+   * module has no such operation: the HTTP API answers 404 and lists it nowhere.
+   */
+  readonly feature?: Feature | undefined
   /** Headers its answer carries (`Cache-Control`, for answers no cache may keep). */
   readonly headers?: Readonly<Record<string, string>> | undefined
 }
@@ -48,7 +54,7 @@ export type StaffOperation<
 > = Described<N, S> & {
   readonly access: 'staff'
   // A method, so that operations of every input fit `AnyOperation`.
-  run(this: void, input: { data: z.output<S>; user: CrmUser }): Program<A, E>
+  run(this: void, input: { data: z.output<S>; user: StaffUser }): Program<A, E>
 }
 
 /** An operation that answers anyone. */

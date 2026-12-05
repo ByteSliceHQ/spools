@@ -3,30 +3,30 @@ import { randomUUID } from 'node:crypto'
 import { Clock, Effect, Predicate } from 'effect'
 import { z } from 'zod'
 
-import { LIBRARY_LABEL, MAX_UPLOAD_BYTES, safeName } from '../crm/files'
-import { EVERY_SCOPE, type ScopeAccess } from '../crm/scopes'
+import { LIBRARY_LABEL, MAX_UPLOAD_BYTES, safeName } from '../core/files'
+import { EVERY_SCOPE, type ScopeAccess } from '../core/scopes'
 import { canEdit, editsNothing, hiddenObjects, mustSee, readOnlyMessage } from './object-access'
 import { addActivity, getRecord, valueText } from './records'
 import { CurrentAccess, CurrentObjectAccess, ReadOnlyCaller } from './runtime/access'
 import { FilesError, fromHook, NotFound, type StaffError } from './runtime/errors'
 import { type FileChange, FileStore, type FolderChange, type StoredFolder } from './runtime/files'
 import { asSystem, hungScope, mustWrite, recordScope, scopesOn } from './scopes'
-import { crmConfig, getObject, objectTable, spool } from './spool'
+import { spoolConfig, getObject, objectTable, spool } from './spool'
 import { neq, oneOf } from './store/query'
 import { Store } from './store/store'
 import { FileUpload, RecordFolder } from './store/tables'
-import type { CrmUser } from './users'
+import type { StaffUser } from './users'
 
 /**
  * Files.
  *
  * Folders and files live in a file store (the port in runtime/files.ts; which
- * one is the Spool's choice), and the store is the source of truth. The Files
- * page and a record's Files tab are a file browser over it: whatever is in the
- * store is what they show, however it got there.
+ * one is the Spool's choice), and the store is the source of truth. What
+ * a front end lists for the library or for a record is whatever is in the
+ * store, however it got there.
  *
- * The CRM's own part is two small tables. `record_folders` says which folder is
- * a record's own, so its Files tab opens there. `file_uploads` tracks a file on
+ * The Spool's own part is two small tables. `record_folders` says which folder is
+ * a record's own, so its files are listed from there. `file_uploads` tracks a file on
  * its way in, until the store confirms it.
  *
  * The browser asks for an upload (`startUpload`), sends the bytes where the
@@ -36,8 +36,8 @@ import type { CrmUser } from './users'
  * a store that can't has them relayed (`relayContent`). Opening a file is
  * src/api/file.ts.
  *
- * Every call here is made for a signed-in teammate by the server functions in
- * files.functions.ts.
+ * Every call here is made for a signed-in teammate by the operations in
+ * operations/files.ts.
  */
 
 export { FilesError }
@@ -75,7 +75,7 @@ export type DriveFile = {
   /** Where it is, from the store's top level, with its name. */
   path: string
   folderId: string | null
-  /** The teammate who added it through the CRM; `null` for a file put in the store another way. */
+  /** The teammate who added it through the Spool; `null` for a file put in the store another way. */
   addedBy: string | null
   /** When it was added, as an ISO date; `null` when the store doesn't say. */
   addedAt: string | null
@@ -161,7 +161,7 @@ const sortByName = <T extends { name: string }>(items: readonly T[]) =>
 
 // ── Record scopes ───────────────────────────────────────────────────────────
 //
-// The file store knows nothing of record scopes (src/crm/scopes.ts): it is a
+// The file store knows nothing of record scopes (src/core/scopes.ts): it is a
 // second place records' things are kept, which the guard on the database can't
 // see into. So every call here that names a folder or a file checks it first.
 // A folder is within reach when every record's folder on the way down to it is
@@ -546,7 +546,7 @@ export const mustBeInFolder = Effect.fn('files.mustBeInFolder')(function* (
 })
 
 const describeRecord = Effect.fn('files.describeRecord')(function* (ref: RecordRef) {
-  if (!Object.hasOwn(crmConfig().objects, ref.objectKey)) {
+  if (!Object.hasOwn(spoolConfig().objects, ref.objectKey)) {
     return null
   }
 
@@ -875,8 +875,8 @@ export const openFile = Effect.fn('files.openFile')(function* (
  */
 const ensureLibrary = Effect.fn('files.ensureLibrary')(function* () {
   const files = yield* FileStore
-  const label = safeName(crmConfig().files?.label ?? LIBRARY_LABEL)
-  const paths = [label, ...(crmConfig().files?.folders ?? []).map((f) => `${label}/${f}`)]
+  const label = safeName(spoolConfig().files?.label ?? LIBRARY_LABEL)
+  const paths = [label, ...(spoolConfig().files?.folders ?? []).map((f) => `${label}/${f}`)]
   const signature = `${yield* files.drive}:${paths.join('|')}`
   const known = knownOf(files)
 
@@ -900,7 +900,7 @@ const cleanPath = (path: string): string =>
 
 /** An object whose records take files. Fails for one that doesn't. */
 const filesObject = (objectKey: string) => {
-  if (!Object.hasOwn(crmConfig().objects, objectKey)) {
+  if (!Object.hasOwn(spoolConfig().objects, objectKey)) {
     return fail('Unknown object.')
   }
 
@@ -991,7 +991,7 @@ const reserveFolder = Effect.fn('files.reserveFolder')(function* (
   const folderId = reservation(drive, path)
 
   if (existing) {
-    // Its folder was deleted, or the CRM was pointed at another store: the record gets a new one.
+    // Its folder was deleted, or the Spool was pointed at another store: the record gets a new one.
     yield* db.update(
       RecordFolder,
       { where: { id: existing.id } },
@@ -1149,7 +1149,7 @@ export type UploadInput = {
   sizeBytes: number
   /** Hex SHA-256 of the whole file, for the store to check the bytes it receives against. */
   sha256: string
-  /** The record whose Files tab this is added from, for its timeline. */
+  /** The record this is added to, for its timeline. */
   record?: RecordRef | null
   /** The type the uploader declared, passed to the file store (`FileStore.startUpload`). */
   contentType?: string | undefined
@@ -1172,7 +1172,7 @@ const ABANDONED_MS = 60 * 60 * 1000
 /** Reserve an upload for a file the browser is about to send. Nothing is in the folder until `finishUpload`. */
 export const startUpload = Effect.fn('files.startUpload')(function* (
   input: UploadInput,
-  user: CrmUser,
+  user: StaffUser,
 ) {
   const files = yield* FileStore
   const db = yield* Store
@@ -1190,7 +1190,7 @@ export const startUpload = Effect.fn('files.startUpload')(function* (
     return yield* fail('That file is too large to add here.')
   }
 
-  if (input.record && !Object.hasOwn(crmConfig().objects, input.record.objectKey)) {
+  if (input.record && !Object.hasOwn(spoolConfig().objects, input.record.objectKey)) {
     return yield* fail('Unknown object.')
   }
 
@@ -1269,7 +1269,7 @@ export const startUpload = Effect.fn('files.startUpload')(function* (
  * told to keep them: someone who could add to the folder when the upload began
  * and can't now adds nothing.
  */
-const pendingUpload = Effect.fn('files.pendingUpload')(function* (id: string, user: CrmUser) {
+const pendingUpload = Effect.fn('files.pendingUpload')(function* (id: string, user: StaffUser) {
   const db = yield* Store
   const row = yield* db.first(FileUpload, { where: { id } })
 
@@ -1291,7 +1291,7 @@ export const relayContent = Effect.fn('files.relayContent')(function* (
   id: string,
   body: ReadableStream<Uint8Array> | ArrayBuffer,
   length: number,
-  user: CrmUser,
+  user: StaffUser,
 ) {
   const row = yield* pendingUpload(id, user)
 
@@ -1312,7 +1312,7 @@ export const relayContent = Effect.fn('files.relayContent')(function* (
  */
 export const finishUpload = Effect.fn('files.finishUpload')(function* (
   id: string,
-  user: CrmUser,
+  user: StaffUser,
   options: { waitMs?: number; pollMs?: number } = {},
 ) {
   const row = yield* pendingUpload(id, user)

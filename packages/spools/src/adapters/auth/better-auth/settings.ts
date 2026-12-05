@@ -6,10 +6,9 @@ import type { Feature, Requirement } from '../../../server/runtime/adapter'
  * What the environment says about signing in.
  *
  *   BETTER_AUTH_SECRET   32+ characters: signs session cookies and encrypts stored tokens
- *   APP_URL              the app's public address, e.g. https://crm.example.com
+ *   APP_URL              the app's public address, e.g. https://api.example.com
  *
- * In development both may be missing. These switch on more ways to sign in (the
- * Integrations page uses the same ones):
+ * In development both may be missing. These switch on more ways to sign in (a front end's integrations page uses the same ones):
  *
  *   GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET
  *   MICROSOFT_CLIENT_ID, MICROSOFT_CLIENT_SECRET
@@ -41,7 +40,7 @@ const ADDRESS = {
   check: (value) =>
     URL.canParse(value.trim()) && ['http:', 'https:'].includes(new URL(value.trim()).protocol)
       ? null
-      : "must be the app's address, like https://crm.example.com",
+      : "must be the app's address, like https://api.example.com",
 } satisfies Requirement
 
 /** What must be set. In development only what is set is looked at: there is a stand-in for the rest. */

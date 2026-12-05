@@ -11,7 +11,7 @@ enabled = true
 port = 54321
 # Schemas to expose in your API. Tables, views and stored procedures in this schema will get API
 # endpoints. `public` and `graphql_public` schemas are included by default.
-# The CRM never uses the Data API (the app talks to Postgres directly), so `public` is
+# The Spool never uses the Data API (the app talks to Postgres directly), so `public` is
 # not exposed. scripts/db-harden.ts also enables RLS and revokes API roles on every table.
 schemas = ["graphql_public"]
 # Extra schemas to add to the search_path of every request.

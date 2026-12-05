@@ -1,6 +1,6 @@
 import { test } from 'bun:test'
 
-import raw from '../../../../apps/starter/crm.config.json'
+import raw from '../../../../apps/starter/spool.config.json'
 
 /**
  * The integration tests exercise the framework through the starter's objects
@@ -11,7 +11,7 @@ export const isExampleApp = ['companies', 'contacts', 'deals'].every((key) => ke
 
 if (!isExampleApp) {
   throw new Error(
-    "The framework's integration tests need companies, contacts and deals in apps/starter/crm.config.json.",
+    "The framework's integration tests need companies, contacts and deals in apps/starter/spool.config.json.",
   )
 }
 

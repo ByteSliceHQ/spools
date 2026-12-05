@@ -1,14 +1,14 @@
 import { Effect, Predicate as Is } from 'effect'
 import { z } from 'zod'
 
-import type { CrmObject } from '../crm/config-schema'
-import { titleKey } from '../crm/csv'
+import type { SpoolObject } from '../core/config-schema'
+import { titleKey } from '../core/csv'
 import {
   fieldInputSchema,
   isTextLike,
   type LinksChange,
   linksChangeSchema,
-} from '../crm/field-types'
+} from '../core/field-types'
 import {
   ACTIVITY_KINDS,
   CONTACT_KINDS,
@@ -19,11 +19,11 @@ import {
   resolveTarget,
   type Sort,
   SYSTEM_COLUMNS,
-} from '../crm/filters'
-import { countKey, idsKey, inverseOf, LINKS_READ } from '../crm/links'
-import { fieldLabel } from '../crm/naming'
-import { reconcileDependents, touchesDependents } from '../crm/options'
-import { conditionsHold, isLocked, valueKey } from '../crm/rules'
+} from '../core/filters'
+import { countKey, idsKey, inverseOf, LINKS_READ } from '../core/links'
+import { fieldLabel } from '../core/naming'
+import { reconcileDependents, touchesDependents } from '../core/options'
+import { conditionsHold, isLocked, valueKey } from '../core/rules'
 import { compileFilters, containsText } from './filter-query'
 import { hiddenObjects, mustEdit, mustSee } from './object-access'
 import {
@@ -40,11 +40,11 @@ import { SystemWork } from './runtime/access'
 import { Invalid } from './runtime/errors'
 import { asSystem } from './scopes'
 import { touchHanging, touchRecord } from './signals'
-import { crmConfig, getObject, objectTable } from './spool'
+import { spoolConfig, getObject, objectTable } from './spool'
 import { holdAll, type Wanted } from './store/hold'
 import {
-  type CrmRecord,
-  type CrmValue,
+  type SpoolRecord,
+  type SpoolValue,
   type LinkSide,
   type LinkTable,
   linkSide,
@@ -70,13 +70,13 @@ import { Activity, RecordFolder } from './store/tables'
 /**
  * Generic, config-driven record access. An object's table comes from the config
  * (store/objects.ts); values are validated on the way in by Zod schemas derived
- * from crm.config.json.
+ * from spool.config.json.
  *
  * Every function is an Effect on the `Store` service. Values that don't
  * satisfy the config fail with `Invalid`, whose message names each field.
  */
 
-export type { CrmRecord, CrmValue } from './store/objects'
+export type { SpoolRecord, SpoolValue } from './store/objects'
 
 /** A value that is neither a list nor a related record. */
 const scalarValue = z.union([
@@ -89,7 +89,7 @@ const scalarValue = z.union([
 ])
 
 /** Any value a row can hold, lists and related records included. */
-const storedValue: z.ZodType<CrmValue> = z.lazy(() =>
+const storedValue: z.ZodType<SpoolValue> = z.lazy(() =>
   z.union([scalarValue, z.array(storedValue), z.record(z.string(), storedValue)]),
 )
 
@@ -100,7 +100,7 @@ const relatedValue = z.record(z.string(), storedValue)
  * comparisons read the same as they always have. A related record has no text
  * of its own and reads as nothing, rather than "[object Object]".
  */
-export function valueText(value: CrmValue): string {
+export function valueText(value: SpoolValue): string {
   if (Array.isArray(value)) {
     // As `join` writes a list: an empty item is an empty string.
     return value
@@ -113,12 +113,13 @@ export function valueText(value: CrmValue): string {
 }
 
 /** The related record a row carries for a relation (the whole record, or its id and title), if `value` is one. */
-export const relatedRecord = (value: CrmValue) => relatedValue.safeParse(value).data
+export const relatedRecord = (value: SpoolValue) => relatedValue.safeParse(value).data
 
 /** One field of the related record a row carries for a relation. */
-export const relatedField = (value: CrmValue, key: string): CrmValue => relatedRecord(value)?.[key]
+export const relatedField = (value: SpoolValue, key: string): SpoolValue =>
+  relatedRecord(value)?.[key]
 
-const relationFields = (obj: CrmObject) =>
+const relationFields = (obj: SpoolObject) =>
   Object.entries(obj.fields)
     .filter(([, f]) => f.type === 'relation')
     .map(([k]) => k)
@@ -132,12 +133,12 @@ const relationFields = (obj: CrmObject) =>
 export type Relations = 'full' | 'titles' | 'none'
 
 function related(
-  obj: CrmObject,
+  obj: SpoolObject,
   relations: Relations = 'full',
   only?: string[],
   /** Objects kept from whoever asks (object-access.ts): a relation to one brings back nothing but its id. */
   hidden: readonly string[] = [],
-): Query<CrmRecord>['include'] {
+): Query<SpoolRecord>['include'] {
   if (relations === 'none') {
     return {}
   }
@@ -163,7 +164,7 @@ const issuesMessage = (issues: { path: PropertyKey[]; message: string }[]) =>
   issues.map((i) => `${i.path.map(String).join('.') || 'value'}: ${i.message}`).join('\n')
 
 /** The schema submitted values are checked against: an entry for each of the object's fields. */
-function inputSchema(obj: CrmObject, partial: boolean) {
+function inputSchema(obj: SpoolObject, partial: boolean) {
   const shape: Record<string, z.ZodType> = {}
 
   for (const [key, field] of Object.entries(obj.fields)) {
@@ -215,7 +216,7 @@ export const parseInput = (
 
 /** The column a scoped object's records hold their scope in, if the object is scoped. */
 const scopeColumn = (objectKey: string): string[] => {
-  const marker = crmConfig().scopes ? objectTable(objectKey).scope : undefined
+  const marker = spoolConfig().scopes ? objectTable(objectKey).scope : undefined
   return marker?.kind === 'own' ? [marker.column] : []
 }
 
@@ -226,7 +227,7 @@ export type ListQuery = {
   sort?: Sort | Sort[]
   /** Exact matches. Keys are field keys; relations accept either `company` or `companyId`. */
   where?: Record<string, string | number | boolean | null>
-  /** Conditions with operators, as lists build them (src/crm/filters.ts). Applied as well as `where`. */
+  /** Conditions with operators, as lists build them (src/core/filters.ts). Applied as well as `where`. */
   filters?: Filters
   /** Who is asking: what "Me" means in a teammate filter. */
   viewerId?: string
@@ -246,7 +247,7 @@ export type ListQuery = {
 }
 
 /** A `where` key as a filterable column, or why it can't be one. */
-function whereColumn(obj: CrmObject, key: string): { column: string } | { problem: string } {
+function whereColumn(obj: SpoolObject, key: string): { column: string } | { problem: string } {
   if (key === 'id' || key === 'createdBy') {
     return { column: key }
   }
@@ -279,7 +280,7 @@ function whereColumn(obj: CrmObject, key: string): { column: string } | { proble
 
 /** `where` with its keys turned into columns, or `Invalid` naming the first that can't be one. */
 function whereColumns(
-  obj: CrmObject,
+  obj: SpoolObject,
   where: ListQuery['where'],
 ): Effect.Effect<Record<string, Scalar>, Invalid> {
   const columns: Record<string, Scalar> = {}
@@ -309,7 +310,7 @@ function reachesHidden(
   condition: Condition,
   hidden: readonly string[],
 ): boolean {
-  const target = resolveTarget(crmConfig().objects, objectKey, condition.field)
+  const target = resolveTarget(spoolConfig().objects, objectKey, condition.field)
 
   if (!target) {
     return false
@@ -361,7 +362,7 @@ function matches(
 }
 
 /** The fields free-text search reads. The config only lets text-like fields whose encryption allows matching be searchable. */
-export const searchableFields = (obj: CrmObject) =>
+export const searchableFields = (obj: SpoolObject) =>
   Object.entries(obj.fields)
     .filter(([, f]) => f.searchable)
     .map(([k]) => k)
@@ -372,7 +373,7 @@ export const searchableFields = (obj: CrmObject) =>
  * was typed, or there is nothing to search.
  */
 export function matchingText(
-  obj: CrmObject,
+  obj: SpoolObject,
   fields: string[],
   q: string | undefined,
 ): Predicate | undefined {
@@ -405,7 +406,7 @@ export const listRecords = Effect.fn('records.listRecords')(function* ({
   const columns = yield* whereColumns(obj, where)
   const hidden = yield* hiddenObjects
 
-  const order = cleanSort(crmConfig().objects, objectKey, sort).map(({ field, dir }): Order => {
+  const order = cleanSort(spoolConfig().objects, objectKey, sort).map(({ field, dir }): Order => {
     const def = fieldOf(obj, field)
 
     // A relation to records kept from whoever asks sorts by their ids, which say nothing: by their
@@ -471,7 +472,7 @@ export const countMatching = Effect.fn('records.countMatching')(function* (
   })
 })
 
-export type RelatedGroup = { objectKey: string; field: string; rows: CrmRecord[] }
+export type RelatedGroup = { objectKey: string; field: string; rows: SpoolRecord[] }
 
 /**
  * Records in other objects that point at this record through a relation field,
@@ -486,7 +487,7 @@ export const relatedRecords = Effect.fn('records.relatedRecords')(function* (
   const hidden = yield* hiddenObjects
   const pointers: { objectKey: string; field: string; many: boolean }[] = []
 
-  for (const [otherKey, other] of Object.entries(crmConfig().objects)) {
+  for (const [otherKey, other] of Object.entries(spoolConfig().objects)) {
     // Records of an object kept from whoever asks are not listed, nor counted.
     if (hidden.includes(otherKey)) {
       continue
@@ -502,7 +503,7 @@ export const relatedRecords = Effect.fn('records.relatedRecords')(function* (
         def.type === 'relations' &&
         def.to === objectKey &&
         def.inverse === undefined &&
-        inverseOf(crmConfig().objects, otherKey, field) === undefined
+        inverseOf(spoolConfig().objects, otherKey, field) === undefined
       ) {
         pointers.push({ objectKey: otherKey, field, many: true })
       }
@@ -598,7 +599,7 @@ function linkFields(objectKey: string, only?: readonly string[]): LinkField[] {
   return Object.entries(obj.fields).flatMap(([key, field]) => {
     const side =
       field.type === 'relations' && (!only || only.includes(key))
-        ? linkSide(crmConfig(), objectKey, key)
+        ? linkSide(spoolConfig(), objectKey, key)
         : undefined
 
     return side ? [{ key, label: fieldLabel(key, field), side }] : []
@@ -635,7 +636,7 @@ const byTitle = (a: TitleOption, b: TitleOption) => {
  */
 const withLinks = Effect.fn('records.withLinks')(function* (
   objectKey: string,
-  rows: CrmRecord[],
+  rows: SpoolRecord[],
   options: { only?: readonly string[] | undefined; links?: number | undefined } = {},
 ) {
   const hidden = yield* hiddenObjects
@@ -715,7 +716,7 @@ const withLinks = Effect.fn('records.withLinks')(function* (
 })
 
 /** One row with what its relations fields hold (`withLinks`). */
-const withItsLinks = (objectKey: string, record: CrmRecord) =>
+const withItsLinks = (objectKey: string, record: SpoolRecord) =>
   Effect.as(withLinks(objectKey, [record]), record)
 
 /**
@@ -918,7 +919,7 @@ const holdLinks = Effect.fn('records.holdLinks')(function* (wanted: readonly Lin
 const removeLinks = Effect.fn('records.removeLinks')(function* (objectKey: string, id: string) {
   const store = yield* Store
 
-  const mine = linkTables(crmConfig()).flatMap((link): LinkRows[] => {
+  const mine = linkTables(spoolConfig()).flatMap((link): LinkRows[] => {
     const ends = [
       ...(link.source.objectKey === objectKey ? [eq('sourceId', id)] : []),
       ...(link.target.objectKey === objectKey ? [eq('targetId', id)] : []),
@@ -936,9 +937,9 @@ const removeLinks = Effect.fn('records.removeLinks')(function* (objectKey: strin
 
 /** Apply `dependsOn` rules to parsed input, turning a mismatch into `Invalid`. */
 function withDependents(
-  obj: CrmObject,
+  obj: SpoolObject,
   input: RecordValues,
-  previous?: CrmRecord,
+  previous?: SpoolRecord,
   readable: Readable = null,
 ): Effect.Effect<RecordValues, Invalid> {
   // Values are only compared and copied there, so a stored record and checked input mix.
@@ -1002,7 +1003,7 @@ const createChecked = Effect.fn('records.createChecked')(function* (
   const values = yield* withDependents(obj, columns, undefined, null)
   const store = yield* Store
 
-  // The object's uniqueness rules (src/crm/rules.ts), said first in staff's words. Two writes that
+  // The object's uniqueness rules (src/core/rules.ts), said first in staff's words. Two writes that
   // race past this are told apart by the database's unique index, and said the same way.
   yield* mustBeUnique(objectKey, rowOf(values))
 
@@ -1114,7 +1115,7 @@ const changeChecked = Effect.fn('records.changeChecked')(function* (
       yield* mustParentAllow(objectKey, [previous[key], input[key]], 'change')
     }
 
-    // The object's record rules (src/crm/rules.ts): what may change, and what must stay unique.
+    // The object's record rules (src/core/rules.ts): what may change, and what must stay unique.
     if (previous && ruled) {
       const refused = changeRefusal(objectKey, previous, input, readable)
 
@@ -1238,7 +1239,7 @@ function namedBy(objectKey: string, data: RecordInput): Wanted[] {
     }
   }
 
-  if (crmConfig().scopes) {
+  if (spoolConfig().scopes) {
     for (const [key, field] of Object.entries(obj.fields)) {
       const id =
         field.type === 'relation' ? z.string().min(1).safeParse(data[`${key}Id`]).data : undefined
@@ -1354,7 +1355,7 @@ export const mustParentAllow = Effect.fn('records.mustParentAllow')(function* (
  */
 const requiredBy = (objectKey: string) => {
   const own = objectTable(objectKey)
-  const tables = Object.entries(objectTables(crmConfig()))
+  const tables = Object.entries(objectTables(spoolConfig()))
 
   return Object.values(own.relations).flatMap((back) => {
     if (back.kind !== 'many') {
@@ -1421,12 +1422,12 @@ type DeletedBy = { readonly id: string; readonly name: string | null } | null
  */
 const lockedChildren = Effect.fn('records.lockedChildren')(function* (
   objectKey: string,
-  parent: CrmRecord,
+  parent: SpoolRecord,
 ) {
   const store = yield* Store
   const found: { objectKey: string; id: string }[] = []
 
-  for (const [key, child] of Object.entries(crmConfig().objects)) {
+  for (const [key, child] of Object.entries(spoolConfig().objects)) {
     const rule = child.parentLock
     const on = rule ? child.fields[rule.on] : undefined
 
@@ -1473,7 +1474,7 @@ const removeHeld = Effect.fn('records.removeHeld')(function* (objectKey: string,
   // Forget which folder was the record's. The folder and its files stay in the file store
   // (see files.ts). In a Spool with record scopes the row is kept: it is what says whose the
   // folder is, and without it the folder and its files would be everyone's.
-  if (!crmConfig().scopes) {
+  if (!spoolConfig().scopes) {
     yield* store.remove(RecordFolder, { where: { objectKey, recordId: id } })
   }
 })
@@ -1484,7 +1485,7 @@ const removeHeld = Effect.fn('records.removeHeld')(function* (objectKey: string,
  */
 const noteSystemRemoval = Effect.fn('records.noteSystemRemoval')(function* (
   objectKey: string,
-  row: CrmRecord,
+  row: SpoolRecord,
   by: DeletedBy,
   removed: ReadonlySet<string>,
 ) {
@@ -1606,7 +1607,10 @@ export const deleteRecord = Effect.fn('records.deleteRecord')(function* (
 })
 
 /** Whether a record's parent meets its `parentLock` now: the record is held by its parent's state. */
-const parentHolds = Effect.fn('records.parentHolds')(function* (objectKey: string, row: CrmRecord) {
+const parentHolds = Effect.fn('records.parentHolds')(function* (
+  objectKey: string,
+  row: SpoolRecord,
+) {
   const obj = getObject(objectKey)
   const rule = obj.parentLock
   const on = rule ? obj.fields[rule.on] : undefined
@@ -1711,7 +1715,7 @@ export const countRecords = Effect.fn('records.countRecords')(function* () {
   const hidden = yield* hiddenObjects
 
   const entries = yield* Effect.forEach(
-    Object.keys(crmConfig().objects).filter((key) => !hidden.includes(key)),
+    Object.keys(spoolConfig().objects).filter((key) => !hidden.includes(key)),
     (key) => Effect.map(store.count(objectTable(key)), (n) => [key, n] as const),
     { concurrency: 'unbounded' },
   )
@@ -1764,7 +1768,7 @@ export const refreshStats = Effect.fn('records.refreshStats')(function* (
   objectKey: string,
   recordId?: string,
 ) {
-  if (!Object.hasOwn(crmConfig().objects, objectKey)) {
+  if (!Object.hasOwn(spoolConfig().objects, objectKey)) {
     return
   }
 
@@ -1814,15 +1818,15 @@ export const addActivityOnce = Effect.fn('records.addActivityOnce')(function* (
 const clip = (text: string, max: number) =>
   text.length > max ? `${text.slice(0, max - 1)}…` : text
 
-/** The timeline line for an email. One wording, so the CRM's own entry and the mailbox's copy match. */
+/** The timeline line for an email. One wording, so the Spool's own entry and the mailbox's copy match. */
 export const emailSummary = (direction: 'sent' | 'received', subject: string) =>
   `${direction} an email: ${clip(subject.trim() || '(no subject)', 200)}`
 
-/** How close a mailbox's copy of an email must be to the CRM's own entry to count as the same one. */
+/** How close a mailbox's copy of an email must be to the Spool's own entry to count as the same one. */
 const ADOPT_WINDOW_MS = 15 * 60 * 1000
 
 /**
- * An email sent from the CRM through a teammate's mailbox is logged at once,
+ * An email sent from the Spool through a teammate's mailbox is logged at once,
  * before the mailbox has given it an id. When the sync later meets that same
  * message in the mailbox, give the existing entry its id instead of logging the
  * email twice. Returns true when an entry was claimed.

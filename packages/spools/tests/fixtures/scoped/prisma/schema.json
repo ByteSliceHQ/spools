@@ -52,10 +52,6 @@
       "model": "FileUpload",
       "namespace": "public"
     },
-    "guide_progress": {
-      "model": "GuideProgress",
-      "namespace": "public"
-    },
     "idempotent_requests": {
       "model": "IdempotentRequest",
       "namespace": "public"
@@ -1660,70 +1656,6 @@
               },
               "namespaceId": "public",
               "table": "file_uploads"
-            }
-          },
-          "GuideProgress": {
-            "fields": {
-              "createdAt": {
-                "nullable": false,
-                "type": {
-                  "codecId": "pg/timestamptz-date@1",
-                  "kind": "scalar",
-                  "typeParams": {
-                    "precision": 3
-                  }
-                }
-              },
-              "guideId": {
-                "nullable": false,
-                "type": {
-                  "codecId": "pg/text@1",
-                  "kind": "scalar"
-                }
-              },
-              "id": {
-                "nullable": false,
-                "type": {
-                  "codecId": "pg/text@1",
-                  "kind": "scalar"
-                }
-              },
-              "outcome": {
-                "nullable": false,
-                "type": {
-                  "codecId": "pg/text@1",
-                  "kind": "scalar"
-                }
-              },
-              "userId": {
-                "nullable": false,
-                "type": {
-                  "codecId": "pg/text@1",
-                  "kind": "scalar"
-                }
-              }
-            },
-            "relations": {},
-            "storage": {
-              "fields": {
-                "createdAt": {
-                  "column": "created_at"
-                },
-                "guideId": {
-                  "column": "guide_id"
-                },
-                "id": {
-                  "column": "id"
-                },
-                "outcome": {
-                  "column": "outcome"
-                },
-                "userId": {
-                  "column": "user_id"
-                }
-              },
-              "namespaceId": "public",
-              "table": "guide_progress"
             }
           },
           "IdempotentRequest": {
@@ -3683,13 +3615,6 @@
                   "kind": "scalar"
                 }
               },
-              "type": {
-                "nullable": false,
-                "type": {
-                  "codecId": "pg/text@1",
-                  "kind": "scalar"
-                }
-              },
               "updatedAt": {
                 "nullable": false,
                 "type": {
@@ -3724,9 +3649,6 @@
                 },
                 "settings": {
                   "column": "settings"
-                },
-                "type": {
-                  "column": "type"
                 },
                 "updatedAt": {
                   "column": "updated_at"
@@ -4336,11 +4258,6 @@
               "kind": "rls",
               "namespaceId": "public",
               "tableName": "file_uploads"
-            },
-            "guide_progress": {
-              "kind": "rls",
-              "namespaceId": "public",
-              "tableName": "guide_progress"
             },
             "idempotent_requests": {
               "kind": "rls",
@@ -5646,57 +5563,6 @@
                 ]
               },
               "uniques": []
-            },
-            "guide_progress": {
-              "columns": {
-                "created_at": {
-                  "codecId": "pg/timestamptz-date@1",
-                  "dataType": "pg/timestamptz",
-                  "default": {
-                    "expression": "now()",
-                    "kind": "function"
-                  },
-                  "nullable": false,
-                  "typeParams": {
-                    "precision": 3
-                  }
-                },
-                "guide_id": {
-                  "codecId": "pg/text@1",
-                  "dataType": "pg/text",
-                  "nullable": false
-                },
-                "id": {
-                  "codecId": "pg/text@1",
-                  "dataType": "pg/text",
-                  "nullable": false
-                },
-                "outcome": {
-                  "codecId": "pg/text@1",
-                  "dataType": "pg/text",
-                  "nullable": false
-                },
-                "user_id": {
-                  "codecId": "pg/text@1",
-                  "dataType": "pg/text",
-                  "nullable": false
-                }
-              },
-              "foreignKeys": [],
-              "indexes": [],
-              "primaryKey": {
-                "columns": [
-                  "id"
-                ]
-              },
-              "uniques": [
-                {
-                  "columns": [
-                    "user_id",
-                    "guide_id"
-                  ]
-                }
-              ]
             },
             "idempotent_requests": {
               "columns": {
@@ -7179,11 +7045,6 @@
                   "dataType": "pg/text",
                   "nullable": false
                 },
-                "type": {
-                  "codecId": "pg/text@1",
-                  "dataType": "pg/text",
-                  "nullable": false
-                },
                 "updated_at": {
                   "codecId": "pg/timestamptz-date@1",
                   "dataType": "pg/timestamptz",
@@ -7567,10 +7428,10 @@
         "kind": "postgres-schema"
       }
     },
-    "storageHash": "ebaeeeef35bdf29971c5d02e8630d078f2aadb287758fcd4f6a85232854e32b9"
+    "storageHash": "2aa24c766e1514f0737c6073a606926da2eab2ff507d8228969bdc6b1c2c285b"
   },
   "execution": {
-    "executionHash": "8a48ad2178718d87bf0c8f5f4e99c221732655233cf296caf97fea9598d9d3d1",
+    "executionHash": "7141d6e5441fdcb9ec849095d6a0b2babc78727d9474192a6b90c79fc4d3aebb",
     "mutations": {
       "defaults": [
         {
@@ -7992,31 +7853,6 @@
           "ref": {
             "entry": "file_uploads",
             "field": "updated_at",
-            "namespace": "public"
-          }
-        },
-        {
-          "onCreate": {
-            "id": "timestampNow",
-            "kind": "generator",
-            "params": {
-              "precision": 3
-            }
-          },
-          "ref": {
-            "entry": "guide_progress",
-            "field": "created_at",
-            "namespace": "public"
-          }
-        },
-        {
-          "onCreate": {
-            "id": "uuidv4",
-            "kind": "generator"
-          },
-          "ref": {
-            "entry": "guide_progress",
-            "field": "id",
             "namespace": "public"
           }
         },

@@ -4,9 +4,9 @@ import { Effect, Layer } from 'effect'
 import { HttpClient } from 'effect/http'
 
 import { FlashDrive, Ignored, StoreFolder } from '../../src/adapters/files/flashdrive/client'
-import { guidesOffered } from '../../src/server/guides'
 import { appLayer } from '../../src/server/runtime/app'
 import { Auth } from '../../src/server/runtime/auth'
+import * as config from '../../src/server/runtime/config'
 import { type Fetch, httpLayer } from '../../src/server/runtime/http'
 import { testRuntime } from '../../src/testing/run'
 
@@ -19,7 +19,7 @@ process.env['FLASHDRIVE_DRIVE_ID'] = '6eb2d950-7a37-4e6d-a637-765600c2da62'
 delete process.env['FLASHDRIVE_BASE_URL']
 
 afterAll(() => {
-  for (const name of ['FLASHDRIVE_API_KEY', 'FLASHDRIVE_DRIVE_ID', 'CRM_GUIDES']) {
+  for (const name of ['FLASHDRIVE_API_KEY', 'FLASHDRIVE_DRIVE_ID', 'CRON_SECRET']) {
     if (saved[name] === undefined) {
       delete process.env[name]
     } else {
@@ -129,7 +129,7 @@ describe('relayed bytes', () => {
 
     expect(store.seen.length).toBe(1)
     expect(store.seen[0]?.headers.get('content-length')).toBe('5')
-    expect(store.seen[0]?.headers.get('x-crm-content-length')).toBeNull()
+    expect(store.seen[0]?.headers.get('x-spool-content-length')).toBeNull()
   })
 })
 
@@ -139,7 +139,11 @@ describe('answers', () => {
     const store = storeAnswering(() => json({ id: 7, name: null }))
     const error = await store.call((s) => s.request('/v1/x/folders/f1', StoreFolder))
     expect(error).toMatchObject({ code: 'unexpected_answer' })
-    expect(error.message).toContain("The file store answered in a way this CRM doesn't understand")
+
+    expect(error.message).toContain(
+      "The file store answered in a way this Spool doesn't understand",
+    )
+
     log.mockRestore()
   })
 
@@ -170,9 +174,11 @@ describe('answers', () => {
 
 test('configuration is read from the environment each time, as before Effect', async () => {
   const rt = testRuntime(appLayer({ auth: Auth.layerTest([]) }))
-  process.env['CRM_GUIDES'] = 'off'
-  expect(await rt.runPromise(guidesOffered)).toBe(false)
-  process.env['CRM_GUIDES'] = 'on'
-  expect(await rt.runPromise(guidesOffered)).toBe(true)
+  const secret = config.read(config.cronSecret).pipe(Effect.map(config.reveal))
+  process.env['CRON_SECRET'] = 'first'
+  expect(await rt.runPromise(secret)).toBe('first')
+  process.env['CRON_SECRET'] = 'second'
+  expect(await rt.runPromise(secret)).toBe('second')
+
   await rt.dispose()
 })

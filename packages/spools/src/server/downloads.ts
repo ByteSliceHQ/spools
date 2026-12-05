@@ -4,7 +4,7 @@ import type { OpenedFile } from './runtime/files'
  * How a file people uploaded is handed to a browser.
  *
  * Anyone on the team can upload anything, and /api/files/<id> is on the same
- * origin as the CRM, with its session. A page or a script opened from there
+ * origin as the Spool, with its session. A page or a script opened from there
  * could act as whoever opened it. So only a few types that can't run anything
  * are shown in the browser, recognised by the file's extension; everything else
  * (HTML and SVG above all) is downloaded as plain bytes. What the uploader's

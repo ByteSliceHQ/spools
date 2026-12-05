@@ -143,12 +143,12 @@ describe('mutation options', () => {
   test('any operation that writes is a mutation, and may carry an idempotency key', async () => {
     const { sent, queryClient, queries } = world()
 
-    await mutate(queryClient, queries.mutation('guides.mark', { idempotencyKey: 'k-1' }), {
-      id: 'welcome',
-      outcome: 'finished',
+    await mutate(queryClient, queries.mutation('favorites.toggle', { idempotencyKey: 'k-1' }), {
+      objectKey: 'deals',
+      recordId: 'd1',
     })
 
-    expect(sent[0]).toMatchObject({ path: 'guides.mark', idempotencyKey: 'k-1' })
+    expect(sent[0]).toMatchObject({ path: 'favorites.toggle', idempotencyKey: 'k-1' })
   })
 
   test('a refusal is the mutation failing, and nothing is marked stale', async () => {

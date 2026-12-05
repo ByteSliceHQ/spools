@@ -1,9 +1,9 @@
 import { afterAll, beforeAll } from 'bun:test'
 
 import { devAuth } from '../../src/adapters/auth/dev/server'
-import type { Extensions } from '../../src/crm/extensions'
+import type { Extensions } from '../../src/core/extensions'
 import { disposeRuntime } from '../../src/server/runtime/app'
-import { defineSpool, type Spool, spool } from '../../src/server/spool'
+import { restoreSpool, spool, type Spool } from '../../src/server/spool'
 import { installStandIns } from '../../src/testing/run'
 import crm from '../fixtures/rules.config.json' with { type: 'json' }
 import { type FixtureStore, OPENING, openFixtureStore, type RawSql } from './fixture-store'
@@ -28,13 +28,13 @@ export function useRulesSpool(extensions: Extensions = {}): void {
 
   beforeAll(async () => {
     before = spool()
-    opened = await openFixtureStore('rules', { crm, extensions, auth: devAuth() })
+    opened = await openFixtureStore('rules', { config: crm, extensions, auth: devAuth() })
     rulesDatabase = opened.sql
     await installStandIns({})
   }, OPENING)
 
   afterAll(async () => {
-    defineSpool({ ...before, crm: before.config })
+    restoreSpool(before)
     await disposeRuntime()
     await opened.close()
   })

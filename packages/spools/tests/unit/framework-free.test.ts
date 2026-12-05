@@ -1,11 +1,10 @@
 import { expect, test } from 'bun:test'
 
 // A Spool can run with no web framework at all: its own design on another
-// framework, a mobile app, a script (docs/headless.md). That holds only while
-// nothing on the server's side imports one. TanStack Start is bound in exactly
-// two kinds of file: src/start.ts, and the server functions (*.functions.ts),
-// which only bind an operation that is defined without it. Lint says so as you
-// type; this reads the source and fails for a file lint's overrides miss.
+// framework, a mobile app, a script (docs/front-ends.md). That holds only while
+// nothing on the server's side imports one. TanStack Start is bound in
+// src/start.ts and src/start-client.ts, and React in src/react.ts. Lint says so
+// as you type; this reads the source and fails for a file lint's overrides miss.
 
 const src = new URL('../../src/', import.meta.url).pathname
 
@@ -15,8 +14,6 @@ const FRAMEWORK =
 
 /** What the browser draws with, which the server has no business importing either. */
 const INTERFACE = /\bfrom\s+['"][./]+(?:[\w-]+\/)*(?:crm\/ui|views|pages)\//
-
-const BINDINGS = (path: string) => path.endsWith('.functions.ts')
 
 // The one adapter that needs TanStack Start today: Clerk reads its session through Clerk's Start middleware.
 const KNOWN = new Set(['adapters/auth/clerk/server.ts'])
@@ -32,10 +29,10 @@ test('the server imports no web framework and nothing of the interface', async (
     'adapters/**/server.ts',
     'adapters/**/keyring.ts',
     'testing/**/*.ts',
-    '{index,extensions,module,adapter,http,operations,client}.ts',
+    '{index,extensions,module,adapter,http,operations,client,state}.ts',
   ]) {
     for await (const path of new Bun.Glob(pattern).scan(src)) {
-      if (BINDINGS(path) || KNOWN.has(path)) {
+      if (KNOWN.has(path)) {
         continue
       }
 
@@ -51,25 +48,6 @@ test('the server imports no web framework and nothing of the interface', async (
           found.push(`${path}:${i + 1}: ${line.trim()}`)
         }
       }
-    }
-  }
-
-  expect(found).toEqual([])
-})
-
-test('a server function only binds an operation', async () => {
-  const found: string[] = []
-
-  for await (const path of new Bun.Glob('server/*.functions.ts').scan(src)) {
-    const text = await Bun.file(`${src}${path}`).text()
-
-    // Its program lives in src/server/operations, where every other way in finds it too.
-    if (/\bfrom\s+['"]effect['"]/.test(text)) {
-      found.push(`${path}: imports effect, so it holds a program of its own`)
-    }
-
-    if (!/from '\.\/operations\//.test(text)) {
-      found.push(`${path}: binds no operation`)
     }
   }
 

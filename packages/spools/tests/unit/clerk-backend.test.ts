@@ -59,7 +59,7 @@ beforeAll(() => {
 
   process.env['CLERK_JWT_KEY'] = pair.publicKey.export({ type: 'spki', format: 'pem' })
   process.env['CLERK_TELEMETRY_DISABLED'] = '1'
-  // The site people use the CRM on: only session tokens issued to it count.
+  // The site people use the Spool on: only session tokens issued to it count.
   process.env['APP_URL'] = 'https://crm.spools.test/'
 })
 

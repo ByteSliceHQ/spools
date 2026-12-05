@@ -43,9 +43,9 @@ describe('Clerk', () => {
     const saved = { app: process.env['APP_URL'], node: process.env['NODE_ENV'] }
 
     try {
-      process.env['APP_URL'] = 'https://crm.example.com/'
+      process.env['APP_URL'] = 'https://api.example.com/'
       process.env['NODE_ENV'] = 'production'
-      expect(middlewareParties({})).toEqual(['https://crm.example.com'])
+      expect(middlewareParties({})).toEqual(['https://api.example.com'])
 
       // The app's own word comes first, in any mode.
       expect(middlewareParties({ authorizedParties: ['https://a.example'] })).toEqual([
@@ -66,7 +66,7 @@ describe('Clerk', () => {
     }
   })
 
-  test('someone banned or locked at Clerk has no address, so nothing of theirs opens the CRM', () => {
+  test('someone banned or locked at Clerk has no address, so nothing of theirs opens the Spool', () => {
     expect(toAuthUser(clerkUser({ banned: true })).email).toBeNull()
     expect(toAuthUser(clerkUser({ locked: true })).email).toBeNull()
     expect(toAuthUser(clerkUser({ banned: false, locked: false })).email).toBe('ana@example.com')

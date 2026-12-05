@@ -24,7 +24,7 @@ What's planned, roughly in order. Open an issue to discuss any of it.
   search and a few casts.
 - **More email adapters**: SMTP, Postmark, SES.
 - **Field-level encryption with CipherStash.** Fields can already be marked
-  `encrypted` in `crm.config.json`; they're stored as plaintext until
+  `encrypted` in `spool.config.json`; they're stored as plaintext until
   `@cipherstash/stack-prisma` supports Prisma 8. When it does, the generator will
   emit encrypted column types and existing configs will work unchanged. Existing
   plaintext data will need a one-time migration, which we'll document.

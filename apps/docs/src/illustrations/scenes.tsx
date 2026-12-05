@@ -13,7 +13,7 @@ import {
 
 const strands = ['spool-thread-config', 'spool-thread-services', 'spool-thread-code'] as const
 
-/** Three threads, one spool: what a CRM built with Spools is made of. */
+/** Three threads, one spool: what a Spool is made of. */
 function Hero() {
   return (
     <>
@@ -389,7 +389,7 @@ function ServerError() {
 export const illustrations = {
   spool: {
     number: '00',
-    title: 'Config, services and code in one CRM',
+    title: 'Config, services and code in one Spool',
     label: 'Spool',
     description:
       'A Spool is a config that describes your business, the services it runs on, and your own code.',
@@ -407,7 +407,7 @@ export const illustrations = {
   },
   adapters: {
     number: '02',
-    title: 'Change a service without changing the CRM',
+    title: 'Change a service without changing the Spool',
     label: 'Adapters',
     description:
       'Sign-in, database, files, email, encryption, and agents each fit a small contract, so any of them can be replaced.',
@@ -419,7 +419,7 @@ export const illustrations = {
     title: 'Keep records in your own Postgres',
     label: 'Store',
     description:
-      'Every object is a table with typed columns in a database you run. The same CRM works on any Postgres.',
+      'Every object is a table with typed columns in a database you run. The same Spool works on any Postgres.',
     alt: 'A table of records rests above a three-layer database, joined by four threads.',
     component: Store,
   },

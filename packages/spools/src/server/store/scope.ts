@@ -1,6 +1,7 @@
 import { Effect, Predicate as Is } from 'effect'
 
-import { EVERY_SCOPE, type ScopeAccess, sharedObjectKeys } from '../../crm/scopes'
+import { EVERY_SCOPE, type ScopeAccess, sharedObjectKeys } from '../../core/scopes'
+import { presentSystemTables } from '../features'
 import { type BoundRecord, CurrentAccess, CurrentRecord } from '../runtime/access'
 import { DatabaseError, ScopeRefused, type Timeout } from '../runtime/errors'
 import { holdAll, type Wanted } from './hold'
@@ -23,11 +24,10 @@ import {
 } from './query'
 import type { DateKinds, RawChanges, RawRow, StoreShape, ValueCount } from './store'
 import type { AnyTable, TableScope } from './table'
-import { systemTables } from './tables'
 
 /**
  * Record scopes, where they are enforced: between every caller and every
- * database (src/crm/scopes.ts says what a scope is). `makeStore` puts each
+ * database (src/core/scopes.ts says what a scope is). `makeStore` puts each
  * store it makes behind `guard`, so the rule holds for every adapter, and for
  * code that reaches the store without going through records.ts or service.ts
  * (views, workspace, search, campaigns, files, an adapter's own tables).
@@ -243,7 +243,7 @@ const holds = (held: ScopeAccess['read'], scope: string | null): boolean =>
 /** The scopes held, by name. "*" names none: no record is filed under it (`ownScope`). */
 const named = (held: readonly string[]): string[] => held.filter((scope) => scope !== EVERY_SCOPE)
 
-/** The keys of the objects that are shared now (src/crm/scopes.ts). */
+/** The keys of the objects that are shared now (src/core/scopes.ts). */
 const sharedObjects = (): string[] => {
   const config = globalThis.spoolsSpool?.config
   return config ? sharedObjectKeys(config) : []
@@ -451,7 +451,7 @@ const pointingAt = (table: AnyTable) =>
       : []
   })
 
-/** Whether a table is an object's (scoped or shared), not one of the CRM's own. */
+/** Whether a table is an object's (scoped or shared), not one of the Spool's own. */
 const isObjectTable = (table: AnyTable): boolean => Object.values(objectTablesNow()).includes(table)
 
 /** Whether a table holds records or the links between them: what someone who writes nothing never changes. */
@@ -920,7 +920,8 @@ export function guard(store: RawStore): Guarded {
     recordIds: readonly string[],
     scope: string,
   ) {
-    for (const hanging of systemTables) {
+    // Only the tables this Spool has: a built-in feature's are there with its module.
+    for (const hanging of presentSystemTables()) {
       const marker = hanging.scope
 
       if (marker?.kind !== 'owner' || recordIds.length === 0) {
@@ -942,7 +943,7 @@ export function guard(store: RawStore): Guarded {
     const rows = yield* scoped(table, which, 'write')
 
     // Other records point at a record by its id, and a scoped object whose scope field is a
-    // relation takes its scope from one. Nothing in the CRM renames a record: only the system may.
+    // relation takes its scope from one. Nothing in the Spool renames a record: only the system may.
     if (
       scopesOf() &&
       isObjectTable(table) &&

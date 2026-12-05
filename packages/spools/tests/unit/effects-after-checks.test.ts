@@ -375,7 +375,7 @@ const SITES: readonly Site[] = [
   },
   {
     file: 'server/handlers.ts',
-    within: 'crmHandler',
+    within: 'staffHandler',
     effect: /fromHook\(/,
     after: null,
     why: 'an app’s own server function: the boundary has checked the session',

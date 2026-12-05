@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto'
 
 import { Cause, Duration, Effect, Exit, type ManagedRuntime, Option } from 'effect'
 
-import { grantNow } from '../../crm/scopes'
+import { grantNow } from '../../core/scopes'
 import { idempotencyKey, replayable } from '../idempotency'
 import { asPerson } from '../object-access'
 import {
@@ -16,7 +16,7 @@ import {
   withGrant,
 } from '../scopes'
 import { spool } from '../spool'
-import { type CrmUser, Users } from '../users'
+import { type StaffUser, Users } from '../users'
 import { CurrentAccess, CurrentObjectAccess } from './access'
 import { type AppServices, CurrentRequest, runtime, type Services } from './app'
 import type { Session } from './auth'
@@ -36,12 +36,12 @@ import { isCount } from './rate-limit'
  *
  *   export const markGuideFn = createServerFn({ method: "POST" })
  *     .validator(guides.markInput)
- *     .handler(crmHandler("markGuide", ({ data, user }) => guides.markGuide(user.id, data.id, data.outcome)));
+ *     .handler(staffHandler("markGuide", ({ data, user }) => guides.markGuide(user.id, data.id, data.outcome)));
  *
  * What the boundary does, in order:
  *   1. reads what belongs to the request (the auth adapter's session, the
  *      request's headers and abort signal) before any Effect runs;
- *   2. checks the person may use the CRM, failing with `Unauthorized`;
+ *   2. checks the person may use the Spool, failing with `Unauthorized`;
  *   3. runs the program on the process's runtime, with a span named after it;
  *   4. interrupts the program if the browser goes away (src/server.ts answers 499);
  *   5. turns a typed error into an `Error` whose message is the error's own,
@@ -79,7 +79,7 @@ export const signedIn = Effect.fn('signedIn')(function* (userId: string | null |
     return yield* new Unauthorized({ reason: 'signed-out' })
   }
 
-  const user = yield* (yield* Users).crmUser(userId)
+  const user = yield* (yield* Users).staffUser(userId)
 
   if (!user) {
     return yield* new Unauthorized({ reason: 'not-allowed' })
@@ -93,12 +93,12 @@ export const signedIn = Effect.fn('signedIn')(function* (userId: string | null |
  * list (`Unauthorized` otherwise), in the record scope they asked to work in
  * out of the ones they hold, and with what their roles let them reach. The
  * HTTP API and the server's own calls go through this; a server function and a
- * route do the same in `crmHandler` and `apiRoute`.
+ * route do the same in `staffHandler` and `apiRoute`.
  */
 export const forStaff = <A, E, R>(
   userId: string | null | undefined,
   scope: string | null | undefined,
-  program: (user: CrmUser) => Effect.Effect<A, E, R>,
+  program: (user: StaffUser) => Effect.Effect<A, E, R>,
 ) =>
   signedIn(userId).pipe(
     Effect.flatMap((user) => asUser(user, scope)(asPerson(user)(program(user)))),
@@ -181,9 +181,9 @@ const refusedPage = (request: Request) => (error: StaffError) =>
  * A server function for signed-in staff. The program gets the validated
  * `data` and the signed-in `user`; there is no other way to learn who is asking.
  */
-export function crmHandler<I, A, E extends StaffError>(
+export function staffHandler<I, A, E extends StaffError>(
   name: string,
-  program: (input: { data: I; user: CrmUser }) => Program<A, E>,
+  program: (input: { data: I; user: StaffUser }) => Program<A, E>,
   options: { headers?: Record<string, string> } = {},
 ): (ctx: { data: I }) => Promise<A> {
   return async ({ data }) => {
@@ -258,7 +258,7 @@ export function publicHandler<I, A, E extends StaffError>(
   }
 }
 
-/** The CRM user signed in to this request, or null (signed out, or not on the access list). */
+/** The Spool user signed in to this request, or null (signed out, or not on the access list). */
 export const signedInUser = Effect.gen(function* () {
   const request = yield* CurrentRequest
 
@@ -266,7 +266,7 @@ export const signedInUser = Effect.gen(function* () {
     return null
   }
 
-  return yield* (yield* Users).crmUser(request.session.userId)
+  return yield* (yield* Users).staffUser(request.session.userId)
 })
 
 /** Whether a request is from the scheduler: `CRON_SECRET` set (16+ characters) and sent as a bearer token. */
@@ -283,7 +283,32 @@ export const cronAuthorized = (headers: Headers) =>
  * by default; a typed failure the program doesn't answer itself is 500 JSON
  * with its message.
  */
-export type RouteInput<P> = { request: Request; params: P; user: CrmUser }
+export type RouteInput<P> = { request: Request; params: P; user: StaffUser }
+
+declare global {
+  /**
+   * The handlers a route adapter made. On the global object so that every copy
+   * of this module (the app's bundle, the dev server's own) sees the same ones.
+   */
+  var spoolsCheckedRoutes: WeakSet<object> | undefined
+}
+
+const checked = (): WeakSet<object> => (globalThis.spoolsCheckedRoutes ??= new WeakSet())
+
+/** Marks a handler as one a route adapter made: it settles who is calling before the route's own code runs. */
+const checksCaller = <F extends (...args: never[]) => Promise<Response>>(handler: F): F => {
+  checked().add(handler)
+  return handler
+}
+
+/**
+ * Whether a handler was made by a route adapter (`apiRoute`, `cronRoute`,
+ * `publicRoute`, `toolRoute`). A server refuses to serve an app's route whose
+ * handler was not: nothing would have checked who is calling.
+ */
+export const madeByAdapter = (
+  handler: ((...args: never[]) => Promise<Response>) | undefined,
+): boolean => handler !== undefined && checked().has(handler)
 
 export function apiRoute<P, E extends StaffError>(
   name: string,
@@ -298,7 +323,7 @@ export function apiRoute<P, E extends StaffError>(
     idempotency?: { keepFor?: Duration.Input; bodyLimit?: number }
   } = {},
 ): (ctx: { request: Request; params: P }) => Promise<Response> {
-  return async ({ request, params }) => {
+  return checksCaller(async ({ request, params }) => {
     const session = await sessionOf(request)
     return serve(
       runtime(),
@@ -331,7 +356,7 @@ export function apiRoute<P, E extends StaffError>(
         ),
       ),
     )
-  }
+  })
 }
 
 /**
@@ -344,7 +369,7 @@ export function publicRoute<E extends StaffError>(
   name: string,
   program: (request: Request) => Program<Response, E>,
 ): (ctx: { request: Request }) => Promise<Response> {
-  return ({ request }) =>
+  return checksCaller(({ request }) =>
     serve(
       runtime(),
       name,
@@ -352,7 +377,8 @@ export function publicRoute<E extends StaffError>(
       forStrangers(name, program(request)).pipe(
         Effect.catch((error: StaffError) => Effect.succeed(failureResponse(error))),
       ),
-    )
+    ),
+  )
 }
 
 /** A request body larger than a route takes, by default (1 MB). */
@@ -539,7 +565,7 @@ const grantStanding = Effect.fn('boundary.grantStanding')(function* (grant: Gran
     return grant
   }
 
-  const user = yield* (yield* Users).crmUser(grant.userId)
+  const user = yield* (yield* Users).staffUser(grant.userId)
 
   if (!user) {
     return null
@@ -559,7 +585,7 @@ export function toolRoute<P, E extends StaffError>(
   name: string,
   program: (input: { request: Request; params: P }) => Program<Response, E>,
 ): (ctx: { request: Request; params: P }) => Promise<Response> {
-  return ({ request, params }) =>
+  return checksCaller(({ request, params }) =>
     serve(
       runtime(),
       name,
@@ -580,7 +606,8 @@ export function toolRoute<P, E extends StaffError>(
           ? withGrant(standing)(program({ request, params }))
           : program({ request, params })
       }).pipe(Effect.catch((error: StaffError) => Effect.succeed(failureResponse(error)))),
-    )
+    ),
+  )
 }
 
 /** Answers a route's typed failure as JSON: 401 when signed out, 500 otherwise. */
@@ -602,7 +629,7 @@ export function cronRoute<E extends StaffError>(
   options: { limit?: Duration.Input } = {},
 ): (ctx: { request: Request }) => Promise<Response> {
   const limit = options.limit ?? '50 seconds'
-  return ({ request }) =>
+  return checksCaller(({ request }) =>
     serve(
       runtime(),
       name,
@@ -629,5 +656,6 @@ export function cronRoute<E extends StaffError>(
             ),
         }),
       ),
-    )
+    ),
+  )
 }

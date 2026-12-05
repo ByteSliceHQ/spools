@@ -8,7 +8,7 @@ import { FilesError } from '../../src/server/runtime/errors'
 import { FileStore, type OpenedFile } from '../../src/server/runtime/files'
 import { installLiveServices, installStandIns } from '../../src/testing/run'
 
-// Files people uploaded, handed to a browser on the CRM's own origin: nothing
+// Files people uploaded, handed to a browser on the Spool's own origin: nothing
 // anyone uploads may run there with the session of whoever opens it.
 
 const body = (text: string) => {

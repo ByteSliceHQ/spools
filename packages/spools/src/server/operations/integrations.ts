@@ -1,18 +1,17 @@
 import { Effect } from 'effect'
 import { z } from 'zod'
 
+import { hasFeature } from '../features'
 import { connectionsOverview, disconnect, setupProblems } from '../integrations'
 import { mailboxStatus } from '../sync'
 import { nothing, staff } from './define'
 
 /**
- * The Integrations page. A teammate is sent their own connections and the ones
+ * A front end's integrations page. A teammate is sent their own connections and the ones
  * shared with the team, never another person's, and tokens are never returned.
  * Removing one is for whoever it belongs to: its teammate, or for a shared one
  * whoever may manage it. Each is defined once here (operations/define.ts) and
- * reached by the interface's server functions
- * (src/server/integrations.functions.ts), the HTTP API and the server's own
- * code alike.
+ * reached by the HTTP API and the server's own code alike.
  */
 
 /** What the teammate can connect, what they and the team have connected, and their mailboxes. */
@@ -24,7 +23,12 @@ export const listIntegrations = staff('integrations.list', {
   run: ({ user }) =>
     Effect.gen(function* () {
       const [overview, mailboxes, problems] = yield* Effect.all(
-        [connectionsOverview(user), mailboxStatus(user), setupProblems],
+        [
+          connectionsOverview(user),
+          // No mailbox is used without the mailbox module.
+          hasFeature('mailbox') ? mailboxStatus(user) : Effect.succeed([]),
+          setupProblems,
+        ],
         { concurrency: 'unbounded' },
       )
 
@@ -32,7 +36,7 @@ export const listIntegrations = staff('integrations.list', {
         /** Why accounts can't be connected on this deployment yet; empty when they can. */
         problems,
         ...overview,
-        /** Every mailbox the CRM uses for this teammate: the sign-in account and the connected ones. */
+        /** Every mailbox the Spool uses for this teammate: the sign-in account and the connected ones. */
         mailboxes,
       }
     }),

@@ -201,9 +201,7 @@
       "views": [
         {
           "id": "all",
-          "label": "All jobs",
-          "type": "table",
-          "columns": ["name"]
+          "label": "All jobs"
         }
       ]
     },
@@ -225,9 +223,7 @@
       "views": [
         {
           "id": "all",
-          "label": "All deals",
-          "type": "table",
-          "columns": ["name", "job"]
+          "label": "All deals"
         }
       ]
     }

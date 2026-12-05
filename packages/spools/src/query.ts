@@ -15,10 +15,10 @@ import type {
  * `useSuspenseQuery`, `queryClient.ensureQueryData` in a route's loader, or
  * `useMutation`:
  *
- *   const crm = createQueries(createClient<Crm>({ baseUrl: '/api/v1' }), { queryClient })
+ *   const spool = createQueries(createClient<SpoolObjects>({ baseUrl: '/api/v1' }), { queryClient })
  *
- *   const deals = useQuery(crm.records('deals').list({ q: 'renewal' }))
- *   const save = useMutation(crm.records('deals').update())
+ *   const deals = useQuery(spool.records('deals').list({ q: 'renewal' }))
+ *   const save = useMutation(spool.records('deals').update())
  *   save.mutate({ id, values: { stage: 'won' } })
  *
  * Nothing here imports TanStack Query or the server: it is made from the typed
@@ -75,7 +75,7 @@ export const createQueries = <C extends Objects = AnyObjects>(
   /**
    * Marks everything read from this Spool stale. A change to one record can
    * show in any list, count or related record, so all of it is read again, as
-   * the CRM's own pages do after a change.
+   * the Spool's own pages do after a change.
    */
   const changed = async (): Promise<void> => {
     await options.queryClient?.invalidateQueries({ queryKey: keys.all() })

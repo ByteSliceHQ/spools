@@ -6,7 +6,7 @@ import { disposeRuntime } from '../../src/server/runtime/app'
 import { Auth, type AuthAdapter, type AuthUser } from '../../src/server/runtime/auth'
 import { RateLimiter } from '../../src/server/runtime/rate-limit'
 import { Tokens } from '../../src/server/runtime/tokens'
-import { defineSpool, type Spool, spool } from '../../src/server/spool'
+import { restoreSpool, spool, type Spool } from '../../src/server/spool'
 import { createFakeStore } from '../../src/testing/fake-file-store'
 import { installStandIns } from '../../src/testing/run'
 import crm from '../fixtures/rules.config.json' with { type: 'json' }
@@ -124,7 +124,7 @@ export function doorWorld(): void {
 
     opened = await openFixtureStore(
       'door',
-      { crm, auth, files: flashdrive(), rateLimits: storeRateLimits() },
+      { config: crm, auth, files: flashdrive(), rateLimits: storeRateLimits() },
       { shared: true },
     )
 
@@ -140,7 +140,7 @@ export function doorWorld(): void {
       }
     }
 
-    defineSpool({ ...before, crm: before.config })
+    restoreSpool(before)
     await disposeRuntime()
     await opened?.close()
     opened = undefined

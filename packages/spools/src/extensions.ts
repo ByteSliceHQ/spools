@@ -16,5 +16,5 @@ export {
   type RunContext,
   type RunResult,
   type RunTargetHandler,
-} from './crm/extensions'
+} from './core/extensions'
 export * from './server/extension-api'

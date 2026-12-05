@@ -6,16 +6,14 @@ import { Invalid } from '../runtime/errors'
 import { open } from './define'
 
 /**
- * Unsubscribing, for people who aren't signed in: the page's button proves
- * who they are with the signed token in the link. (Mail clients' one-click
- * unsubscribe is unsubscribe-route.ts, kept apart so the page's browser code
- * never imports it.) Defined once here (operations/define.ts) and reached by
- * the interface's server functions (src/server/email.functions.ts), the HTTP
- * API and the server's own code alike.
+ * Unsubscribing, for people who aren't signed in: a front end's unsubscribe
+ * page sends the signed token from the link, which proves who they are. (Mail
+ * clients' one-click unsubscribe is src/api/unsubscribe.ts.) Defined once here (operations/define.ts) and reached by the HTTP API and the server's own code alike.
  */
 
-/** The Unsubscribe button on /unsubscribe. */
+/** What a front end's unsubscribe page calls. */
 export const unsubscribe = open('email.unsubscribe', {
+  feature: 'sequences',
   kind: 'write',
   summary: 'Stop sending email to the address a signed unsubscribe token names.',
   input: z.object({ token: z.string().max(1000) }),

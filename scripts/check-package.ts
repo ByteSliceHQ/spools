@@ -2,8 +2,8 @@
 /**
  * Does what someone starting a Spool does, with the packages as they would be
  * published: builds and packs them, looks inside, makes a new Spool from the
- * tarballs in a folder of its own, then checks its types, builds it, seeds it
- * and asks it for a page. It never publishes.
+ * tarballs in a folder of its own, then checks it, seeds it and asks its API.
+ * It never publishes.
  *
  *   bun run check:package            needs nothing but Bun
  *   bun run check:package --image    builds its Docker image too, and starts it
@@ -17,7 +17,7 @@ import { $ } from 'bun'
 
 const root = resolve(import.meta.dirname, '..')
 const temporaryRoot = await mkdtemp(join(tmpdir(), 'spools-package-'))
-const app = join(temporaryRoot, 'my-crm')
+const app = join(temporaryRoot, 'my-app')
 
 // Nothing from the environment this is run in: a new Spool has no keys.
 const env = {
@@ -64,23 +64,6 @@ function checkContents(
   console.log(`✓ ${name}: ${paths.length} files`)
 }
 
-/** What an agent might add: a page with a server function behind it. */
-function ownPage(handler: string) {
-  return `import { crmHandler } from '@swirls/spools/handlers'
-import { createFileRoute } from '@tanstack/react-router'
-import { createServerFn } from '@tanstack/react-start'
-
-const helloFn = createServerFn({ method: 'GET' }).handler(${handler})
-
-export const Route = createFileRoute('/_crm/hello')({
-  loader: () => helloFn(),
-  component: () => <p>{Route.useLoaderData().hello}</p>,
-})
-
-export const used = crmHandler
-`
-}
-
 let server: Bun.Subprocess | undefined
 
 try {
@@ -96,16 +79,15 @@ try {
       'extensions.js',
       'cli/main.js',
       'server/entry.js',
-      // What a Spool with no interface is made of.
       'headless.js',
       'client.js',
       'query.js',
       'react.js',
+      'state.js',
       'start-client.js',
       'api/http.js',
       'server/http.js',
       'adapters/auth/clerk/backend.js',
-      'crm/ui/theme.css',
       'package.json',
       'README.md',
       'LICENSE',
@@ -123,11 +105,11 @@ try {
       'template/package.json',
       'template/_gitignore',
       'template/src/spool.server.ts',
-      'template-headless/package.json',
-      'template-headless/src/server.ts',
+      'template/src/server.ts',
+      'template/examples/client.ts',
     ],
     forbidden: (path) =>
-      /(^|\/)\.env$|\.data\/|node_modules\/|routeTree\.gen\.ts\.|e2e\//.test(path),
+      /(^|\/)\.env$|\.data\/|node_modules\/|^template-headless\/|src\/routes\/|e2e\//.test(path),
   })
 
   step('Create')
@@ -145,34 +127,12 @@ try {
   await $`bun install`.cwd(app).env(env).quiet()
   await $`bunx spools init --name Scaffold --domain example.com --yes`.cwd(app).env(env).quiet()
 
-  step('Lint, with a page of its own')
-  const page = join(app, 'src/routes/_crm/hello.tsx')
-
-  await Bun.write(page, ownPage("async () => ({ hello: 'anyone' })"))
-  const unchecked = await $`bun run lint`.cwd(app).env(env).nothrow().quiet()
-
-  if (unchecked.exitCode === 0 || !unchecked.stdout.toString().includes('checks who is asking')) {
-    throw new Error(
-      `Lint let an unchecked server function through:\n${unchecked.stdout.toString()}`,
-    )
+  // No web framework is installed, so nothing it loads may ask for one.
+  for (const name of ['@tanstack/react-start', '@tanstack/react-router', 'vite', 'react-dom']) {
+    if (await Bun.file(join(app, 'node_modules', name, 'package.json')).exists()) {
+      throw new Error(`A new Spool installed ${name}`)
+    }
   }
-
-  await Bun.write(
-    page,
-    ownPage("crmHandler('hello', ({ user }) => ({ hello: `Hello ${user.email}` }))"),
-  )
-
-  await $`bun run lint`.cwd(app).env(env).quiet()
-
-  console.log(
-    '✓ refuses a server function that skips the session check, and accepts one that has it',
-  )
-
-  step('Generate, build, check types')
-  await $`bun run crm:gen --no-emit`.cwd(app).env(env).quiet()
-  // The build writes the route tree, which the new page is typed by.
-  await $`bun run build`.cwd(app).env(env).quiet()
-  await $`bun run check-types`.cwd(app).env(env)
 
   step('The check an agent is told to run')
   // Types, lint, config and tests, with nothing installed but what the Spool depends on.
@@ -201,7 +161,7 @@ try {
       throw new Error("The image started with nobody's keys")
     }
 
-    // Not a real Clerk instance: enough to start, and to send a signed-out visitor to sign in.
+    // Not a real Clerk instance: enough to start, and to refuse whoever is not signed in.
     const keys = [
       'DATABASE_URL=postgresql://postgres:postgres@127.0.0.1:5432/postgres',
       'CLERK_PUBLISHABLE_KEY=pk_test_ZXhhbXBsZS5jbGVyay5hY2NvdW50cy5kZXYk',
@@ -231,12 +191,12 @@ try {
         await Bun.sleep(500)
       }
 
-      const home = await ask('/')
-      const signIn = await ask('/sign-in')
+      const listing = await ask('/api/v1')
+      const records = await ask('/api/v1/records.list')
 
-      if (!healthy || home.status !== 307 || signIn.status !== 200) {
+      if (!healthy || listing.status !== 200 || records.status !== 401) {
         throw new Error(
-          `Expected / to redirect to /sign-in; got ${home.status}, and ${signIn.status} from /sign-in`,
+          `Expected the API to list its operations and refuse a stranger; got ${listing.status}, and ${records.status} from records.list`,
         )
       }
     } finally {
@@ -246,83 +206,10 @@ try {
 
   step('Seed and serve')
   await $`bun run db:seed`.cwd(app).env(env)
-  const port = 3900 + Math.floor(Math.random() * 90)
-
-  server = Bun.spawn(['bunx', '--bun', 'vite', 'dev', '--port', String(port)], {
-    cwd: app,
-    env,
-    stdout: 'ignore',
-    stderr: 'inherit',
-  })
-
-  async function get(path: string) {
-    for (let tries = 0; tries < 60; tries++) {
-      const response = await fetch(`http://localhost:${port}${path}`).catch(() => null)
-
-      if (response) {
-        return { status: response.status, body: await response.text(), headers: response.headers }
-      }
-
-      await Bun.sleep(500)
-    }
-
-    throw new Error('The dev server never answered')
-  }
-
-  for (const { path, holds } of [
-    { path: '/contacts', holds: 'Ada Lovelace' },
-    { path: '/deals', holds: 'Globex' },
-    { path: '/reports', holds: 'Reports' },
-    { path: '/hello', holds: 'Hello dev@example.com' },
-  ]) {
-    const { status, body, headers } = await get(path)
-
-    if (status !== 200 || !body.includes(holds)) {
-      throw new Error(`${path} answered ${status} without "${holds}"`)
-    }
-
-    // A page of the CRM may not be put in another site's frame (server/headers.ts).
-    if (headers.get('x-frame-options') !== 'SAMEORIGIN') {
-      throw new Error(`${path} answered without the headers every answer carries`)
-    }
-
-    console.log(`✓ ${path}`)
-  }
-
-  server.kill()
-  await server.exited
-
-  // ── A Spool with no interface, from the same packed packages ──────────────
-  step('Create a headless Spool')
-  const api = join(temporaryRoot, 'my-api')
-
-  await $`bun ${join(temporaryRoot, 'package/src/main.ts')} ${api} --headless --no-install --yes`
-    .cwd(temporaryRoot)
-    .env(env)
-
-  const apiManifestFile = Bun.file(join(api, 'package.json'))
-  const apiManifest = await apiManifestFile.json()
-  apiManifest.dependencies['@swirls/spools'] = `file:./${spools.tarball}`
-  await cp(join(temporaryRoot, spools.tarball), join(api, spools.tarball))
-  await Bun.write(apiManifestFile, JSON.stringify(apiManifest, null, 2))
-  await $`bun install`.cwd(api).env(env).quiet()
-
-  // No web framework is installed, so nothing it loads may ask for one. (React itself still
-  // arrives with the interface's own dependencies, which the package keeps until it is split.)
-  for (const name of ['@tanstack/react-start', '@tanstack/react-router', 'vite']) {
-    if (await Bun.file(join(api, 'node_modules', name, 'package.json')).exists()) {
-      throw new Error(`A headless Spool installed ${name}`)
-    }
-  }
-
-  step('Check the headless Spool')
-  await $`bun run check`.cwd(api).env(env).quiet()
-
-  step('Serve the headless Spool')
   const apiPort = 3900 + Math.floor(Math.random() * 90)
 
   server = Bun.spawn(['bun', 'src/server.ts'], {
-    cwd: api,
+    cwd: app,
     env: { ...env, PORT: String(apiPort) },
     stdout: 'ignore',
     stderr: 'inherit',
@@ -339,7 +226,7 @@ try {
       await Bun.sleep(500)
     }
 
-    throw new Error('The headless server never answered')
+    throw new Error('The server never answered')
   }
 
   for (const { path, status, holds } of [

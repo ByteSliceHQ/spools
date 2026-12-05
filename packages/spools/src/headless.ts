@@ -12,21 +12,23 @@ import { toolsHandlers } from './api/tools'
 import { unsubscribeHandlers } from './api/unsubscribe'
 import { uploadHandlers } from './api/upload'
 import { warmHandlers } from './api/warm'
+import type { Feature } from './core/features'
 import { bootSpool } from './server/entry'
+import { hasFeature } from './server/features'
 import { withSecurityHeaders } from './server/headers'
 import { fromThisSite, httpApi, type HttpApiOptions } from './server/http'
+import { madeByAdapter } from './server/runtime/boundary'
 
 /**
- * A whole Spool with no interface of its own and no web framework: the server
- * a front end of someone else's design talks to. One handler, for `Bun.serve`
- * or anything else that speaks `Request` and `Response`:
+ * A whole Spool as one handler, with no web framework: the server a front end
+ * talks to. For `Bun.serve` or anything else that speaks `Request` and
+ * `Response`:
  *
  *   // after src/spool.server.ts has defined the Spool
  *   const spools = headlessServer()
  *   Bun.serve({ port: 3000, fetch: (request) => spools.fetch(request) })
  *
- * It answers what a Spool on TanStack Start answers, at the same addresses,
- * except the pages:
+ * It answers:
  *
  *   /api/v1/*                    every operation (src/server/http.ts)
  *   /api/auth/*                  the auth adapter's own sign-in, when it has one
@@ -40,11 +42,22 @@ import { fromThisSite, httpApi, type HttpApiOptions } from './server/http'
  *   /healthz
  *
  * and starts what a Spool's server starts (the schedules, the start-up checks).
- * The pages those addresses once led back to (after sign-in, after connecting an
- * account, the unsubscribe page) are the front end's to draw.
+ * The pages those addresses lead back to (after sign-in, after connecting an
+ * account, the unsubscribe page) are the front end's to draw. An app inside a
+ * web framework mounts the same handlers in its own routes instead (src/api).
  */
 
-export type HeadlessOptions = HttpApiOptions
+export type HeadlessOptions = HttpApiOptions & {
+  /**
+   * Endpoints of the app's own or of its modules, by address: `:name` for a
+   * part that varies, which the handler gets in `params`.
+   *
+   *   routes: { '/api/approvals/:id': approvalHandlers }
+   *
+   * Looked at after the Spool's own addresses, which they can't take.
+   */
+  routes?: Readonly<Record<string, Handlers<Found>>>
+}
 
 type Found = Readonly<Record<string, string>>
 type Answer = (request: Request, found: Found) => Promise<Response>
@@ -59,7 +72,12 @@ type Handlers<P> = Partial<
  * for the rest, and the handlers that answer there (src/api), given their
  * params as they name them.
  */
-const route = <P>(pattern: string, handlers: Handlers<P>, params: (found: Found) => P) => {
+const route = <P>(
+  pattern: string,
+  handlers: Handlers<P>,
+  params: (found: Found) => P,
+  feature?: Feature,
+) => {
   const source = pattern
     .replace(/[.+?^${}()|[\]\\]/g, '\\$&')
     .replace(/:(\w+)/g, '(?<$1>[^/]+)')
@@ -80,7 +98,7 @@ const route = <P>(pattern: string, handlers: Handlers<P>, params: (found: Found)
         )
   }
 
-  return { address, answer }
+  return { address, answer, feature }
 }
 
 const none = () => ({})
@@ -94,7 +112,7 @@ const part = (found: Found, name: string) => {
   }
 }
 
-const routes = [
+const built = [
   route('/api/auth/*', authHandlers, none),
   route('/api/assistant', assistantHandlers, none),
   route('/api/assistant/:sessionId/stream', assistantStreamHandlers, (found) => ({
@@ -109,18 +127,19 @@ const routes = [
     provider: part(found, 'provider'),
   })),
   route('/api/swirls/tools/:tool', toolsHandlers, (found) => ({ tool: part(found, 'tool') })),
-  route('/api/webhooks/email', emailWebhookHandlers, none),
-  route('/api/cron/mail-sync', mailSyncHandlers, none),
-  route('/api/cron/sequences', sequencesHandlers, none),
-  route('/api/cron/marketing', marketingHandlers, none),
+  route('/api/webhooks/email', emailWebhookHandlers, none, 'sequences'),
+  route('/api/cron/mail-sync', mailSyncHandlers, none, 'mailbox'),
+  route('/api/cron/sequences', sequencesHandlers, none, 'sequences'),
+  route('/api/cron/marketing', marketingHandlers, none, 'marketing'),
   route('/api/cron/warm', warmHandlers, none),
-  route('/unsubscribe', unsubscribeHandlers, none),
+  route('/unsubscribe', unsubscribeHandlers, none, 'sequences'),
 ]
 
 /**
  * The addresses a signed-in browser's cookie alone opens for a change, besides
  * the HTTP API (which checks for itself): another site's page must not reach
- * them through someone's browser. On TanStack Start its CSRF middleware does this.
+ * them through someone's browser. Inside TanStack Start its CSRF middleware does this
+ * (src/start.ts).
  */
 const cookieOnly = (path: string) => path === '/api/assistant' || path.startsWith('/api/assistant/')
 
@@ -130,6 +149,27 @@ export function headlessServer(options: HeadlessOptions = {}) {
   const api = httpApi(options)
 
   bootSpool()
+
+  const unchecked = Object.entries(options.routes ?? {}).flatMap(([pattern, handlers]) =>
+    Object.entries(handlers)
+      .filter(([, handler]) => !madeByAdapter(handler))
+      .map(([method]) => `${method} ${pattern}`),
+  )
+
+  if (unchecked.length > 0) {
+    // Refused before the server takes a request: such a handler would answer anyone.
+    throw new Error(
+      `These routes have a handler that no route adapter made, so nothing checks who is calling: ${unchecked.join(', ')}. Wrap each in apiRoute, cronRoute or publicRoute from @swirls/spools/handlers (docs/extending.md#endpoints-of-your-own).`,
+    )
+  }
+
+  const routes = [
+    // A built-in feature's addresses are there only in a Spool that has the feature.
+    ...built.filter(({ feature }) => feature === undefined || hasFeature(feature)),
+    ...Object.entries(options.routes ?? {}).map(([pattern, handlers]) =>
+      route(pattern, handlers, (found) => found),
+    ),
+  ]
 
   const answer = (request: Request): Promise<Response> => {
     const path = new URL(request.url).pathname
