@@ -3,7 +3,7 @@ import type { Duration } from 'effect'
 import * as boundary from './runtime/boundary'
 import type { RouteInput } from './runtime/boundary'
 import { fromHook } from './runtime/errors'
-import type { CrmUser } from './users'
+import type { StaffUser } from './users'
 
 /**
  * For an app's own server functions and endpoints. Each of these checks who is
@@ -12,26 +12,27 @@ import type { CrmUser } from './users'
  * framework's own (runtime/boundary.ts), taking plain functions.
  *
  *   import { createServerFn } from '@tanstack/react-start'
- *   import { crmHandler } from '@swirls/spools/handlers'
+ *   import { staffHandler } from '@swirls/spools/handlers'
  *
  *   export const stockFn = createServerFn({ method: 'GET' })
  *     .validator(z.object({ sku: z.string() }))
- *     .handler(crmHandler('stock', async ({ data, user }) => lookUp(data.sku)))
+ *     .handler(staffHandler('stock', async ({ data, user }) => lookUp(data.sku)))
  *
- * The lint rules a new Spool comes with refuse a handler that goes without one.
+ * The lint rules a new Spool comes with refuse a handler that goes without one,
+ * and a server refuses to start with a route whose handler no adapter made.
  */
 
-export type { CrmUser, RouteInput }
+export type { StaffUser, RouteInput }
 
 /** A server function for signed-in teammates. */
-export const crmHandler = <I, A>(
+export const staffHandler = <I, A>(
   name: string,
-  answer: (input: { data: I; user: CrmUser }) => A | PromiseLike<A>,
+  answer: (input: { data: I; user: StaffUser }) => A | PromiseLike<A>,
   options?: { headers?: Record<string, string> },
 ) =>
-  boundary.crmHandler(
+  boundary.staffHandler(
     name,
-    (input: { data: I; user: CrmUser }) => fromHook(name, () => answer(input)),
+    (input: { data: I; user: StaffUser }) => fromHook(name, () => answer(input)),
     options,
   )
 

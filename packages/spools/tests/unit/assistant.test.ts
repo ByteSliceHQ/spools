@@ -1,10 +1,5 @@
 import { describe, expect, test } from 'bun:test'
 
-import { createElement } from 'react'
-import { renderToStaticMarkup } from 'react-dom/server'
-import Markdown from 'react-markdown'
-import remarkGfm from 'remark-gfm'
-
 import {
   groupByRecency,
   hasContent,
@@ -13,14 +8,12 @@ import {
   recordsFrom,
   SOURCES_MAX,
   stepsSummary,
-  suggestionsFor,
   TITLE_MAX,
   textOf,
   titleFrom,
   toolOf,
   toolStep,
-} from '../../src/crm/assistant'
-import { replyComponents } from '../../src/crm/ui/assistant'
+} from '../../src/core/assistant'
 
 const objects = {
   deals: { label: 'Deal', labelPlural: 'Deals', titleField: 'title' },
@@ -123,45 +116,36 @@ describe('matchChats', () => {
   })
 })
 
-describe('suggestionsFor', () => {
-  test("the app's own suggestions win", () => {
-    const own = [{ label: 'Open jobs', prompt: 'Which jobs are open?' }]
-    expect(suggestionsFor({ objects, assistant: { suggestions: own } })).toEqual(own)
-  })
-
-  test('without any, they are written from the first object', () => {
-    const made = suggestionsFor({ objects })
-    expect(made.length).toBeGreaterThanOrEqual(3)
-    expect(made[0]?.prompt).toContain('deals')
-  })
-})
-
 describe('toolStep', () => {
-  test('names each CRM tool in plain words, with the object it worked on', () => {
+  test('names each Spool tool in plain words, with the object it worked on', () => {
     expect(
       toolStep(
-        call('crm_search', { objectKey: 'deals', query: 'kitchen' }, { ok: true }),
+        call('spool_search', { objectKey: 'deals', query: 'kitchen' }, { ok: true }),
         objects,
         false,
       ),
     ).toEqual({ label: 'Searched deals for “kitchen”', status: 'done' })
 
     expect(
-      toolStep(call('crm_get', { objectKey: 'invoices', id: id(1) }, { ok: true }), objects, false)
-        .label,
+      toolStep(
+        call('spool_get', { objectKey: 'invoices', id: id(1) }, { ok: true }),
+        objects,
+        false,
+      ).label,
     ).toBe('Read an invoice')
 
-    expect(toolStep(call('crm_describe', {}, { ok: true }), objects, false).label).toBe(
-      'Checked how the CRM is set up',
+    expect(toolStep(call('spool_describe', {}, { ok: true }), objects, false).label).toBe(
+      'Checked how the Spool is set up',
     )
 
     expect(
-      toolStep(call('crm_add_note', { objectKey: 'contacts' }, { ok: true }), objects, false).label,
+      toolStep(call('spool_add_note', { objectKey: 'contacts' }, { ok: true }), objects, false)
+        .label,
     ).toBe('Added a note to a contact')
   })
 
   test('a call still under way is running while the reply arrives, and stopped once it has ended', () => {
-    const part = call('crm_update', { objectKey: 'deals' }, undefined, 'input-available')
+    const part = call('spool_update', { objectKey: 'deals' }, undefined, 'input-available')
     expect(toolStep(part, objects, true)).toEqual({ label: 'Updating a deal', status: 'running' })
     expect(toolStep(part, objects, false).status).toBe('stopped')
   })
@@ -169,7 +153,7 @@ describe('toolStep', () => {
   test("the tool API's { ok: false } is a failure, even inside what the workflow returned", () => {
     const step = toolStep(
       call(
-        'crm_update',
+        'spool_update',
         { objectKey: 'deals' },
         { status: 200, body: { ok: false, error: 'Record not found' } },
       ),
@@ -186,7 +170,7 @@ describe('toolStep', () => {
 
   test('an error from the stream is a failure with its text', () => {
     const part = {
-      ...call('crm_search', { objectKey: 'deals' }, undefined, 'output-error'),
+      ...call('spool_search', { objectKey: 'deals' }, undefined, 'output-error'),
       errorText: 'Timed out',
     }
 
@@ -199,10 +183,10 @@ describe('toolStep', () => {
 
   test('input sent as JSON text, an unknown object and an unknown tool are all still named', () => {
     expect(
-      toolStep(call('crm_search', '{"objectKey":"contacts"}', '{}'), objects, false).label,
+      toolStep(call('spool_search', '{"objectKey":"contacts"}', '{}'), objects, false).label,
     ).toBe('Searched contacts')
 
-    expect(toolStep(call('crm_search', { objectKey: 'nope' }, {}), objects, false).label).toBe(
+    expect(toolStep(call('spool_search', { objectKey: 'nope' }, {}), objects, false).label).toBe(
       'Searched records',
     )
 
@@ -210,7 +194,7 @@ describe('toolStep', () => {
       toolStep({ type: 'tool-web_lookup', state: 'output-available' }, objects, false).label,
     ).toBe('Used web lookup')
 
-    expect(toolOf({ type: 'tool-crm_get' })).toBe('get')
+    expect(toolOf({ type: 'tool-spool_get' })).toBe('get')
   })
 })
 
@@ -220,7 +204,7 @@ describe('stepsSummary', () => {
 
     expect(
       stepsSummary([
-        { label: 'Checked how the CRM is set up', status: 'done' },
+        { label: 'Checked how the Spool is set up', status: 'done' },
         { label: 'Could not update the deal', status: 'failed' },
       ]),
     ).toBe('Took 2 steps, 1 failed')
@@ -238,7 +222,7 @@ describe('recordsFrom', () => {
   test("finds the records a reply's tools returned, each once, with their titles", () => {
     const parts = [
       call(
-        'crm_search',
+        'spool_search',
         { objectKey: 'deals' },
         {
           ok: true,
@@ -249,7 +233,7 @@ describe('recordsFrom', () => {
         },
       ),
       call(
-        'crm_get',
+        'spool_get',
         { objectKey: 'deals', id: id(1) },
         { ok: true, data: { record: { id: id(1), title: 'Kitchen remodel' } } },
       ),
@@ -265,7 +249,7 @@ describe('recordsFrom', () => {
   test('a record only asked about by id still counts, without a title', () => {
     const parts = [
       call(
-        'crm_add_note',
+        'spool_add_note',
         { objectKey: 'contacts', id: id(4), body: 'hi' },
         { ok: true, data: { id: id(7), title: 'Note' } },
       ),
@@ -276,15 +260,15 @@ describe('recordsFrom', () => {
 
   test("failed calls, unknown objects, describe and ids that aren't ids give nothing", () => {
     const parts = [
-      call('crm_search', { objectKey: 'deals' }, { ok: false, error: 'bad filter' }),
-      call('crm_search', { objectKey: 'nope' }, { ok: true, data: [{ id: id(1), title: 'x' }] }),
-      call('crm_describe', {}, { ok: true, data: { deals: { id: id(3), title: 'y' } } }),
+      call('spool_search', { objectKey: 'deals' }, { ok: false, error: 'bad filter' }),
+      call('spool_search', { objectKey: 'nope' }, { ok: true, data: [{ id: id(1), title: 'x' }] }),
+      call('spool_describe', {}, { ok: true, data: { deals: { id: id(3), title: 'y' } } }),
       call(
-        'crm_search',
+        'spool_search',
         { objectKey: 'deals' },
         { ok: true, data: [{ id: '../admin', title: 'z' }] },
       ),
-      call('crm_search', { objectKey: 'deals' }, undefined, 'input-available'),
+      call('spool_search', { objectKey: 'deals' }, undefined, 'input-available'),
     ]
 
     expect(recordsFrom(parts, objects)).toEqual([])
@@ -294,7 +278,7 @@ describe('recordsFrom', () => {
     const data = Array.from({ length: 60 }, (_, n) => ({ id: id(n + 1), title: `Deal ${n}` }))
 
     expect(
-      recordsFrom([call('crm_search', { objectKey: 'deals' }, { ok: true, data })], objects),
+      recordsFrom([call('spool_search', { objectKey: 'deals' }, { ok: true, data })], objects),
     ).toHaveLength(SOURCES_MAX)
   })
 })
@@ -303,7 +287,7 @@ describe('message text', () => {
   test('copying a reply takes its words and leaves the tool calls out', () => {
     const parts = [
       { type: 'text', text: 'First.\n' },
-      call('crm_search', { objectKey: 'deals' }, { ok: true }),
+      call('spool_search', { objectKey: 'deals' }, { ok: true }),
       { type: 'text', text: 'Second.' },
     ]
 
@@ -312,45 +296,6 @@ describe('message text', () => {
 
   test('a message with only blank text has nothing to show; a tool call alone does', () => {
     expect(hasContent([{ type: 'text', text: '  ' }, { type: 'step-start' }])).toBe(false)
-    expect(hasContent([call('crm_search', {}, undefined, 'input-streaming')])).toBe(true)
-  })
-})
-
-describe("a reply's Markdown", () => {
-  const draw = (text: string) =>
-    renderToStaticMarkup(
-      createElement(
-        Markdown,
-        { remarkPlugins: [remarkGfm], components: replyComponents(() => {}) },
-        text,
-      ),
-    )
-
-  test('never draws an image, which a browser would fetch without being asked', () => {
-    const html = draw('Summary.\n\n![logo](https://evil.test/p?d=Acme%20%2440k)')
-
-    expect(html).not.toContain('<img')
-    expect(html).toContain('<a href="https://evil.test/p?d=Acme%20%2440k"')
-    expect(html).toContain('>logo</a>')
-  })
-
-  test('an image by reference is a link too', () => {
-    const html = draw('![][x]\n\n[x]: https://evil.test/a.png')
-
-    expect(html).not.toContain('<img')
-    expect(html).toContain('>image</a>')
-  })
-
-  test('raw HTML is shown as text', () => {
-    const html = draw('<img src="https://evil.test/a.png"> <script>alert(1)</script>')
-
-    expect(html).not.toContain('<img')
-    expect(html).not.toContain('<script')
-  })
-
-  test('a link out opens in a new tab without a referrer', () => {
-    expect(draw('[site](https://example.com)')).toContain(
-      '<a href="https://example.com" target="_blank" rel="noreferrer"',
-    )
+    expect(hasContent([call('spool_search', {}, undefined, 'input-streaming')])).toBe(true)
   })
 })

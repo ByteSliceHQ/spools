@@ -3,12 +3,12 @@ import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
 import { Effect } from 'effect'
 
 import * as api from '../../src/server/extension-api'
-import type { CrmRecord } from '../../src/server/records'
+import type { SpoolRecord } from '../../src/server/records'
 import * as records from '../../src/server/records'
 import { Invalid } from '../../src/server/runtime/errors'
 import { asSystem } from '../../src/server/scopes'
 import * as service from '../../src/server/service'
-import { crmConfig, objectTable } from '../../src/server/spool'
+import { spoolConfig, objectTable } from '../../src/server/spool'
 import { Store } from '../../src/server/store/store'
 import { failure, run } from '../../src/testing/run'
 import { useRulesSpool } from '../support/rules-spool'
@@ -21,19 +21,19 @@ const deleted: string[] = []
 
 useRulesSpool({
   hooks: {
-    beforeDelete: ({ objectKey, record }: { objectKey: string; record: CrmRecord }) => {
+    beforeDelete: ({ objectKey, record }: { objectKey: string; record: SpoolRecord }) => {
       if (objectKey === 'visits' && record['member'] === 'Keep me') {
         throw new Error('This visit is kept for the audit.')
       }
     },
-    afterDelete: ({ record }: { record: CrmRecord }) => {
+    afterDelete: ({ record }: { record: SpoolRecord }) => {
       deleted.push(record.id)
     },
   },
 })
 
 beforeAll(() => {
-  const visits = crmConfig().objects['visits']
+  const visits = spoolConfig().objects['visits']
 
   if (!visits) {
     throw new Error('the rules fixture has visits')
@@ -43,7 +43,7 @@ beforeAll(() => {
 })
 
 afterAll(() => {
-  const visits = crmConfig().objects['visits']
+  const visits = spoolConfig().objects['visits']
 
   if (visits) {
     delete visits.parentLock

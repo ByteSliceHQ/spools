@@ -1,8 +1,8 @@
 import { Effect } from 'effect'
 
-import type { CrmObject } from '../crm/config-schema'
-import type { CrmField } from '../crm/field-types'
-import { scopeKey } from '../crm/scopes'
+import type { SpoolObject } from '../core/config-schema'
+import type { SpoolField } from '../core/field-types'
+import { scopeKey } from '../core/scopes'
 import {
   type DeepHit,
   fold,
@@ -12,22 +12,28 @@ import {
   type QuickIndex,
   snippet,
   terms,
-} from '../crm/search'
+} from '../core/search'
 import { hiddenObjects, mustSee, outsideHidden, seen } from './object-access'
-import { type CrmRecord, matchingText, relatedField, searchableFields, valueText } from './records'
+import {
+  type SpoolRecord,
+  matchingText,
+  relatedField,
+  searchableFields,
+  valueText,
+} from './records'
 import { CurrentAccess } from './runtime/access'
 import { scopesOn } from './scopes'
-import { crmConfig, getObject, objectTable } from './spool'
+import { spoolConfig, getObject, objectTable } from './spool'
 import { and, contains, desc, gt, oneOf, search as searchText } from './store/query'
 import { Store } from './store/store'
 import { Activity, Note, SavedView, Task } from './store/tables'
 import { recordTitles } from './workspace'
 
 /**
- * Search across the whole CRM. Two halves:
+ * Search across the whole Spool. Two halves:
  *
  * - `quickIndex`: every record's title and searchable fields, sent to the
- *   browser once so it can match as each key is pressed (src/crm/search.ts).
+ *   browser once so it can match as each key is pressed (src/core/search.ts).
  * - `deepSearch`: what the browser can't do from that: fields it isn't given,
  *   and the text of notes, emails, calls, meetings and tasks.
  */
@@ -39,27 +45,26 @@ import { recordTitles } from './workspace'
  * ones never are, and nor is long text, which would make the index as large as
  * the notes people write; the server searches both.
  */
-const indexedFields = (obj: CrmObject): string[] =>
+const indexedFields = (obj: SpoolObject): string[] =>
   searchableFields(obj).filter((k) => {
     const field = obj.fields[k]
     return k !== obj.titleField && !field?.encrypted && field?.type !== 'longtext'
   })
 
 /** A field short enough to show on a result's second line. */
-const isShort = (f: CrmField | undefined) =>
+const isShort = (f: SpoolField | undefined) =>
   f && !f.encrypted && (f.type === 'select' || f.type === 'relation' || f.type === 'text')
 
 /**
  * The fields that make up a record's second line in results, which tells two
- * records of the same name apart: the first few short columns of its table view.
+ * records of the same name apart: its first two short fields.
  */
-function summaryFields(obj: CrmObject): string[] {
-  const view = obj.views.find((v) => v.type === 'table') ?? obj.views[0]
-  const shown = view?.type === 'table' ? view.columns : (view?.cardFields ?? [])
-  return shown.filter((k) => k !== obj.titleField && isShort(obj.fields[k])).slice(0, 2)
-}
+const summaryFields = (obj: SpoolObject): string[] =>
+  Object.keys(obj.fields)
+    .filter((k) => k !== obj.titleField && isShort(obj.fields[k]))
+    .slice(0, 2)
 
-function summaryOf(obj: CrmObject, row: CrmRecord, fields: string[]): string {
+function summaryOf(obj: SpoolObject, row: SpoolRecord, fields: string[]): string {
   const parts = fields.map((key) => {
     const field = obj.fields[key]
     const value = row[key]
@@ -144,7 +149,7 @@ export const quickIndex = Effect.fn('search.quickIndex')(function* (since?: Date
   const at = new Date(Date.now() - 2000).toISOString()
   // Objects kept from whoever asks are not in their index, nor are notes on their records.
   const visible = yield* seen
-  const keys = Object.keys(crmConfig().objects).filter(visible)
+  const keys = Object.keys(spoolConfig().objects).filter(visible)
   const outside = yield* outsideHidden()
   const store = yield* Store
 
@@ -178,7 +183,7 @@ export const quickIndex = Effect.fn('search.quickIndex')(function* (since?: Date
     views: saved
       .filter(
         (v) =>
-          Object.hasOwn(crmConfig().objects, v.objectKey) &&
+          Object.hasOwn(spoolConfig().objects, v.objectKey) &&
           visible(v.objectKey) &&
           mine(v.settings, v.createdBy),
       )
@@ -284,7 +289,7 @@ export const deepSearch = Effect.fn('search.deepSearch')(function* (q: string) {
   const [recordGroups, found, contacts, todo] = yield* Effect.all(
     [
       Effect.forEach(
-        Object.keys(crmConfig().objects).filter(visible),
+        Object.keys(spoolConfig().objects).filter(visible),
         (key) => searchRecords(key, search),
         {
           concurrency: 'unbounded',

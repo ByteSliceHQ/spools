@@ -20,7 +20,7 @@ import {
 import { Auth } from '../../src/server/runtime/auth'
 import { Vault } from '../../src/server/runtime/vault'
 import { Integration } from '../../src/server/store/tables'
-import type { CrmUser } from '../../src/server/users'
+import type { StaffUser } from '../../src/server/users'
 import { bodyText, db, installLiveServices, installStandIns, run } from '../../src/testing/run'
 
 /**
@@ -57,10 +57,10 @@ import { bodyText, db, installLiveServices, installStandIns, run } from '../../s
  */
 
 const tag = `shr${Date.now()}`
-const ada: CrmUser = { id: `ada_${tag}`, email: 'ada@example.com', name: 'Ada' }
-const bob: CrmUser = { id: `bob_${tag}`, email: 'bob@example.com', name: 'Bob' }
-// Signs in, but is not on the access list (crm.config.json lets example.com in).
-const mallory: CrmUser = { id: `mal_${tag}`, email: 'mallory@elsewhere.test', name: 'Mallory' }
+const ada: StaffUser = { id: `ada_${tag}`, email: 'ada@example.com', name: 'Ada' }
+const bob: StaffUser = { id: `bob_${tag}`, email: 'bob@example.com', name: 'Bob' }
+// Signs in, but is not on the access list (spool.config.json lets example.com in).
+const mallory: StaffUser = { id: `mal_${tag}`, email: 'mallory@elsewhere.test', name: 'Mallory' }
 
 const SECRET = 's'.repeat(40)
 const saved = extensions.integrations
@@ -152,9 +152,9 @@ const vault = Vault.layerTest({
   decrypt: async (ciphertext) => Buffer.from(JSON.parse(ciphertext).c, 'base64').toString(),
 })
 
-const person = (u: CrmUser) => ({ id: u.id, name: u.name, email: u.email, accounts: [] })
+const person = (u: StaffUser) => ({ id: u.id, name: u.name, email: u.email, accounts: [] })
 
-const standIns = (directory: CrmUser[]) =>
+const standIns = (directory: StaffUser[]) =>
   installStandIns({
     vault,
     auth: Auth.layerTest(directory.map(person)),
@@ -196,7 +196,7 @@ const standIns = (directory: CrmUser[]) =>
   })
 
 beforeAll(async () => {
-  process.env['APP_URL'] = 'https://crm.example.com'
+  process.env['APP_URL'] = 'https://api.example.com'
   process.env['APP_SECRET'] = SECRET
   process.env['LEDGER_CLIENT_ID'] = 'ledger-client'
   process.env['LEDGER_CLIENT_SECRET'] = 'ledger-secret'
@@ -223,7 +223,7 @@ afterAll(async () => {
 
 type Flow = { group?: string; company?: string }
 
-const start = async (who: CrmUser | string, provider: string, flow: Flow = {}) => {
+const start = async (who: StaffUser | string, provider: string, flow: Flow = {}) => {
   const { url, cookie } = await run(
     createAuthRequest(
       provider,
@@ -237,7 +237,7 @@ const start = async (who: CrmUser | string, provider: string, flow: Flow = {}) =
 }
 
 const finish = (
-  who: CrmUser | string,
+  who: StaffUser | string,
   provider: string,
   flow: Flow,
   started: { state: string | null; cookie: string },
@@ -257,7 +257,7 @@ const finish = (
     ),
   )
 
-const connect = async (who: CrmUser | string, provider: string, flow: Flow = {}) =>
+const connect = async (who: StaffUser | string, provider: string, flow: Flow = {}) =>
   finish(who, provider, flow, await start(who, provider, flow))
 
 const rows = (provider: string) => db.find(Integration, { where: { provider } })
@@ -329,7 +329,7 @@ describe('a connection for the team', () => {
   test('a handler run with nobody signed in is refused, not trusted; trusted code names nobody at all', async () => {
     const [found] = await api.findConnections({ provider: ledger, shared: 'team' })
     // `ctx.actor` is null when an automation or a script ran the handler.
-    const actor: CrmUser | null = null
+    const actor: StaffUser | null = null
     await refused(api.getAccessToken(found!.id, { as: actor }))
     expect(await api.findConnections({ provider: ledger, usableBy: actor })).toEqual([])
     await refused(run(getAccessToken(found!.id, undefined, null)))
@@ -662,7 +662,7 @@ describe('sealed tokens', () => {
   })
 })
 
-describe('what the Integrations page is sent', () => {
+describe('what a front end’s integrations page is sent', () => {
   test("the team's connections, for everyone: account, group, who and when, and whether they may manage", async () => {
     const forBob = await run(connectionsOverview(bob))
     const team = forBob.shared.find((c) => c.provider === ledger)
@@ -757,7 +757,7 @@ describe('what the Integrations page is sent', () => {
 
 describe('connections made before a provider was shared', () => {
   /** A row as it was stored before rows said whose they are: its connector's id, and tokens sealed for that. */
-  const before = async (provider: string, who: CrmUser, account: string) => {
+  const before = async (provider: string, who: StaffUser, account: string) => {
     const row = { userId: who.id, provider, account }
 
     const credentials = await run(

@@ -2,14 +2,14 @@ import { describe, expect, test } from 'bun:test'
 
 import { Effect } from 'effect'
 
-import { toPublicConfig } from '../../src/crm/config'
-import { mapCsv, parseCsv, relationCells } from '../../src/crm/csv'
-import type { Hooks } from '../../src/crm/extensions'
+import { toPublicConfig } from '../../src/core/config'
+import { mapCsv, parseCsv, relationCells } from '../../src/core/csv'
+import type { Hooks } from '../../src/core/extensions'
 import * as records from '../../src/server/records'
 import { Invalid } from '../../src/server/runtime/errors'
 import { deepSearch, quickIndex, suggestValues } from '../../src/server/search'
 import * as service from '../../src/server/service'
-import { crmConfig } from '../../src/server/spool'
+import { spoolConfig } from '../../src/server/spool'
 import { linkSide, objectTables } from '../../src/server/store/objects'
 import { Store } from '../../src/server/store/store'
 import { runTool } from '../../src/server/tools'
@@ -311,7 +311,7 @@ describe('lists, filters and search', () => {
       await named('people', 'Paged Bea'),
     ]
 
-    const side = linkSide(crmConfig(), 'tags', 'people')
+    const side = linkSide(spoolConfig(), 'tags', 'people')
 
     if (!side) {
       throw new Error('The fixture has no tags.people')
@@ -554,7 +554,7 @@ describe('CSV', () => {
     expect(cell(2, 'tags')).toBe('')
 
     // Back in under other names: what the import dialog does with the file.
-    const people = toPublicConfig(crmConfig()).objects['people']!
+    const people = toPublicConfig(spoolConfig()).objects['people']!
 
     const renamed = table.map((row, i) =>
       i === 0 ? row : row.map((c) => c.replace('Csv C', 'Csv2 C')),
@@ -592,7 +592,7 @@ describe('CSV', () => {
     expect(person['tagsCount']).toBe(130)
 
     const table = parseCsv(await run(exportCsv('people', { q: 'Trip Tess' })))
-    const people = toPublicConfig(crmConfig()).objects['people']
+    const people = toPublicConfig(spoolConfig()).objects['people']
 
     if (!people) {
       throw new Error('The fixture has no people')
@@ -953,8 +953,8 @@ describe('two changes at once', () => {
   })
 
   test('a record with thousands of links deleted while links of it are emptied from their other ends: all of it happens', async () => {
-    const mentors = linkSide(crmConfig(), 'people', 'mentors')
-    const people = objectTables(crmConfig())['people']
+    const mentors = linkSide(spoolConfig(), 'people', 'mentors')
+    const people = objectTables(spoolConfig())['people']
 
     if (!mentors || !people) {
       throw new Error('The fixture has no people.mentors')

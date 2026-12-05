@@ -1,10 +1,11 @@
 import { Effect, Predicate as Is } from 'effect'
 
-import { EVERY_SCOPE, sharedObjectKeys } from '../crm/scopes'
+import { EVERY_SCOPE, sharedObjectKeys } from '../core/scopes'
+import { hasFeature } from './features'
 import * as config from './runtime/config'
 import type { DatabaseError, ScopeRefused, Timeout } from './runtime/errors'
 import { asSystem } from './scopes'
-import { crmConfig, objectTable } from './spool'
+import { spoolConfig, objectTable } from './spool'
 import { and, asc, eq, gt, isNull, neq, notNull, oneOf, or, type Predicate } from './store/query'
 import { Store } from './store/store'
 import {
@@ -22,7 +23,7 @@ import {
  * favourites, folder, uploads and sequence runs) their record's scope,
  * wherever the copy a row carries is not what its record holds now:
  *
- * - rows with no scope, written before `scopes` was added to crm.config.json.
+ * - rows with no scope, written before `scopes` was added to spool.config.json.
  *   Until this has run they are only there for a role that reaches every scope;
  * - rows stamped "*" (everyone's) on a record of an object that has since been
  *   named in `scopes.objects`. The guard no longer takes that stamp at its word
@@ -91,7 +92,7 @@ const staleStar = (scoped: readonly string[]) =>
  * of these (campaigns.ts), not sent as the system.
  */
 export const withoutStandingScope = (): Predicate =>
-  or(isNull('scope'), staleStar(Object.keys(crmConfig().scopes?.objects ?? {})))
+  or(isNull('scope'), staleStar(Object.keys(spoolConfig().scopes?.objects ?? {})))
 
 /** Rows that carry a scope on a record of an object that is shared now. */
 const staleScope = (shared: readonly string[]) =>
@@ -119,10 +120,10 @@ export type Backfilled = { table: string; stamped: number; left: number }
 /** The hanging tables, each read and written through the store as itself. */
 const sources = Effect.fn('scopes.backfill.sources')(function* () {
   const store = yield* Store
-  const crm = crmConfig()
-  const shared = sharedObjectKeys(crm)
-  const scoped = Object.keys(crm.scopes?.objects ?? {})
-  const known = Object.keys(crm.objects)
+  const cfg = spoolConfig()
+  const shared = sharedObjectKeys(cfg)
+  const scoped = Object.keys(cfg.scopes?.objects ?? {})
+  const known = Object.keys(cfg.objects)
   const page = (after: string) => everyRow(after, known)
 
   // Rows this would change, or would if their record had a scope: on a record of an object the config has.
@@ -139,6 +140,14 @@ const sources = Effect.fn('scopes.backfill.sources')(function* () {
     filter: and(notNull('scope'), neq('scope', EVERY_SCOPE), onRecord, oneOf('objectKey', scoped)),
     order: [asc('id')],
     limit: SAMPLE,
+  }
+
+  const runs: Source = {
+    name: SequenceRun.name,
+    page: (after) => store.find(SequenceRun, page(after)),
+    stamp: (filter, scope) => store.update(SequenceRun, { filter }, { scope }),
+    waiting: store.first(SequenceRun, first),
+    sample: store.find(SequenceRun, some),
   }
 
   const all: Source[] = [
@@ -184,13 +193,8 @@ const sources = Effect.fn('scopes.backfill.sources')(function* () {
       waiting: store.first(FileUpload, first),
       sample: store.find(FileUpload, some),
     },
-    {
-      name: SequenceRun.name,
-      page: (after) => store.find(SequenceRun, page(after)),
-      stamp: (filter, scope) => store.update(SequenceRun, { filter }, { scope }),
-      waiting: store.first(SequenceRun, first),
-      sample: store.find(SequenceRun, some),
-    },
+    // A sequence's runs are there only in a Spool with email sequences.
+    ...(hasFeature('sequences') ? [runs] : []),
   ]
 
   return { all, scoped }
@@ -209,7 +213,7 @@ const scopesOf = Effect.fn('scopes.backfill.scopesOf')(function* (
   const store = yield* Store
   const found = new Map<string, string | null>()
 
-  if (!Object.hasOwn(crmConfig().objects, objectKey)) {
+  if (!Object.hasOwn(spoolConfig().objects, objectKey)) {
     return found
   }
 
@@ -257,7 +261,7 @@ export type Waiting = { unsettled: string[]; astray: string[] }
 export const scopesWaiting = Effect.fn('scopes.waiting')(function* () {
   const waiting: Waiting = { unsettled: [], astray: [] }
 
-  if (!crmConfig().scopes) {
+  if (!spoolConfig().scopes) {
     return waiting
   }
 
@@ -314,7 +318,7 @@ export const waitingNotices = (waiting: {
  * every change to `scopes.objects` without being told.
  */
 export const reportScopesWaiting = Effect.fn('scopes.reportWaiting')(function* () {
-  if (!crmConfig().scopes || (yield* config.serverless)) {
+  if (!spoolConfig().scopes || (yield* config.serverless)) {
     return
   }
 
@@ -346,7 +350,7 @@ export const backfillScopes = Effect.fn('scopes.backfill')(function* () {
   const store = yield* Store
   const results: Backfilled[] = []
 
-  if (!crmConfig().scopes) {
+  if (!spoolConfig().scopes) {
     return results
   }
 

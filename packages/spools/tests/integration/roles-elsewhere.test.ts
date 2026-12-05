@@ -7,7 +7,7 @@ import { Roles } from '../../src/server/roles'
 import * as workspace from '../../src/server/workspace'
 import { as, installWorld, people, scopedWorld } from './scopes-world'
 
-// Roles kept somewhere other than the CRM (the sign-in provider, the app's own
+// Roles kept somewhere other than the Spool (the sign-in provider, the app's own
 // code): a stand-in source says who holds what, as Clerk's would.
 
 const { nora, hana } = people
@@ -30,7 +30,7 @@ scopedWorld({
 })
 
 test('a person holds what the source says, of the roles the config has', async () => {
-  // "pilot" is not a role of this CRM: it counts for nothing.
+  // "pilot" is not a role of this Spool: it counts for nothing.
   expect(await as('nora', roles.rolesOf(nora))).toEqual(['designer'])
 
   expect(await as('hana', roles.roleSession(hana), null)).toEqual({
@@ -46,7 +46,7 @@ test('their Home follows those roles, wherever they came from', async () => {
   expect(summary?.whose).toBe('team')
 })
 
-test('the Team page shows them and sets nothing: they are changed where they are kept', async () => {
+test('a front end’s team page shows them and sets nothing: they are changed where they are kept', async () => {
   const team = await as('hana', roles.listTeam(hana, [nora, hana]), null)
 
   expect([team.managedIn, team.writable]).toEqual(['Clerk', false])
@@ -65,7 +65,7 @@ test('the Team page shows them and sets nothing: they are changed where they are
   expect(refused.message).toBe('Roles are set in Clerk, not on this page')
 })
 
-test('a source that takes changes is written from the Team page, onto the account of someone who has one', async () => {
+test('a source that takes changes is written from a front end’s team page, onto the account of someone who has one', async () => {
   const written: [string, readonly string[], string][] = []
 
   await installWorld({

@@ -111,8 +111,8 @@ const failed = (cause: unknown): FilesError => {
 
   const message =
     code === 'ENOSPC' || code === 'EDQUOT'
-      ? 'The file store is full. Ask whoever runs the CRM to make room.'
-      : 'The file store could not use its disk. Ask whoever runs the CRM to check the folder files are kept in.'
+      ? 'The file store is full. Ask whoever runs the Spool to make room.'
+      : 'The file store could not use its disk. Ask whoever runs the Spool to check the folder files are kept in.'
 
   return new FilesError({ message, code })
 }

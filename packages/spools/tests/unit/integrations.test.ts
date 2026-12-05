@@ -23,7 +23,7 @@ import { Vault, VaultError } from '../../src/server/runtime/vault'
 import { testRuntime } from '../../src/testing/run'
 
 const vars = {
-  APP_URL: 'https://crm.example.com/',
+  APP_URL: 'https://api.example.com/',
   APP_SECRET: 's'.repeat(40),
   GOOGLE_CLIENT_ID: 'google-client',
   GOOGLE_CLIENT_SECRET: 'google-secret',
@@ -55,7 +55,19 @@ const withCipher = testRuntime(
 
 const withoutCipher = testRuntime(appLayer({ auth: Auth.layerTest([]) }))
 const run = <A, E>(program: Effect.Effect<A, E, AppServices>) => withCipher.runPromise(program)
-const bare = <A, E>(program: Effect.Effect<A, E, AppServices>) => withoutCipher.runPromise(program)
+
+/** As a production server with no CipherStash credentials: anywhere else the vault's stand-in seals. */
+const bare = async <A, E>(program: Effect.Effect<A, E, AppServices>) => {
+  const saved = process.env['NODE_ENV']
+  process.env['NODE_ENV'] = 'production'
+
+  try {
+    return await withoutCipher.runPromise(program)
+  } finally {
+    process.env['NODE_ENV'] = saved
+  }
+}
+
 const env = () => process.env
 
 beforeAll(() => {
@@ -100,7 +112,7 @@ describe('vault', () => {
     })
   })
 
-  test("refuses to store anything when encryption isn't configured: no plaintext fallback", async () => {
+  test("a production server refuses to store anything when CipherStash isn't set up: no plaintext fallback", async () => {
     expect(cipherStashConfigured(process.env)).toBe(false)
 
     await expect(
@@ -108,7 +120,7 @@ describe('vault', () => {
     ).rejects.toBeInstanceOf(VaultError)
 
     await expect(bare(Vault.use((v) => v.open('{}', 'row', z.unknown())))).rejects.toThrow(
-      "Encryption isn't set up",
+      'CipherStash is not set up',
     )
 
     expect(await bare(setupProblems)).toContain(
@@ -132,11 +144,11 @@ describe('provider setup', () => {
 
   test('the redirect URI comes from APP_URL without a doubled slash', () => {
     expect(redirectUri('google', env())).toBe(
-      'https://crm.example.com/api/integrations/google/callback',
+      'https://api.example.com/api/integrations/google/callback',
     )
 
     expect(redirectUri('microsoft', env())).toBe(
-      'https://crm.example.com/api/integrations/microsoft/callback',
+      'https://api.example.com/api/integrations/microsoft/callback',
     )
   })
 
@@ -213,7 +225,7 @@ describe('providers the app adds', () => {
       ).toBe(true)
 
       expect(redirectUri('books', env())).toBe(
-        'https://crm.example.com/api/integrations/books/callback',
+        'https://api.example.com/api/integrations/books/callback',
       )
 
       expect(validateIntegrations()).toEqual([])
@@ -237,7 +249,7 @@ describe('starting a connection', () => {
     expect(u.searchParams.get('client_id')).toBe('google-client')
 
     expect(u.searchParams.get('redirect_uri')).toBe(
-      'https://crm.example.com/api/integrations/google/callback',
+      'https://api.example.com/api/integrations/google/callback',
     )
 
     expect(u.searchParams.get('response_type')).toBe('code')
@@ -271,7 +283,7 @@ describe('starting a connection', () => {
 
     try {
       await expect(run(createAuthRequest('google', 'user_1'))).rejects.toThrow(
-        "Google isn't set up on this CRM yet",
+        "Google isn't set up on this Spool yet",
       )
     } finally {
       process.env['GOOGLE_CLIENT_ID'] = id

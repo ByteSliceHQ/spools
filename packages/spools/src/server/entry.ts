@@ -4,6 +4,7 @@ import { z } from 'zod'
 import { validateRunTargets } from './actions'
 import { startSequences } from './campaigns'
 import { logEnvironment } from './env'
+import { hasFeature } from './features'
 import { withSecurityHeaders } from './headers'
 import { validateIntegrations } from './integrations'
 import { startMarketing } from './marketing'
@@ -31,42 +32,7 @@ const abort = z.object({ name: z.literal('AbortError') })
  * and prod), after src/spool.server.ts has defined the Spool.
  */
 export function serveSpool(start: Handler): Handler {
-  logEnvironment()
-
-  // Fail loudly if the config references a workflow kind, campaign or handler that doesn't exist.
-  const problems = validateRunTargets()
-
-  if (problems.length > 0) {
-    const message = `crm.config.json has unresolved run targets:\n  ${problems.join('\n  ')}`
-
-    if (process.env['NODE_ENV'] === 'production') {
-      throw new Error(message)
-    }
-
-    console.error(`[config] ${message}`)
-  }
-
-  for (const problem of validateMarketing()) {
-    console.warn(`[marketing] ${problem}`)
-  }
-
-  for (const problem of validateIntegrations()) {
-    console.warn(`[integrations] ${problem}; it is not offered`)
-  }
-
-  // Send sequence emails as they fall due (on a serverless host a cron job does this instead).
-  schedule('sequence', runtime().runPromise(startSequences()))
-  // Read teammates' mailboxes and calendars on a schedule (a no-op until an account grants access).
-  schedule('mailbox sync', runtime().runPromise(startSync()))
-  // Publish scheduled posts as they fall due (a no-op without `marketing.channels` in the config).
-  schedule('marketing', runtime().runPromise(startMarketing()))
-
-  // Say when rows are waiting for `spools scopes backfill` (nothing to ask without `scopes`).
-  void runtime()
-    .runPromise(Effect.andThen(reportUnlisted(), reportScopesWaiting()))
-    .catch((cause: unknown) => {
-      console.error('[server] The record scopes check did not run', cause)
-    })
+  bootSpool()
 
   return {
     async fetch(request) {
@@ -83,4 +49,59 @@ export function serveSpool(start: Handler): Handler {
       }
     },
   }
+}
+
+/**
+ * What a Spool does once as its server starts, whatever serves its requests:
+ * reports the environment, checks the config's run targets, and starts the
+ * schedules. `serveSpool` calls it on TanStack Start, `headlessServer`
+ * (src/headless.ts) with no web framework.
+ */
+export function bootSpool(): void {
+  logEnvironment()
+
+  // Fail loudly if the config references a workflow kind, campaign or handler that doesn't exist.
+  const problems = validateRunTargets()
+
+  if (problems.length > 0) {
+    const message = `spool.config.json has unresolved run targets:\n  ${problems.join('\n  ')}`
+
+    if (process.env['NODE_ENV'] === 'production') {
+      throw new Error(message)
+    }
+
+    console.error(`[config] ${message}`)
+  }
+
+  if (hasFeature('marketing')) {
+    for (const problem of validateMarketing()) {
+      console.warn(`[marketing] ${problem}`)
+    }
+  }
+
+  for (const problem of validateIntegrations()) {
+    console.warn(`[integrations] ${problem}; it is not offered`)
+  }
+
+  // Send sequence emails as they fall due (on a serverless host a cron job does this instead).
+  if (hasFeature('sequences')) {
+    schedule('sequence', runtime().runPromise(startSequences()))
+  }
+
+  // Read teammates' mailboxes and calendars on a schedule (a no-op until an account grants access).
+  if (hasFeature('mailbox')) {
+    schedule('mailbox sync', runtime().runPromise(startSync()))
+  }
+
+  // Publish scheduled posts as they fall due (a no-op without `marketing.channels` in the config).
+  if (hasFeature('marketing')) {
+    schedule('marketing', runtime().runPromise(startMarketing()))
+  }
+
+  // Say when rows are waiting for `spools scopes backfill` (nothing to ask without `scopes`).
+  void runtime()
+    .runPromise(Effect.andThen(reportUnlisted(), reportScopesWaiting()))
+    .catch((cause: unknown) => {
+      console.error('[server] The record scopes check did not run', cause)
+    })
 }

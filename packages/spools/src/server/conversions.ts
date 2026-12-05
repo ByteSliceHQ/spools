@@ -1,16 +1,16 @@
 import { Effect } from 'effect'
 import { z } from 'zod'
 
-import { columnOf, convertedValues } from '../crm/conversions'
-import type { RunContext, RunResult } from '../crm/extensions'
+import { columnOf, convertedValues } from '../core/conversions'
+import type { RunContext, RunResult } from '../core/extensions'
 import { addActivity, getRecord, valueText } from './records'
 import { Invalid } from './runtime/errors'
 import * as service from './service'
-import { crmConfig, getObject } from './spool'
+import { spoolConfig, getObject } from './spool'
 
 /**
  * `"run": "convert:<key>"`: makes the record a conversion describes
- * (`conversions` in crm.config.json, src/crm/conversions.ts) from the one the
+ * (`conversions` in spool.config.json, src/core/conversions.ts) from the one the
  * action or automation ran for. The new record is made as any other is, by
  * whoever ran it: role access, record scopes, required fields, hooks and
  * automations all apply to it.
@@ -19,7 +19,7 @@ import { crmConfig, getObject } from './spool'
 const recordId = z.string().min(1)
 
 export const convert = Effect.fn('conversions.convert')(function* (name: string, ctx: RunContext) {
-  const conversions = crmConfig().conversions
+  const conversions = spoolConfig().conversions
   const conversion = Object.hasOwn(conversions, name) ? conversions[name] : undefined
 
   if (!conversion) {
@@ -48,7 +48,7 @@ export const convert = Effect.fn('conversions.convert')(function* (name: string,
     } satisfies RunResult
   }
 
-  const values = convertedValues(crmConfig().objects, conversion, source, {
+  const values = convertedValues(spoolConfig().objects, conversion, source, {
     today: new Date().toISOString().slice(0, 10),
     me: ctx.actor?.id ?? null,
   })

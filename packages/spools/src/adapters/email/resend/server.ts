@@ -39,10 +39,10 @@ class Refused {
 
 const KINDS = { 'email.bounced': 'bounced', 'email.complained': 'complained' } as const
 
-/** Whether an event type is one the CRM acts on (an own key, so `toString` and the like are not). */
+/** Whether an event type is one the Spool acts on (an own key, so `toString` and the like are not). */
 const isKind = (type: string): type is keyof typeof KINDS => Object.hasOwn(KINDS, type)
 
-/** Which addresses a Resend event is about, when it is one the CRM acts on. Exported for tests. */
+/** Which addresses a Resend event is about, when it is one the Spool acts on. Exported for tests. */
 export function deliveryOf(event: WebhookEvent): Delivery {
   const kind = isKind(event.type) ? KINDS[event.type] : undefined
 
@@ -130,7 +130,7 @@ export const resend = (): EmailAdapter => ({
           }),
         catch: () => new EmailError({ message: 'The webhook signature did not check out' }),
       }).pipe(
-        // A signed event in a shape this code doesn't know is about nothing the CRM acts on.
+        // A signed event in a shape this code doesn't know is about nothing the Spool acts on.
         Effect.map((event) =>
           Option.match(Schema.decodeUnknownOption(WebhookEvent)(event), {
             onNone: (): Delivery => ({ events: [] }),

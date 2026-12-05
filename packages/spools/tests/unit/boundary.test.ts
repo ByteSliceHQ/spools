@@ -13,14 +13,14 @@ import {
   Timeout,
 } from '../../src/server/runtime/errors'
 import { withPolicy } from '../../src/server/runtime/policies'
-import { crmConfig } from '../../src/server/spool'
+import { spoolConfig } from '../../src/server/spool'
 import { Users } from '../../src/server/users'
 import { runWithEnv, testRuntime } from '../../src/testing/run'
 
 // The boundary between TanStack Start and Effect programs, run on a runtime
 // built from fake layers: no auth provider, no database.
 
-const { allowedEmails, allowedDomains } = crmConfig().access
+const { allowedEmails, allowedDomains } = spoolConfig().access
 
 const allowedEmail =
   allowedEmails[0] ?? (allowedDomains[0] ? `ana@${allowedDomains[0]}` : undefined)
@@ -157,15 +157,17 @@ describe('signed in', () => {
   })
 
   test('an account off the access list, or with an unverified email, is refused', async () => {
-    expect((await who('user_outsider')).message).toBe('Your account is not allowed to use this CRM')
+    expect((await who('user_outsider')).message).toBe(
+      'Your account is not allowed to use this Spool',
+    )
 
     expect((await who('user_unverified')).message).toBe(
-      'Your account is not allowed to use this CRM',
+      'Your account is not allowed to use this Spool',
     )
   })
 
   test.if(!!allowedEmail)(
-    'an allowed account is the CRM user, asked of the provider once a minute',
+    'an allowed account is the Spool user, asked of the provider once a minute',
     async () => {
       const before = authCalls
       const user = await rt.runPromise(signedIn('user_ana'))

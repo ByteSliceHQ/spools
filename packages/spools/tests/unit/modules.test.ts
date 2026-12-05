@@ -5,14 +5,14 @@ import { dirname, join } from 'node:path'
 
 import { z } from 'zod'
 
-import starter from '../../../../apps/starter/crm.config.json'
+import starter from '../../../../apps/starter/spool.config.json'
 import { approvals } from '../../../../examples/modules/approvals/approvals.server'
 import { devAuth } from '../../src/adapters/auth/dev/server'
 import { pglite } from '../../src/adapters/database/pglite/server'
-import { routeFile, routeProblems, routeStatus } from '../../src/cli/module-routes'
-import { generatePrisma } from '../../src/crm/codegen'
-import { crmConfigSchema } from '../../src/crm/config-schema'
-import type { Extensions } from '../../src/crm/extensions'
+import { generatePrisma } from '../../src/core/codegen'
+import { spoolConfigSchema } from '../../src/core/config-schema'
+import type { Extensions } from '../../src/core/extensions'
+import { FEATURES } from '../../src/core/features'
 import {
   type CodePath,
   type ConfigPathsOf,
@@ -21,23 +21,25 @@ import {
   moduleTable,
   type ObjectInput,
   type SpoolModule,
-} from '../../src/crm/modules'
-import { duplicateKeys, panelsFor, shownEntries } from '../../src/crm/slots'
-import { defineSpoolUi } from '../../src/crm/ui/slots'
+} from '../../src/core/modules'
+import { sequences } from '../../src/modules'
 import {
   defineSpool,
   ModuleConflict,
+  restoreSpool,
   type Spool,
-  type SpoolOptions,
   spool,
+  type SpoolOptions,
   tableKeepersOf,
 } from '../../src/server/spool'
+import { allTables } from '../../src/server/store/schema-sql'
 import { createdAt, id, text } from '../../src/server/store/table'
+import { everyFeature, featureKeepers } from '../support/features'
 
 /**
- * Modules: how their parts and the app's are put together (src/crm/compose.ts,
+ * Modules: how their parts and the app's are put together (src/core/compose.ts,
  * through `defineSpool`), what is refused, the order hooks run in, settings,
- * private tables, routes and slots. The database is not touched here; see
+ * and private tables. The database is not touched here; see
  * tests/integration/modules.test.ts for that.
  */
 
@@ -49,7 +51,7 @@ beforeAll(() => {
 
 // Every test that defines a Spool leaves the preload file's in place.
 afterAll(() => {
-  defineSpool({ ...before, crm: before.config })
+  restoreSpool(before)
 })
 
 const base = {
@@ -62,7 +64,7 @@ const base = {
       labelPlural: 'Companies',
       titleField: 'name',
       fields: { name: { type: 'text', required: true } },
-      views: [{ id: 'all', label: 'All', type: 'table', columns: ['name'] }],
+      views: [{ id: 'all', label: 'All' }],
     },
   },
 } as const
@@ -72,15 +74,15 @@ const object = (title: string): ObjectInput => ({
   labelPlural: `${title}s`,
   titleField: 'name',
   fields: { name: { type: 'text', required: true } },
-  views: [{ id: 'all', label: 'All', type: 'table', columns: ['name'] }],
+  views: [{ id: 'all', label: 'All' }],
 })
 
 const adapters = { auth: devAuth(), database: pglite() }
 
 /** Defines a Spool from the base config (and more), with these modules. */
 const define = <const M extends readonly SpoolModule[]>(
-  options: Omit<SpoolOptions<M>, 'auth' | 'database' | 'crm'> & { crm?: object },
-) => defineSpool({ crm: base, ...adapters, ...options })
+  options: Omit<SpoolOptions<M>, 'auth' | 'database' | 'config'> & { config?: object },
+) => defineSpool({ config: base, ...adapters, ...options })
 
 /** The problems a Spool's definition is refused with, or [] when it isn't. */
 const refusal = (run: () => unknown): string[] => {
@@ -111,20 +113,42 @@ const memosToo = defineModule({
 describe('a Spool with no modules', () => {
   test('has the config and extensions it was given, exactly as before', () => {
     const extensions: Extensions = { handlers: { go: async () => ({ message: 'ok' }) } }
-    const made = defineSpool({ crm: starter, extensions, ...adapters })
+    const made = defineSpool({ config: starter, extensions, ...adapters, modules: everyFeature })
 
-    expect(made.config).toEqual(crmConfigSchema.parse(starter))
+    expect(made.config).toEqual(spoolConfigSchema.parse(starter))
     expect(made.extensions).toBe(extensions)
-    expect(made.installed).toEqual([])
+    expect(made.installed.map((module) => module.name)).toEqual([...FEATURES])
 
     expect(generatePrisma(made.config, tableKeepersOf(made)).schema).toBe(
-      generatePrisma(crmConfigSchema.parse(starter), [made.database]).schema,
+      generatePrisma(spoolConfigSchema.parse(starter), [made.database, ...featureKeepers]).schema,
     )
   })
 
+  test('has a built-in feature only with its module: no tables, and its part of the config is refused', () => {
+    const plain = define({})
+    const names = allTables(plain.config, tableKeepersOf(plain)).map((table) => table.name)
+
+    expect(plain.features.size).toBe(0)
+    expect(names).not.toContain('sequence_runs')
+    expect(names).not.toContain('marketing_posts')
+    expect(names).not.toContain('mailbox_sync')
+    expect(names).toContain('activities')
+
+    const withSequences = define({ modules: [sequences] })
+    const kept = allTables(withSequences.config, tableKeepersOf(withSequences)).map((t) => t.name)
+
+    expect([...withSequences.features]).toEqual(['sequences'])
+    expect(kept).toContain('sequence_runs')
+    expect(kept).not.toContain('marketing_posts')
+
+    expect(refusal(() => defineSpool({ config: starter, ...adapters }))).toEqual([
+      `spool.config.json has "campaigns", which is the Email sequences module's. Add "sequences" from @swirls/spools/modules to "modules" in src/spool.server.ts.`,
+    ])
+  })
+
   test('refuses settings for a module it does not use', () => {
-    expect(refusal(() => define({ crm: { ...base, modules: { ghost: {} } } }))).toEqual([
-      `crm.config.json has settings for module "ghost" (modules.ghost), which src/spool.server.ts doesn't list in "modules"`,
+    expect(refusal(() => define({ config: { ...base, modules: { ghost: {} } } }))).toEqual([
+      `spool.config.json has settings for module "ghost" (modules.ghost), which src/spool.server.ts doesn't list in "modules"`,
     ])
   })
 })
@@ -142,7 +166,7 @@ describe('the config of modules and the app', () => {
     })
 
     const made = define({
-      crm: { ...base, automations: [{ on: 'companies.created', run: 'local:noted' }] },
+      config: { ...base, automations: [{ on: 'companies.created', run: 'local:noted' }] },
       modules: [tracked],
     })
 
@@ -169,11 +193,11 @@ describe('the config of modules and the app', () => {
       },
     }
 
-    expect(refusal(() => define({ crm, modules: [notes] }))).toEqual([
+    expect(refusal(() => define({ config: crm, modules: [notes] }))).toEqual([
       `objects.memos is defined by the app and by module "notesPlus". To use the app's, add "objects.memos" to overrides in src/spool.server.ts`,
     ])
 
-    const made = define({ crm, modules: [notes], overrides: ['objects.memos'] })
+    const made = define({ config: crm, modules: [notes], overrides: ['objects.memos'] })
     // The app's keys win; fields are merged, the module's first.
     expect(made.config.objects['memos']?.label).toBe('Note')
     expect(Object.keys(made.config.objects['memos']?.fields ?? {})).toEqual(['name', 'body'])
@@ -217,12 +241,17 @@ describe('the config of modules and the app', () => {
       },
     }
 
-    expect(refusal(() => define({ crm, modules: [tagged] }))).toEqual([
+    expect(refusal(() => define({ config: crm, modules: [tagged] }))).toEqual([
       `objects.companies.fields.tier is defined by the app and by module "tagged". To use the app's, add "objects.companies.fields.tier" to overrides in src/spool.server.ts`,
     ])
 
     // Overridden, the app's field stands and the module's is left out.
-    const kept = define({ crm, modules: [tagged], overrides: ['objects.companies.fields.tier'] })
+    const kept = define({
+      config: crm,
+      modules: [tagged],
+      overrides: ['objects.companies.fields.tier'],
+    })
+
     expect(kept.config.objects['companies']?.fields['tier']?.type).toBe('number')
 
     const twice = defineModule({
@@ -234,78 +263,6 @@ describe('the config of modules and the app', () => {
     expect(refusal(() => define({ modules: [tagged, twice] }))).toEqual([
       'objects.companies.fields.tier is defined by module "tagged" and by module "twice". Only one of them can be used',
     ])
-  })
-
-  test('a module adds record page sections to an object it doesn’t own, over anyone’s fields', () => {
-    const sectioned = defineModule({
-      name: 'sectioned',
-      label: 'Sectioned',
-      config: {
-        extend: {
-          companies: {
-            fields: { tier: { type: 'text' } },
-            // Over the module's own field and the app's.
-            sections: [{ key: 'grading', label: 'Grading', fields: ['tier'] }],
-          },
-        },
-      },
-    })
-
-    // The app's own section, then the module's; a role names the module's.
-    const crm = {
-      ...base,
-      objects: {
-        companies: {
-          ...base.objects.companies,
-          fields: { ...base.objects.companies.fields, phone: { type: 'phone' } },
-          sections: [{ key: 'contact', label: 'Contact', fields: ['phone'] }],
-        },
-      },
-      roles: { office: { label: 'Office', record: { companies: { open: ['grading'] } } } },
-    }
-
-    const made = define({ crm, modules: [sectioned] })
-
-    expect(made.config.objects['companies']?.sections?.map((section) => section.key)).toEqual([
-      'contact',
-      'grading',
-    ])
-
-    // A key the app's object has already is refused, naming both, unless the app overrides it.
-    const clashing = defineModule({
-      name: 'clashing',
-      label: 'Clashing',
-      config: {
-        extend: {
-          companies: { sections: [{ key: 'contact', label: 'Theirs', fields: ['phone'] }] },
-        },
-      },
-    })
-
-    const plain = { ...crm, roles: {} }
-
-    expect(refusal(() => define({ crm: plain, modules: [clashing] }))).toEqual([
-      `objects.companies.sections.contact is defined by the app and by module "clashing". To use the app's, add "objects.companies.sections.contact" to overrides in src/spool.server.ts`,
-    ])
-
-    const kept = define({
-      crm: plain,
-      modules: [clashing],
-      overrides: ['objects.companies.sections.contact'],
-    })
-
-    expect(kept.config.objects['companies']?.sections?.[0]?.label).toBe('Contact')
-
-    // A section naming a field nobody gives is refused on the composed config.
-    const stray = defineModule({
-      name: 'straySection',
-      label: 'Stray section',
-      config: {
-        extend: { companies: { sections: [{ key: 'x', label: 'X', fields: ['nothing'] }] } },
-      },
-    })
-
-    expect(() => define({ modules: [stray] })).toThrow(/unknown field .+nothing.+ on companies/)
   })
 
   test('a module that adds to an object nobody defines is refused', () => {
@@ -331,33 +288,24 @@ describe('the config of modules and the app', () => {
     expect(Object.keys(made.config.objects['memos']?.fields ?? {})).toEqual(['name', 'pinned'])
   })
 
-  test('roles and guides clash the same way', () => {
+  test('roles clash the same way', () => {
     const roles = defineModule({
       name: 'roles',
       label: 'Roles',
-      config: {
-        roles: { approver: { label: 'Approver' } },
-        guides: { welcome: { title: 'Hello', steps: [{ title: 'Hi', body: 'There.' }] } },
-      },
+      config: { roles: { approver: { label: 'Approver' } } },
     })
 
-    const crm = {
-      ...base,
-      roles: { approver: { label: 'Signer' } },
-      guides: { welcome: false },
-    }
+    const crm = { ...base, roles: { approver: { label: 'Signer' } } }
 
-    expect(refusal(() => define({ crm, modules: [roles] }))).toEqual([
+    expect(refusal(() => define({ config: crm, modules: [roles] }))).toEqual([
       `roles.approver is defined by the app and by module "roles". To use the app's, add "roles.approver" to overrides in src/spool.server.ts`,
-      `guides.welcome is defined by the app and by module "roles". To use the app's, add "guides.welcome" to overrides in src/spool.server.ts`,
     ])
 
-    const made = define({ crm, modules: [roles], overrides: ['roles.approver', 'guides.welcome'] })
+    const made = define({ config: crm, modules: [roles], overrides: ['roles.approver'] })
     expect(made.config.roles?.['approver']?.label).toBe('Signer')
-    expect(made.config.guides['welcome']).toBe(false)
   })
 
-  test('a module adds roles without making a Spool that had none grow a Team page by accident', () => {
+  test('a module adds roles without making a Spool that had none grow a team page by accident', () => {
     expect(define({ modules: [notes] }).config.roles).toBeUndefined()
   })
 
@@ -402,8 +350,8 @@ describe('the config of modules and the app', () => {
 describe('settings', () => {
   test("are read from modules.<name>, checked by the module's schema, and handed to configure", () => {
     const made = define({
-      crm: { ...starter, modules: { approvals: { object: 'deals' } } },
-      modules: [approvals],
+      config: { ...starter, modules: { approvals: { object: 'deals' } } },
+      modules: [...everyFeature, approvals],
     })
 
     expect(approvals.settings?.read()).toEqual({ object: 'deals' })
@@ -417,19 +365,22 @@ describe('settings', () => {
 
   test('settings the schema refuses are refused, naming the module', () => {
     const problems = refusal(() =>
-      define({ crm: { ...starter, modules: { approvals: { object: 7 } } }, modules: [approvals] }),
+      define({
+        config: { ...starter, modules: { approvals: { object: 7 } } },
+        modules: [...everyFeature, approvals],
+      }),
     )
 
     expect(problems).toHaveLength(1)
-    expect(problems[0]).toStartWith('crm.config.json modules.approvals: ')
+    expect(problems[0]).toStartWith('spool.config.json modules.approvals: ')
   })
 
   test('settings of a module that takes none are refused', () => {
     expect(
       refusal(() =>
-        define({ crm: { ...base, modules: { notesPlus: { x: 1 } } }, modules: [notes] }),
+        define({ config: { ...base, modules: { notesPlus: { x: 1 } } }, modules: [notes] }),
       ),
-    ).toEqual(['crm.config.json has settings for module "notesPlus", which takes none'])
+    ).toEqual(['spool.config.json has settings for module "notesPlus", which takes none'])
   })
 
   test("reading the settings of a module the Spool doesn't use throws", () => {
@@ -437,7 +388,7 @@ describe('settings', () => {
     expect(() => approvals.settings?.read()).toThrow('"approvals" is not one of this Spool\'s')
   })
 
-  test('a JSON Schema of the settings goes into crm.config.schema.json', () => {
+  test('a JSON Schema of the settings goes into spool.config.schema.json', () => {
     const settings = defineModuleSettings('sized', z.object({ size: z.number().default(3) }))
 
     expect(settings.jsonSchema()).toMatchObject({
@@ -704,163 +655,10 @@ describe('private tables', () => {
     const keeper = defineModule({ name: 'keeper', label: 'Keeper', tables: [Kept] })
     const crm = { ...base, objects: { ...base.objects, keeperEntries: object('Entry') } }
 
-    expect(refusal(() => define({ crm, modules: [keeper] }))).toEqual([
+    expect(refusal(() => define({ config: crm, modules: [keeper] }))).toEqual([
       `the table "keeper_entries" is the table of objects.keeperEntries and module "keeper"'s. Rename one`,
       `the model "KeeperEntry" is the table of objects.keeperEntries and module "keeper"'s. Rename one`,
     ])
-  })
-})
-
-describe('routes', () => {
-  const page = {
-    kind: 'page',
-    path: '/_crm/memos-board',
-    file: 'src/routes/_crm/memos-board.tsx',
-    from: '@acme/memos/pages',
-    export: 'memosBoardPage',
-  } as const
-
-  test('two modules claiming one route file are refused', () => {
-    const a = defineModule({ name: 'a', label: 'A', routes: [page] })
-    const b = defineModule({ name: 'b', label: 'B', routes: [page] })
-
-    expect(refusal(() => define({ modules: [a, b] }))).toEqual([
-      'the route path /_crm/memos-board is claimed by module "a" and by module "b"',
-      'the route file src/routes/_crm/memos-board.tsx is claimed by module "a" and by module "b"',
-    ])
-  })
-
-  test("a page where an object's list is is refused", () => {
-    const shadow = defineModule({
-      name: 'shadow',
-      label: 'Shadow',
-      routes: [{ ...page, path: '/_crm/companies', file: 'src/routes/_crm/companies.tsx' }],
-    })
-
-    expect(refusal(() => define({ modules: [shadow] }))).toEqual([
-      'module "shadow" has a page at /_crm/companies, where the list of objects.companies is',
-    ])
-  })
-
-  test("spools modules says which route files are mounted, missing, or the app's own", async () => {
-    const root = await mkdtemp(join(tmpdir(), 'spools-modules-'))
-
-    const endpoint = {
-      ...page,
-      kind: 'endpoint',
-      path: '/api/memos',
-      file: 'src/routes/api/memos.ts',
-      export: 'memoHandlers',
-    } as const
-
-    const other = {
-      ...page,
-      path: '/_crm/other',
-      file: 'src/routes/_crm/other.tsx',
-      export: 'otherPage',
-    } as const
-
-    const write = async (file: string, contents: string) => {
-      await mkdir(dirname(join(root, file)), { recursive: true })
-      await writeFile(join(root, file), contents)
-    }
-
-    await write(page.file, routeFile(page))
-
-    await write(
-      other.file,
-      "export const Route = createFileRoute('/_crm/other')({ component: Mine })\n",
-    )
-
-    const modules = [
-      {
-        name: 'memos',
-        label: 'Memos',
-        settings: undefined,
-        config: {},
-        tables: [],
-        routes: [page, endpoint, other],
-      },
-    ]
-
-    const statuses = routeStatus(root, modules)
-    expect(statuses.map((s) => s.state)).toEqual(['mounted', 'missing', 'other'])
-
-    expect(statuses[1]?.contents).toBe(
-      "import { createFileRoute } from '@tanstack/react-router'\n\nimport { memoHandlers } from '@acme/memos/pages'\n\nexport const Route = createFileRoute('/api/memos')({ server: { handlers: memoHandlers } })\n",
-    )
-
-    expect(routeProblems(statuses)).toEqual([
-      'src/routes/api/memos.ts is missing: module "memos" has a endpoint at /api/memos',
-      'src/routes/_crm/other.tsx is the app\'s own: module "memos" expects it to mount otherPage from @acme/memos/pages',
-    ])
-  })
-})
-
-describe('slots', () => {
-  const Panel = () => null
-
-  test('entries are shown in order, without those of objects a role hides', () => {
-    const entries = [{ key: 'a', object: 'visits' }, { key: 'b' }, { key: 'c', object: 'crews' }]
-    const objects = ['visits', 'crews']
-
-    expect(shownEntries(entries, objects, ['crews']).map((e) => e.key)).toEqual(['a', 'b'])
-  })
-
-  test('an entry naming an object the Spool has not is shown to nobody', () => {
-    // The browser half of a module whose server half the Spool doesn't list.
-    const entries = [{ key: 'queue', object: 'approvalRequests' }, { key: 'plain' }]
-
-    expect(shownEntries(entries, ['deals'], []).map((e) => e.key)).toEqual(['plain'])
-  })
-
-  test("a record's panels are chosen by object list or by a test of the object", () => {
-    const config = { objects: { deals: { fields: { approval: {} } }, contacts: { fields: {} } } }
-
-    const panels = [
-      { key: 'listed', objects: ['contacts'] },
-      {
-        key: 'tested',
-        when: ({ objectKey }: { objectKey: string }) =>
-          Object.hasOwn(config.objects[objectKey as 'deals']?.fields ?? {}, 'approval'),
-      },
-      { key: 'everywhere' },
-    ]
-
-    expect(panelsFor(panels, 'deals', config).map((p) => p.key)).toEqual(['tested', 'everywhere'])
-
-    expect(panelsFor(panels, 'contacts', config).map((p) => p.key)).toEqual([
-      'listed',
-      'everywhere',
-    ])
-  })
-
-  test("the modules' entries come first, in order, then the app's; a key used twice by one owner throws", () => {
-    const ui = defineSpoolUi({
-      modules: [
-        { name: 'one', home: [{ key: 'h', title: 'One', Panel }] },
-        { name: 'two', home: [{ key: 'h', title: 'Two', Panel }] },
-      ],
-      home: [{ key: 'h', title: 'App', Panel }],
-    })
-
-    expect(ui.home.map((p) => p.title)).toEqual(['One', 'Two', 'App'])
-
-    expect(() =>
-      defineSpoolUi({
-        home: [
-          { key: 'h', title: 'A', Panel },
-          { key: 'h', title: 'B', Panel },
-        ],
-      }),
-    ).toThrow('a slot has the same key twice: app:h')
-
-    expect(
-      duplicateKeys([
-        { owner: 'x', key: 'k' },
-        { owner: 'y', key: 'k' },
-      ]),
-    ).toEqual([])
   })
 })
 

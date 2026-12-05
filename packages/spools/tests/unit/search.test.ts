@@ -13,7 +13,7 @@ import {
   snippet,
   TIER,
   withRecent,
-} from '../../src/crm/search'
+} from '../../src/core/search'
 
 const row = (id: string, title: string, summary = '', ...values: (string | null)[]): IndexRow => [
   id,

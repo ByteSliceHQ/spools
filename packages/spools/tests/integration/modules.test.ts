@@ -1,13 +1,13 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
 
-import starter from '../../../../apps/starter/crm.config.json'
+import starter from '../../../../apps/starter/spool.config.json'
 import starterExtensions from '../../../../apps/starter/src/app/extensions'
 import { approvalHandlers } from '../../../../examples/modules/approvals/api'
 import { approvals } from '../../../../examples/modules/approvals/approvals.server'
 import { Decisions } from '../../../../examples/modules/approvals/tables'
 import { devAuth } from '../../src/adapters/auth/dev/server'
-import type { Extensions } from '../../src/crm/extensions'
-import { moduleTable } from '../../src/crm/modules'
+import type { Extensions } from '../../src/core/extensions'
+import { moduleTable } from '../../src/core/modules'
 import {
   createRecord,
   getRecord,
@@ -19,7 +19,7 @@ import {
 import { disposeRuntime } from '../../src/server/runtime/app'
 import { ExtensionError } from '../../src/server/runtime/errors'
 import * as service from '../../src/server/service'
-import { defineSpool, type Spool, spool } from '../../src/server/spool'
+import { restoreSpool, spool, type Spool } from '../../src/server/spool'
 import { id, text } from '../../src/server/store/table'
 import { failure, installStandIns } from '../../src/testing/run'
 import { type FixtureStore, OPENING, openFixtureStore } from '../support/fixture-store'
@@ -64,7 +64,7 @@ beforeAll(async () => {
   before = spool()
 
   opened = await openFixtureStore('modules', {
-    crm: { ...starter, modules: { approvals: { object: 'deals' } } },
+    config: { ...starter, modules: { approvals: { object: 'deals' } } },
     extensions: app,
     modules: [approvals],
     auth: devAuth(),
@@ -74,7 +74,7 @@ beforeAll(async () => {
 }, OPENING)
 
 afterAll(async () => {
-  defineSpool({ ...before, crm: before.config })
+  restoreSpool(before)
   await disposeRuntime()
   await opened.close()
 })
@@ -82,7 +82,7 @@ afterAll(async () => {
 const actor = { id: 'user_ada', email: 'ada@example.com', name: 'Ada' }
 
 describe('a module in a running Spool', () => {
-  test("its table is made with the rest, and isn't a CRM object", async () => {
+  test("its table is made with the rest, and isn't a Spool object", async () => {
     // The store makes its tables when it is first used.
     expect(await moduleTables.count(Decisions)).toBe(0)
 

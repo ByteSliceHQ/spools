@@ -1,11 +1,11 @@
-import { tableName } from '../../crm/naming'
+import { tableName } from '../../core/naming'
 
 /**
  * Tables, as the framework describes them: plain data that says what is stored
  * and in which type, with no database in it. The system tables are in
  * tables.ts, an object's in objects.ts. From a description come the rows'
  * TypeScript types, the queries a store runs (store.ts), the Prisma schema
- * (src/crm/codegen.ts) and the SQL that creates the tables (schema-sql.ts).
+ * (src/core/codegen.ts) and the SQL that creates the tables (schema-sql.ts).
  */
 
 /**
@@ -36,7 +36,7 @@ export type Relation = {
 }
 
 /**
- * How a table's rows belong to a record scope (src/crm/scopes.ts), for the
+ * How a table's rows belong to a record scope (src/core/scopes.ts), for the
  * guard every store is behind (scope.ts). A table without one is shared.
  *
  * - `own`: the row says itself, in `column` (an object named in `scopes.objects`).
@@ -82,7 +82,7 @@ export type ColumnClause =
  * Columns no two rows may share the values of, among the rows that meet every
  * clause of `where` (a partial unique index; all rows when it is empty). An
  * empty value never clashes. `rule` is the name a refusal is known by: an
- * object's `unique` rule in crm.config.json (src/crm/rules.ts).
+ * object's `unique` rule in spool.config.json (src/core/rules.ts).
  */
 export type UniqueWhere = {
   readonly rule: string

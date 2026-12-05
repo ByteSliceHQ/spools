@@ -1,7 +1,7 @@
 {
   "name": "@swirls/create-spools",
   "version": "0.12.0",
-  "description": "Make a new Spool, a CRM your coding agents build on @swirls/spools",
+  "description": "Make a new Spool, the backend for business software your coding agents build on @swirls/spools",
   "homepage": "https://spools.codes",
   "bugs": {
     "url": "https://github.com/ByteSliceHQ/spools/issues"

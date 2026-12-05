@@ -2,7 +2,7 @@ import { moduleTable, table } from '@swirls/spools/module'
 
 /**
  * Every decision on an approval request, kept by the module for itself: not a
- * CRM object, so it has no page, isn't searched and the assistant can't reach
+ * Spool objects, so it has no page, isn't searched and the assistant can't reach
  * it. Kept as the table `approvals_decisions`.
  */
 export const Decisions = moduleTable('approvals', {

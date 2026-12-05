@@ -1,7 +1,7 @@
 #!/usr/bin/env bun
 /**
  * Record scopes, for a database that had records before `scopes` was added to
- * crm.config.json, and after every change to `scopes.objects` since:
+ * spool.config.json, and after every change to `scopes.objects` since:
  *
  *   spools scopes backfill   give the rows that hang off records (timeline,
  *                            tasks, notes, favourites, folders, uploads,
@@ -16,7 +16,7 @@
 import { disposeRuntime, runServer } from '../server/runtime/app'
 import { backfillScopes } from '../server/scope-backfill'
 import { asSystem } from '../server/scopes'
-import { crmConfig } from '../server/spool'
+import { spoolConfig } from '../server/spool'
 
 const [what] = process.argv.slice(2)
 
@@ -28,8 +28,8 @@ if (what !== 'backfill') {
 // The app's Spool: its config and its database.
 await import(`${process.cwd()}/src/spool.server.ts`)
 
-if (!crmConfig().scopes) {
-  console.log('crm.config.json has no "scopes": there is nothing to fill in.')
+if (!spoolConfig().scopes) {
+  console.log('spool.config.json has no "scopes": there is nothing to fill in.')
   process.exit(0)
 }
 

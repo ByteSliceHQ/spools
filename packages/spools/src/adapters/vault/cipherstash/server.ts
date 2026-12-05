@@ -1,13 +1,21 @@
 import { Effect, Layer, Predicate } from 'effect'
 
+import type { Env } from '../../../server/runtime/adapter'
 import * as config from '../../../server/runtime/config'
 import { type Cipher, Vault, type VaultAdapter, VaultError } from '../../../server/runtime/vault'
+import { STAND_IN, standInCipher } from '../stand-in'
 
 /**
  * Secrets encrypted with CipherStash (https://cipherstash.com) in this process,
- * each under its own key from ZeroKMS.
+ * each under its own key from ZeroKMS. It is the vault a new Spool starts with:
+ * what a Spool keeps that must stay secret (a teammate's tokens, an API key's
+ * seal, an answer kept for a repeat) is sealed by it.
  *
  *   CS_WORKSPACE_CRN, CS_CLIENT_ID, CS_CLIENT_KEY, CS_CLIENT_ACCESS_KEY
+ *
+ * A production server does not start without them. Anywhere else a stand-in
+ * seals instead (../stand-in.ts), with a key that is in the source, so a Spool can
+ * be worked on before it has a workspace. It protects nothing, and says so.
  */
 
 const VARIABLES = [
@@ -72,6 +80,13 @@ export function cipherOver(
       // What JSON.parse reads is JSON.
       let payload: Json
 
+      if (ciphertext.startsWith(STAND_IN)) {
+        throw new VaultError({
+          message:
+            'Stored secret was sealed by the development stand-in, which a server with CipherStash does not open',
+        })
+      }
+
       try {
         payload = JSON.parse(ciphertext)
       } catch {
@@ -111,19 +126,46 @@ const starting = (cause: unknown) =>
     ? cause
     : new VaultError({ message: 'Could not reach CipherStash to set up encryption' })
 
+const NOT_SET_UP = `CipherStash is not set up, so secrets can't be stored. Set ${VARIABLES.join(', ')} (see docs/integrations.md).`
+
+const STANDING_IN =
+  'CipherStash is not set up (CS_* variables), so a development key that is in the source seals secrets: it protects nothing, and a production server does not start this way'
+
+const production = (env: Env) => env['NODE_ENV'] === 'production'
+
+/** Which cipher this environment gets: CipherStash, the stand-in outside production, or none. */
+export const vaultFor = (env: Env): 'cipherstash' | 'stand-in' | 'none' => {
+  if (cipherStashConfigured(env)) {
+    return 'cipherstash'
+  }
+
+  return production(env) ? 'none' : 'stand-in'
+}
+
 /** Set up the first time a secret is sealed or opened, and again after a failed start. */
 export const cipherstash = (): VaultAdapter => ({
   id: 'cipherstash',
   label: 'CipherStash',
-  features: [{ name: 'Integrations: encrypted token storage (CipherStash)', vars: VARIABLES }],
+  requires: process.env['NODE_ENV'] === 'production' ? VARIABLES.map((name) => ({ name })) : [],
+  features: [
+    {
+      name: 'Encryption of stored secrets (CipherStash)',
+      vars: [],
+      check: (env) => (vaultFor(env) === 'cipherstash' ? null : STANDING_IN),
+    },
+  ],
   layer: Layer.sync(Vault, () => {
     let ready: Promise<Cipher> | undefined
 
     const cipher = Effect.gen(function* () {
-      if (!cipherStashConfigured(yield* config.environment)) {
-        return yield* new VaultError({
-          message: `Encryption isn't set up, so secrets can't be stored. Set ${VARIABLES.join(', ')} (see docs/integrations.md).`,
-        })
+      const which = vaultFor(yield* config.environment)
+
+      if (which === 'none') {
+        return yield* new VaultError({ message: NOT_SET_UP })
+      }
+
+      if (which === 'stand-in') {
+        return standInCipher
       }
 
       ready ??= cipherStash().catch((cause) => {
@@ -139,7 +181,7 @@ export const cipherstash = (): VaultAdapter => ({
       cipher,
       service: 'CipherStash',
       problem: Effect.map(config.environment, (env) =>
-        cipherStashConfigured(env) ? null : 'CipherStash encryption is not set up (CS_* variables)',
+        vaultFor(env) === 'none' ? 'CipherStash encryption is not set up (CS_* variables)' : null,
       ),
     })
   }),

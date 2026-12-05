@@ -504,7 +504,7 @@ describe("Swirls, the assistant's chat", () => {
     expect(sessions).toMatchObject([{ sessionId: 's1', title: 'Renewals' }])
 
     const [listed] = to('/api/rpc/agents/listWebSessions')
-    expect(inputOf(listed)).toEqual({ projectId: 'proj_1', bindingName: 'crm_web', limit: 5 })
+    expect(inputOf(listed)).toEqual({ projectId: 'proj_1', bindingName: 'spool_web', limit: 5 })
     expect(listed?.authorization).toBe('Bearer sk_project_key')
   })
 
@@ -514,8 +514,8 @@ describe("Swirls, the assistant's chat", () => {
 
     expect(inputOf(to('/api/rpc/agents/createWebSession')[0])).toEqual({
       projectId: 'proj_1',
-      bindingName: 'crm_web',
-      agentName: 'crm_assistant',
+      bindingName: 'spool_web',
+      agentName: 'spool_assistant',
       title: 'Renewals',
     })
   })
@@ -549,7 +549,7 @@ describe("Swirls, the assistant's chat", () => {
   test("a message is passed on to the channel's chat endpoint, and a reply in progress rejoined there", async () => {
     const chat = await chatFor(WITH_KEY, null)
 
-    const posted = new Request('https://crm.acme.test/api/chat', {
+    const posted = new Request('https://api.acme.test/api/chat', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ id: 's1', message: 'Who renews this month?' }),
@@ -563,13 +563,13 @@ describe("Swirls, the assistant's chat", () => {
 
     expect(calls[0]).toMatchObject({
       method: 'POST',
-      path: '/chat/web/proj_1/crm_web',
+      path: '/chat/web/proj_1/spool_web',
       authorization: 'Bearer sk_project_key',
       text: JSON.stringify({ id: 's1', message: 'Who renews this month?' }),
     })
 
     await chat.forwardResumeStream('s1')
-    expect(calls[1]).toMatchObject({ method: 'GET', path: '/chat/web/proj_1/crm_web/s1/stream' })
+    expect(calls[1]).toMatchObject({ method: 'GET', path: '/chat/web/proj_1/spool_web/s1/stream' })
   })
 
   test('a reply cannot be asked for again', async () => {

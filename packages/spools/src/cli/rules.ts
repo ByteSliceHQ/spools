@@ -1,7 +1,7 @@
 #!/usr/bin/env bun
 /**
  * spools rules: list the records that already break a uniqueness rule of
- * crm.config.json (`unique` on an object), before the database is given the
+ * spool.config.json (`unique` on an object), before the database is given the
  * rule's index. Run it after adding or changing a rule, and before
  * `bun run db:push` or `bun run db:plan`: Postgres refuses to make a unique
  * index over rows that share values, and the migration would fail.

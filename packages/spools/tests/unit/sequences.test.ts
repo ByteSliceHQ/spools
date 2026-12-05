@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test'
 
-import raw from '../../../../apps/starter/crm.config.json'
-import { crmConfigSchema } from '../../src/crm/config-schema'
+import raw from '../../../../apps/starter/spool.config.json'
+import { spoolConfigSchema } from '../../src/core/config-schema'
 import {
   automationRuns,
   deferToHours,
@@ -11,7 +11,7 @@ import {
   type SendingHours,
   stepAfter,
   withinHours,
-} from '../../src/crm/sequences'
+} from '../../src/core/sequences'
 import { sequencesTick, templateValues } from '../../src/server/campaigns'
 
 const at = (iso: string) => new Date(iso)
@@ -210,7 +210,7 @@ describe("a record's values in an email", () => {
 
 describe('sending hours in the config', () => {
   const withHours = (sendingHours: unknown) =>
-    crmConfigSchema.safeParse({ ...raw, app: { ...raw.app, sendingHours } })
+    spoolConfigSchema.safeParse({ ...raw, app: { ...raw.app, sendingHours } })
 
   test('a window on a 24-hour clock, weekdays unless said otherwise', () => {
     const parsed = withHours({ from: '08:00', to: '18:00' })
@@ -233,7 +233,7 @@ describe('sending hours in the config', () => {
   })
 
   test('left out, every email goes out when it is due', () => {
-    expect(crmConfigSchema.parse(raw).app.sendingHours).toBeUndefined()
+    expect(spoolConfigSchema.parse(raw).app.sendingHours).toBeUndefined()
   })
 })
 

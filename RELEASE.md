@@ -21,7 +21,7 @@ Spools uses SemVer and Changesets.
 - Stable releases use the npm `latest` tag. Preview releases use Changesets prerelease mode and the
   `next` tag.
 
-The version of `crm.config.json` (`"version": 1`) is separate. It changes only when the format
+The version of `spool.config.json` (`"version": 1`) is separate. It changes only when the format
 breaks. A change to the tables is called out in the changeset, because people have to migrate.
 
 ## Normal release
@@ -81,8 +81,8 @@ preview version.
 ## Verification and recovery
 
 `bun run check:package` builds and packs both packages, looks inside the tarballs, makes a new Spool
-from them in a folder of its own, checks its types, builds it, checks that a production server
-without keys refuses to start, seeds it, and asks it for pages. It never publishes.
+from them in a folder of its own, checks its types, checks that a production server
+without keys refuses to start, seeds it, and asks its API for answers. It never publishes.
 
 If a release fails before npm accepts it, fix the cause and rerun the workflow. If npm accepted the
 version but tag or GitHub release creation failed, do not reuse or republish that version; create

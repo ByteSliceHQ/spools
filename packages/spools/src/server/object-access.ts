@@ -1,15 +1,15 @@
 import { Effect } from 'effect'
 
-import { objectAccess, usesObjectAccess } from '../crm/roles'
+import { objectAccess, usesObjectAccess } from '../core/roles'
 import { rolesOf } from './roles'
 import { CurrentObjectAccess, type ObjectAccess } from './runtime/access'
 import { Invalid, NotFound } from './runtime/errors'
-import { crmConfig, getObject } from './spool'
+import { spoolConfig, getObject } from './spool'
 import { isNull, not, oneOf, or, type Predicate } from './store/query'
-import type { CrmUser } from './users'
+import type { StaffUser } from './users'
 
 /**
- * Role access (`access` on a role in crm.config.json, docs/roles.md#access):
+ * Role access (`access` on a role in spool.config.json, docs/roles.md#access):
  * which objects the program running may reach, enforced where records are
  * read and written (src/server/records.ts and the modules that read records
  * some other way: search, views, workspace, files, actions).
@@ -45,9 +45,9 @@ export const unrestricted = withObjectAccess(null)
 
 /** What a person may reach, from the roles they hold. Null when the config keeps nothing from anyone. */
 export const accessOfPerson = Effect.fn('objectAccess.accessOfPerson')(function* (
-  user: Pick<CrmUser, 'id' | 'email'>,
+  user: Pick<StaffUser, 'id' | 'email'>,
 ) {
-  const cfg = crmConfig()
+  const cfg = spoolConfig()
 
   if (!usesObjectAccess(cfg)) {
     return null
@@ -58,12 +58,12 @@ export const accessOfPerson = Effect.fn('objectAccess.accessOfPerson')(function*
 
 /**
  * Runs a program as a person, with what their roles let them reach. The
- * boundary does this for every signed-in request (`crmHandler`, `apiRoute`).
+ * boundary does this for every signed-in request (`staffHandler`, `apiRoute`).
  * In a Spool whose config gives no role `access` (and no `access.default`)
  * nobody is asked anything.
  */
 export const asPerson =
-  (user: Pick<CrmUser, 'id' | 'email'>) =>
+  (user: Pick<StaffUser, 'id' | 'email'>) =>
   <A, E, R>(program: Effect.Effect<A, E, R>) =>
     Effect.flatMap(accessOfPerson(user), (access) => withObjectAccess(access)(program))
 
@@ -73,7 +73,7 @@ export const asPerson =
  * no role can narrow it.
  */
 export const toolAccess = (): ObjectAccess | null => {
-  const deny = crmConfig().assistant?.deny ?? []
+  const deny = spoolConfig().assistant?.deny ?? []
   return deny.length === 0 ? null : { hidden: deny, readOnly: [] }
 }
 
@@ -146,7 +146,7 @@ export const editsNothing = Effect.map(CurrentObjectAccess, (access) => {
     return false
   }
 
-  const objects = Object.keys(crmConfig().objects)
+  const objects = Object.keys(spoolConfig().objects)
 
   return (
     objects.length > 0 &&

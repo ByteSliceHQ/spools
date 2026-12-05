@@ -358,7 +358,7 @@ const layerOf = (rowsPerBucket: number) =>
 
 /**
  * Rate limits counted in the Spool's database, the same on every server
- * instance. Adds the `rate_limit_slots` table: run `bun run crm:gen` and
+ * instance. Adds the `rate_limit_slots` table: run `bun run gen` and
  * `bun run db:push` after choosing it.
  */
 export const storeRateLimits = (

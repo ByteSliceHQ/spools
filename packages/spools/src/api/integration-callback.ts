@@ -1,5 +1,7 @@
 import { Effect } from 'effect'
 
+import { hasFeature } from '../server/features'
+import { toPage } from '../server/front-end'
 import { completeAuth, isProvider, OAUTH_COOKIE, providers } from '../server/integrations'
 import { runtime } from '../server/runtime/app'
 import { apiRoute, type RouteInput } from '../server/runtime/boundary'
@@ -12,19 +14,15 @@ const cookieValue = (header: string | null, name: string): string | undefined =>
     .find((part) => part.startsWith(`${name}=`))
     ?.slice(name.length + 1)
 
-/** Back to the Integrations page, with what happened in the address. */
+/** Back to the front end's page for connecting accounts, with what happened in the address. */
 const done = (search: Record<string, string>) =>
-  new Response(null, {
-    status: 302,
-    headers: {
-      location: `/integrations?${new URLSearchParams(search)}`,
-      // The cookie is single-use.
-      'set-cookie': `${OAUTH_COOKIE}=; Path=/api/integrations; Max-Age=0; HttpOnly; SameSite=Lax`,
-      'cache-control': 'no-store',
-    },
+  toPage('integrations', search, {
+    // The cookie is single-use.
+    'set-cookie': `${OAUTH_COOKIE}=; Path=/api/integrations; Max-Age=0; HttpOnly; SameSite=Lax`,
+    'cache-control': 'no-store',
   })
 
-/** Where the provider sends the browser back to: finish the connection and return to the Integrations page. */
+/** Where the provider sends the browser back to: finish the connection and return to the front end. */
 export const integrationCallbackHandlers = {
   GET: apiRoute(
     'integrations.callback',
@@ -65,7 +63,7 @@ export const integrationCallbackHandlers = {
           Effect.sync(() => {
             // A new mailbox: start reading it straight away, on the server's runtime, without making the
             // browser wait. It outlives this request on purpose.
-            if (providers()[id]?.mailbox) {
+            if (hasFeature('mailbox') && providers()[id]?.mailbox) {
               runtime().runFork(Effect.ignore(syncMine(user)))
             }
           }),
@@ -84,6 +82,6 @@ export const integrationCallbackHandlers = {
         ),
       )
     },
-    { signedOut: () => new Response(null, { status: 302, headers: { location: '/sign-in' } }) },
+    { signedOut: () => toPage('signIn') },
   ),
 }

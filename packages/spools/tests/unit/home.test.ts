@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test'
 
-import { summariseByOwner, summariseOpen, winRate } from '../../src/crm/home'
+import { summariseByOwner, summariseOpen, winRate } from '../../src/core/home'
 
 const stages = [
   { value: 'new', label: 'New lead', color: 'amber', probability: 10 },

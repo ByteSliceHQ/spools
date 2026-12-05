@@ -2,7 +2,8 @@ import { createHmac, timingSafeEqual } from 'node:crypto'
 
 import { Effect } from 'effect'
 
-import { placeholderPattern } from '../crm/sequences'
+import { placeholderPattern } from '../core/sequences'
+import { hasUnsubscribePage, pageFrom } from './front-end'
 import * as config from './runtime/config'
 import { Invalid } from './runtime/errors'
 import { Store } from './store/store'
@@ -102,7 +103,9 @@ export const verifyUnsubscribeToken = Effect.fn('email.verifyUnsubscribeToken')(
 })
 
 /**
- * The link in a campaign email that takes its reader off the list. Without
+ * The link in a campaign email that takes its reader off the list: the
+ * server's own address, which a mail client's one-click unsubscribe posts to
+ * and which answers a person with a bare confirmation. Without
  * `APP_URL` there is nowhere for it to lead, and email with a dead unsubscribe
  * link must not go out, so this fails and the email is not sent.
  */
@@ -111,11 +114,27 @@ export const unsubscribeUrl = Effect.fn('email.unsubscribeUrl')(function* (email
 
   if (!base) {
     return yield* new Invalid({
-      message: "APP_URL must be set (the CRM's public address) to make unsubscribe links",
+      message: "APP_URL must be set (the Spool's public address) to make unsubscribe links",
     })
   }
 
   return `${base}/unsubscribe?t=${encodeURIComponent(yield* unsubscribeToken(email))}`
+})
+
+/**
+ * The link a person follows from the email's text: the front end's unsubscribe
+ * page when the Spool says it has one (`frontEnd.unsubscribe`), and otherwise
+ * the server's own address, as the one-click link is.
+ */
+export const unsubscribePage = Effect.fn('email.unsubscribePage')(function* (email: string) {
+  const own = yield* unsubscribeUrl(email)
+
+  if (!hasUnsubscribePage()) {
+    return own
+  }
+
+  const token = new URL(own).searchParams.get('t') ?? ''
+  return pageFrom(new URL(own).origin, 'unsubscribe', { t: token })
 })
 
 // ── Suppression list ────────────────────────────────────────────────────────

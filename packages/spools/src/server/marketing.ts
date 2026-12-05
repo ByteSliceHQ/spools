@@ -2,7 +2,7 @@ import { Cause, Effect, type Fiber, Predicate, Schedule } from 'effect'
 import { HttpClient, HttpClientRequest } from 'effect/http'
 import { z } from 'zod'
 
-import type { CrmMarketing } from '../crm/config-schema'
+import type { SpoolMarketing } from '../core/config-schema'
 import {
   checkPost,
   type Delivery,
@@ -17,7 +17,7 @@ import {
   type SiteSummary,
   TAG_KINDS,
   withUtm,
-} from '../crm/marketing'
+} from '../core/marketing'
 import { accessProblem, accessToken, adNetwork, postNetwork } from './marketing-networks'
 import { MarketingSource } from './marketing-source'
 import { Agents } from './runtime/agents'
@@ -30,15 +30,15 @@ import { mustChange } from './scopes'
 import { asc, desc, lte, oneOf } from './store/query'
 import { Store } from './store/store'
 import { MarketingAd, MarketingPost, MarketingSite } from './store/tables'
-import type { CrmUser } from './users'
+import type { StaffUser } from './users'
 
 /**
- * Marketing: what the CRM knows of the business's website, the posts it sends
+ * Marketing: what the Spool knows of the business's website, the posts it sends
  * to social channels, and the results of its ads. Set up under `marketing` in
- * crm.config.json; see docs/marketing.md.
+ * spool.config.json; see docs/marketing.md.
  *
  * Each channel and ad account is reached one of two ways (marketing-networks.ts):
- * `direct`, where the CRM calls the network itself with a teammate's connected
+ * `direct`, where the Spool calls the network itself with a teammate's connected
  * account or a token from the environment, or `swirls`, where a workflow of
  * the agent engine does it (`publish_<network>`, `ads_<network>`) and answers
  * through the tool API (src/server/tools.ts). `site_profile`, which reads the
@@ -100,7 +100,7 @@ const settings = Effect.fn('marketing.settings')(function* () {
   if (!marketing) {
     return yield* new NotConfigured({
       feature: 'marketing',
-      message: 'Marketing is not set up: add "marketing" to crm.config.json',
+      message: 'Marketing is not set up: add "marketing" to spool.config.json',
     })
   }
 
@@ -182,7 +182,7 @@ const readPage = (url: string) =>
 
     const res = yield* client.execute(
       HttpClientRequest.get(url).pipe(
-        HttpClientRequest.setHeaders({ accept: 'text/html', 'user-agent': 'Spools-CRM tag check' }),
+        HttpClientRequest.setHeaders({ accept: 'text/html', 'user-agent': 'Spools tag check' }),
       ),
     )
 
@@ -206,7 +206,7 @@ const readPage = (url: string) =>
 
 /**
  * Read the website's home page and note which tracking tags it carries. The
- * address is the config's, so only whoever deploys the CRM chooses what is fetched.
+ * address is the config's, so only whoever deploys the Spool chooses what is fetched.
  */
 export const scanSite = Effect.fn('marketing.scanSite')(function* () {
   yield* mustChange(READ_ONLY)
@@ -226,10 +226,10 @@ export const scanSite = Effect.fn('marketing.scanSite')(function* () {
   return yield* site()
 })
 
-/** What someone who can change nothing is told on the Marketing page, whatever they pressed. */
+/** What someone who can change nothing is told on a front end's marketing page, whatever they pressed. */
 export const READ_ONLY = 'You can look at Marketing, but not change it.'
 
-const actorOf = (user: CrmUser | null) =>
+const actorOf = (user: StaffUser | null) =>
   user ? { id: user.id, email: user.email, name: user.name } : null
 
 /** What a started run tells whoever pressed the button. */
@@ -239,7 +239,7 @@ const started = (run: { skipped: true; reason: string } | { skipped: false }, do
     : { started: true, message: done }
 
 /** Ask the agent engine to read the website and say what the business is. It answers through `save_site_profile`. */
-export const profileSite = Effect.fn('marketing.profileSite')(function* (user: CrmUser) {
+export const profileSite = Effect.fn('marketing.profileSite')(function* (user: StaffUser) {
   // Before the engine is asked for anything.
   yield* mustChange(READ_ONLY)
   const { website } = yield* settings()
@@ -343,7 +343,7 @@ export const listPosts = Effect.fn('marketing.listPosts')(function* () {
 })
 
 const channelOf = Effect.fn('marketing.channelOf')(function* (
-  marketing: CrmMarketing,
+  marketing: SpoolMarketing,
   key: string,
 ) {
   const channel = Object.hasOwn(marketing.channels, key) ? marketing.channels[key] : undefined
@@ -450,7 +450,7 @@ export const editPost = Effect.fn('marketing.editPost')(function* (
 export const schedulePost = Effect.fn('marketing.schedulePost')(function* (
   id: string,
   when: Date,
-  user: CrmUser,
+  user: StaffUser,
 ) {
   yield* mustChange(READ_ONLY)
 
@@ -506,7 +506,7 @@ const change = (id: string, changes: Partial<NonNullable<typeof MarketingPost.in
  * reached. Whatever happens, the post is left saying so. A post whose fate is
  * unknown is a failure with a warning, never a second send.
  */
-const send = Effect.fn('marketing.send')(function* (post: Post, user: CrmUser | null) {
+const send = Effect.fn('marketing.send')(function* (post: Post, user: StaffUser | null) {
   const marketing = yield* settings()
 
   const channel = Object.hasOwn(marketing.channels, post.channel)
@@ -516,7 +516,7 @@ const send = Effect.fn('marketing.send')(function* (post: Post, user: CrmUser | 
   if (!channel) {
     yield* change(post.id, {
       status: 'failed',
-      note: `The channel "${post.channel}" is no longer in crm.config.json`,
+      note: `The channel "${post.channel}" is no longer in spool.config.json`,
     })
 
     return 'failed' as const
@@ -625,7 +625,7 @@ const hold = (id: string, from: readonly PostStatus[], now: Date, approvedBy?: s
 /** Publish a post now. The teammate who presses the button is the one who approved it. */
 export const publishPost = Effect.fn('marketing.publishPost')(function* (
   id: string,
-  user: CrmUser,
+  user: StaffUser,
 ) {
   // Before the post is taken, and long before anything is sent to its channel.
   yield* mustChange(READ_ONLY)
@@ -801,8 +801,8 @@ type AdsOutcome = { ok: boolean; said: string }
 /** Read one ad account the way it is reached. Never fails: an account that can't be read says why. */
 const syncAccount = Effect.fn('marketing.syncAccount')(function* (
   key: string,
-  account: CrmMarketing['ads'][string],
-  user: CrmUser | null,
+  account: SpoolMarketing['ads'][string],
+  user: StaffUser | null,
 ) {
   const network = adNetwork(account.network)
 
@@ -835,7 +835,7 @@ const syncAccount = Effect.fn('marketing.syncAccount')(function* (
     })
 
     if (!input.success) {
-      return answer(false, 'its results were not in a form the CRM can keep')
+      return answer(false, 'its results were not in a form the Spool can keep')
     }
 
     const { saved } = yield* saveAds(input.data)
@@ -860,13 +860,13 @@ const syncAccount = Effect.fn('marketing.syncAccount')(function* (
 })
 
 /** Read every configured ad account, each on its own, so one account's failure leaves the others. */
-export const syncAds = Effect.fn('marketing.syncAds')(function* (user: CrmUser | null) {
+export const syncAds = Effect.fn('marketing.syncAds')(function* (user: StaffUser | null) {
   // Before any ad network, or the engine, is asked for anything.
   yield* mustChange(READ_ONLY)
   const { ads } = yield* settings()
 
   if (Object.keys(ads).length === 0) {
-    return { started: false, message: 'No ad accounts under marketing.ads in crm.config.json' }
+    return { started: false, message: 'No ad accounts under marketing.ads in spool.config.json' }
   }
 
   const outcomes = yield* Effect.forEach(Object.entries(ads), ([key, account]) =>
@@ -971,7 +971,7 @@ export const adsInput = z.object({
 })
 
 /**
- * Replace what the CRM holds of one ad account with what the engine just read
+ * Replace what the Spool holds of one ad account with what the engine just read
  * (the `save_ads` tool). Campaigns the network no longer lists are dropped.
  */
 export const saveAds = Effect.fn('marketing.saveAds')(function* (input: z.output<typeof adsInput>) {

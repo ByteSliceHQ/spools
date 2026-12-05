@@ -21,10 +21,11 @@ import {
 } from '../../src/server/files'
 import { withObjectAccess } from '../../src/server/object-access'
 import * as records from '../../src/server/records'
+import { ReadOnlyCaller } from '../../src/server/runtime/access'
 import type { AppServices } from '../../src/server/runtime/app'
-import { crmConfig } from '../../src/server/spool'
+import { spoolConfig } from '../../src/server/spool'
 import { FileUpload, RecordFolder } from '../../src/server/store/tables'
-import type { CrmUser } from '../../src/server/users'
+import type { StaffUser } from '../../src/server/users'
 import { createFakeStore } from '../../src/testing/fake-file-store'
 import { db, installLiveServices, installStandIns, run } from '../../src/testing/run'
 import { isExampleApp, exampleTest as test } from './example-app'
@@ -33,13 +34,13 @@ import { isExampleApp, exampleTest as test } from './example-app'
 // played by an in-memory stand-in. The example app's companies and deals take
 // files; a deal's folder is made inside its company's. Contacts don't take files.
 const tag = `files${Date.now()}`
-const user: CrmUser = { id: `user_${tag}`, email: `ada.${tag}@example.com`, name: 'Ada' }
-const other: CrmUser = { id: `other_${tag}`, email: `bo.${tag}@example.com`, name: 'Bo' }
+const user: StaffUser = { id: `user_${tag}`, email: `ada.${tag}@example.com`, name: 'Ada' }
+const other: StaffUser = { id: `other_${tag}`, email: `bo.${tag}@example.com`, name: 'Bo' }
 const drive = '6eb2d950-7a37-4e6d-a637-765600c2da62'
 const sha = 'a'.repeat(64)
 const saved = { ...process.env }
 const savedFiles = extensions.files
-const savedLibrary = crmConfig().files
+const savedLibrary = spoolConfig().files
 const fake = createFakeStore()
 let companyId = ''
 let dealId = ''
@@ -50,7 +51,7 @@ beforeAll(async () => {
   process.env['FLASHDRIVE_DRIVE_ID'] = drive
   delete process.env['FLASHDRIVE_BASE_URL']
   await installStandIns({ fetch: (url, init) => fake.handle(url, init) })
-  crmConfig().files = { label: 'Company files', folders: ['Templates'] }
+  spoolConfig().files = { label: 'Company files', folders: ['Templates'] }
 
   // An app with other objects skips these tests; it mustn't make example records either.
   if (!isExampleApp) {
@@ -70,7 +71,7 @@ beforeAll(async () => {
 afterAll(async () => {
   await installLiveServices()
   extensions.files = savedFiles
-  crmConfig().files = savedLibrary
+  spoolConfig().files = savedLibrary
 
   for (const name of ['FLASHDRIVE_API_KEY', 'FLASHDRIVE_DRIVE_ID', 'FLASHDRIVE_BASE_URL']) {
     if (saved[name] === undefined) {
@@ -252,7 +253,7 @@ test("a record's own folder can be deleted, and the record gets a new one when i
   const fresh = await run(listFolder(after.folderId))
   expect([names(fresh.folders), fresh.files]).toEqual([['Contracts', 'Proposals'], []])
 
-  // The same when a folder is deleted in the drive itself, behind the CRM's back.
+  // The same when a folder is deleted in the drive itself, behind the Spool's back.
   const company = await run(recordFolder('companies', companyId))
   const gone = await run(createFolder(null, `Scratch ${tag}`))
   await run(changeFolder(after.folderId, { parentId: gone.id }))
@@ -264,7 +265,7 @@ test("a record's own folder can be deleted, and the record gets a new one when i
       method: 'DELETE',
       headers: {
         authorization: 'Bearer test-key',
-        'flashdrive-client': 'swirls-crm/1.1.2',
+        'flashdrive-client': 'spools/1.1.2',
         'flashdrive-write-protocol': 'server-v1',
         'if-match': etag,
       },
@@ -316,7 +317,7 @@ test("a file goes from the browser to the store, and onto the record's timeline 
     folder_id: proposals?.id,
   })
 
-  expect(fake.calls[0]?.headers['flashdrive-client']).toMatch(/^swirls-crm\/\d/)
+  expect(fake.calls[0]?.headers['flashdrive-client']).toMatch(/^spools\/\d/)
 
   // Until the store confirms it, the file is not in the folder.
   expect((await run(listFolder(String(proposals?.id)))).files).toEqual([])
@@ -488,7 +489,7 @@ test('a slow or relayed upload still lands, and a refused one says why', async (
 
   // A wrong key is reported as a setup problem, not in the store's own words.
   process.env['FLASHDRIVE_API_KEY'] = 'wrong'
-  await expect(start({})).rejects.toThrow("The file store refused this CRM's key.")
+  await expect(start({})).rejects.toThrow("The file store refused this Spool's key.")
   process.env['FLASHDRIVE_API_KEY'] = 'test-key'
 
   // Without the store configured nothing is attempted.
@@ -535,7 +536,7 @@ test('the store is told what it needs to hear about its caller, and a refusal is
   const made = await run(createFolder(null, `Gate ${tag}`))
 
   expect(fake.calls[0]?.headers).toMatchObject({
-    'flashdrive-client': 'swirls-crm/1.1.2',
+    'flashdrive-client': 'spools/1.1.2',
     'flashdrive-write-protocol': 'server-v1',
   })
 
@@ -564,7 +565,7 @@ test('the store is told what it needs to hear about its caller, and a refusal is
   fake.state.minimumClient = '9.0.0'
 
   await expect(run(listFolder(null))).rejects.toThrow(
-    'The file store needs a newer client than this CRM speaks.',
+    'The file store needs a newer client than this Spool speaks.',
   )
 
   fake.state.minimumClient = '1.1.1'
@@ -734,8 +735,22 @@ test("a record's folder is changed only by whoever may change the record: a read
   await run(records.deleteRecord('companies', fresh.id))
 })
 
+test('a caller that may only read (a read-only API key) lists the top level and makes nothing there', async () => {
+  const before = spoolConfig().files
+  spoolConfig().files = { label: `Reader files ${tag}`, folders: ['Kept'] }
+
+  try {
+    const asReader = Effect.provideService(listFolder(null), ReadOnlyCaller, true)
+    expect(names((await run(asReader)).folders)).not.toContain(`Reader files ${tag}`)
+    // Anyone else's first look makes it.
+    expect(names((await run(listFolder(null))).folders)).toContain(`Reader files ${tag}`)
+  } finally {
+    spoolConfig().files = before
+  }
+})
+
 test('a role that may change no record (`readOnly: true`) changes nothing in the shared library either', async () => {
-  const everything = Object.keys(crmConfig().objects)
+  const everything = Object.keys(spoolConfig().objects)
   const reads = withObjectAccess({ hidden: [], readOnly: everything })
   const top = await run(reads(listFolder(null)))
   const library = top.folders.find((f) => f.name === 'Company files')

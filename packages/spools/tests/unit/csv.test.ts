@@ -1,11 +1,11 @@
 import { expect, test } from 'bun:test'
 
-import { toPublicConfig } from '../../src/crm/config'
-import { crmConfigSchema } from '../../src/crm/config-schema'
-import { mapCsv, parseCsv, relationCells, titleKey } from '../../src/crm/csv'
+import { toPublicConfig } from '../../src/core/config'
+import { spoolConfigSchema } from '../../src/core/config-schema'
+import { mapCsv, parseCsv, relationCells, titleKey } from '../../src/core/csv'
 import raw from '../fixtures/example.config.json'
 
-const contacts = toPublicConfig(crmConfigSchema.parse(raw)).objects['contacts']!
+const contacts = toPublicConfig(spoolConfigSchema.parse(raw)).objects['contacts']!
 const relations = { companies: [{ id: 'co-1', title: 'Initech' }] }
 
 test('parseCsv handles quotes, escaped quotes, embedded newlines and CRLF', () => {

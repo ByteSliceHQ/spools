@@ -1,27 +1,27 @@
 # @swirls/create-spools
 
-Makes a new [Spool](https://spools.codes): a CRM you own, built on `@swirls/spools`.
+Makes a new [Spool](https://spools.codes): the backend of business software you own, built on
+`@swirls/spools`.
 
 ```bash
-bun create @swirls/spools my-crm
-cd my-crm
+bun create @swirls/spools my-app
+cd my-app
 bun run db:seed
 bun run dev
 ```
 
-| Option              | What it does                                       |
-| ------------------- | -------------------------------------------------- |
-| `--name <text>`     | Your business, as the CRM shows it                 |
-| `--domain <domain>` | Who may use the CRM: everyone with an address here |
-| `--email <address>` | Or one person                                      |
-| `--yes`             | Take the defaults instead of asking                |
-| `--no-install`      | Don't install packages or run the first-time setup |
+| Option              | What it does                                         |
+| ------------------- | ---------------------------------------------------- |
+| `--name <text>`     | Your business, as the Spool shows it                 |
+| `--domain <domain>` | Who may use the Spool: everyone with an address here |
+| `--email <address>` | Or one person                                        |
+| `--yes`             | Take the defaults instead of asking                  |
+| `--no-install`      | Don't install packages or run the first-time setup   |
 
-The new folder is a copy of the Spool the framework is developed on: its config, its route
-files, `src/spool.server.ts` for the services and `src/spool.ui.ts` for their browser halves.
-It is ready for [modules](https://spools.codes/docs/modules): `src/routes/__root.tsx` has the
-`SpoolUiProvider` their panels need, and `src/spool.ui.ts` the list to add them to. A Spool
-made with an earlier version adds both by hand
-([Upgrading](https://spools.codes/docs/upgrading#modules)).
+The new folder is a copy of the Spool the framework is developed on: its config,
+`src/spool.server.ts` for the services, `src/app/extensions.ts` for your own code, and one
+`src/server.ts` that answers the HTTP API at `/api/v1`. It has no pages, no React and no web
+framework. `examples/client.ts` shows the typed client, and
+[Front ends](https://spools.codes/docs/front-ends) has what to build yours on.
 
 Licensed under [Apache-2.0](./LICENSE).

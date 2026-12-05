@@ -1,27 +1,15 @@
 import { describe, expect, test } from 'bun:test'
 
-import { heldRoles, hiddenObjects, isAdmin, roleHome } from '../../src/crm/roles'
+import { heldRoles, isAdmin, roleHome } from '../../src/core/roles'
 
 const config = {
-  home: { create: 'deals', pipeline: { owner: ['owner', 'designer'] } },
+  home: { pipeline: { owner: ['owner', 'designer'] } },
   roles: {
-    sales: {
-      label: 'Sales',
-      hide: ['parts', 'kits'],
-      home: { create: true, pipeline: { owner: 'owner', team: false } },
-    },
-    designer: {
-      label: 'Designer',
-      hide: ['parts'],
-      home: { create: true, pipeline: { owner: 'designer', team: false } },
-    },
-    office: {
-      label: 'Office',
-      hide: ['deals', 'parts'],
-      home: { create: false, pipeline: false as const },
-    },
-    manager: { label: 'Manager', hide: [], home: { create: true, pipeline: { team: true } } },
-    helper: { label: 'Helper', hide: ['kits'] },
+    sales: { label: 'Sales', home: { pipeline: { owner: 'owner', team: false } } },
+    designer: { label: 'Designer', home: { pipeline: { owner: 'designer', team: false } } },
+    office: { label: 'Office', home: { pipeline: false as const } },
+    manager: { label: 'Manager', home: { pipeline: { team: true } } },
+    helper: { label: 'Helper' },
   },
 }
 
@@ -41,7 +29,6 @@ describe('the roles someone holds', () => {
 describe('Home by role', () => {
   test('with no role, Home is as the config has it', () => {
     expect(roleHome(config, [])).toEqual({
-      create: true,
       pipeline: { owners: ['owner', 'designer'], team: false },
     })
   })
@@ -69,33 +56,15 @@ describe('Home by role', () => {
   })
 
   test('a part of Home is left out only when every role held leaves it out', () => {
-    expect(roleHome(config, ['office'])).toEqual({ create: false, pipeline: null })
+    expect(roleHome(config, ['office'])).toEqual({ pipeline: null })
 
     expect(roleHome(config, ['office', 'sales'])).toEqual({
-      create: true,
       pipeline: { owners: ['owner'], team: false },
     })
   })
 
-  test('there is nothing to show without a pipeline or a New button in the config', () => {
-    expect(roleHome({ roles: config.roles }, ['sales'])).toEqual({ create: false, pipeline: null })
-    expect(roleHome({}, [])).toEqual({ create: false, pipeline: null })
-  })
-})
-
-describe('the sidebar by role', () => {
-  test('someone with no role is shown every object', () => {
-    expect(hiddenObjects(config, [])).toEqual([])
-  })
-
-  test('a role hides what it names', () => {
-    expect(hiddenObjects(config, ['sales'])).toEqual(['parts', 'kits'])
-    expect(hiddenObjects(config, ['manager'])).toEqual([])
-  })
-
-  test('several roles hide only what all of them hide', () => {
-    expect(hiddenObjects(config, ['sales', 'designer'])).toEqual(['parts'])
-    expect(hiddenObjects(config, ['sales', 'office'])).toEqual(['parts'])
-    expect(hiddenObjects(config, ['sales', 'manager'])).toEqual([])
+  test('there is nothing to show without a pipeline in the config', () => {
+    expect(roleHome({ roles: config.roles }, ['sales'])).toEqual({ pipeline: null })
+    expect(roleHome({}, [])).toEqual({ pipeline: null })
   })
 })

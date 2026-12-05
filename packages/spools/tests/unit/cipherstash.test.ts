@@ -107,14 +107,16 @@ describe('the CipherStash vault', () => {
     }
   })
 
-  test('without them nothing is sealed, it says what to set, and the SDK is never loaded', async () => {
+  test('in production without them nothing is sealed, it says what to set, and the SDK is never loaded', async () => {
     const saved = Object.fromEntries(
-      Object.keys(credentials).map((name) => [name, process.env[name]]),
+      [...Object.keys(credentials), 'NODE_ENV'].map((name) => [name, process.env[name]]),
     )
 
     for (const name of Object.keys(credentials)) {
       delete process.env[name]
     }
+
+    process.env['NODE_ENV'] = 'production'
 
     const rt = testRuntime(
       cipherstash().layer.pipe(
@@ -144,6 +146,7 @@ describe('the CipherStash vault', () => {
   test('says which service it is in the boot report', () => {
     const adapter = cipherstash()
     expect(adapter.id).toBe('cipherstash')
-    expect(adapter.features?.[0]?.vars).toEqual(Object.keys(credentials))
+    expect(adapter.features?.[0]?.check?.(credentials)).toBeNull()
+    expect(adapter.features?.[0]?.check?.({})).toContain('protects nothing')
   })
 })

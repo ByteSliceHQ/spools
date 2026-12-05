@@ -5,11 +5,11 @@ import type { AgentsError } from './errors'
 
 /**
  * The engine that runs a Spool's agents and workflows. Config targets such as
- * `"run": "swirls:new_contact"` start a workflow here, and the Ask page talks to
+ * `"run": "swirls:new_contact"` start a workflow here, and a front end talks to
  * the assistant through `chat`. Swirls is the one built in
- * (src/adapters/agents/swirls). Without an engine the CRM works as it is:
- * workflows are skipped and say so on the record's timeline, and the Ask page
- * says the assistant isn't connected.
+ * (src/adapters/agents/swirls). Without an engine the Spool works as it is:
+ * workflows are skipped and say so on the record's timeline, and the assistant's
+ * operations say it isn't connected.
  *
  * An engine never touches the database. It calls back into the tool API
  * (src/server/tools.ts).
@@ -18,7 +18,7 @@ import type { AgentsError } from './errors'
 /** A workflow that was started, or why it wasn't. */
 export type Run = { skipped: true; reason: string } | { skipped: false; executionId: string }
 
-/** The assistant's conversations, as the Ask page needs them. The engine keeps them: the CRM has no table for chats. */
+/** The assistant's conversations, as a front end's chat needs them. The engine keeps them: the Spool has no table for chats. */
 export type AssistantChat = {
   listSessions(options?: {
     limit?: number
@@ -45,7 +45,7 @@ export type AssistantChat = {
   readonly shared?: boolean
 }
 
-/** How many past chats the Ask page lists. */
+/** How many past chats are listed. */
 export const CHATS_LISTED = 30
 
 export class Agents extends Context.Service<
@@ -74,6 +74,6 @@ export class Agents extends Context.Service<
 }
 
 export type AgentsAdapter = Adapter<Agents> & {
-  /** What the Ask page shows when the assistant isn't connected: how to connect it. */
+  /** What a front end shows when the assistant isn't connected: how to connect it. */
   readonly setup?: string
 }

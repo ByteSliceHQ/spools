@@ -2,7 +2,7 @@ import { expect, test } from 'bun:test'
 
 import { Cause, Effect, Exit } from 'effect'
 
-import type { Filters } from '../../src/crm/filters'
+import type { Filters } from '../../src/core/filters'
 import * as records from '../../src/server/records'
 import * as service from '../../src/server/service'
 import { objectTable } from '../../src/server/spool'

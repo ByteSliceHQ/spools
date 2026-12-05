@@ -1,14 +1,14 @@
 {
   "name": "@swirls/spools",
   "version": "0.12.0",
-  "description": "Open source CRM framework for coding agents: sign-in, data, security, search, email and tests built in",
+  "description": "Open source backend for custom business software your coding agents build on: data, access rules, search, email, files and a typed API, with no interface of its own",
   "keywords": [
     "agents",
     "crm",
     "effect",
     "framework",
-    "swirls",
-    "tanstack-start"
+    "headless",
+    "swirls"
   ],
   "homepage": "https://spools.codes",
   "bugs": {
@@ -28,31 +28,35 @@
   ],
   "type": "module",
   "sideEffects": [
-    "./src/crm/ui/theme.css",
+    "./src/start.ts",
     "./src/cli/*.ts"
   ],
   "exports": {
     ".": "./src/index.ts",
     "./extensions": "./src/extensions.ts",
     "./module": "./src/module.ts",
+    "./modules": "./src/modules.ts",
     "./handlers": "./src/server/handlers.ts",
     "./adapter": "./src/adapter.ts",
     "./server": "./src/server/entry.ts",
     "./server/runtime": "./src/server/runtime/index.ts",
     "./server/*": "./src/server/*.ts",
-    "./start": "./src/server/middleware.ts",
+    "./start": "./src/start.ts",
+    "./start/client": "./src/start-client.ts",
+    "./headless": "./src/headless.ts",
+    "./http": "./src/server/http.ts",
+    "./client": "./src/client.ts",
+    "./query": "./src/query.ts",
+    "./react": "./src/react.ts",
+    "./state": "./src/state.ts",
+    "./operations": "./src/server/operations/index.ts",
     "./vite": "./src/vite.ts",
-    "./guides": "./src/crm/guides.ts",
     "./testing": "./src/testing/index.ts",
-    "./config-schema": "./src/crm/config-schema.ts",
-    "./scopes": "./src/crm/scopes.ts",
+    "./config-schema": "./src/core/config-schema.ts",
+    "./scopes": "./src/core/scopes.ts",
     "./oxlint": "./src/oxlint/index.ts",
-    "./pages/*": "./src/pages/*.tsx",
     "./api/*": "./src/api/*.ts",
-    "./ui/brand": "./src/crm/ui/brand.ts",
-    "./ui/*": "./src/crm/ui/*.tsx",
-    "./theme.css": "./src/crm/ui/theme.css",
-    "./auth/*/ui": "./src/adapters/auth/*/client.tsx",
+    "./auth/clerk/backend": "./src/adapters/auth/clerk/backend.ts",
     "./auth/*": "./src/adapters/auth/*/server.ts",
     "./database/*": "./src/adapters/database/*/server.ts",
     "./files/*": "./src/adapters/files/*/server.ts",
@@ -75,36 +79,42 @@
     "db:push:relations": "bun tests/support/push-relations.ts"
   },
   "dependencies": {
-    "@ai-sdk/react": "^3",
-    "@openuidev/lang-core": "1.2.0",
-    "@openuidev/react-lang": "1.2.0",
     "@swirls/sdk": "^2.2.0",
-    "ai": "^6",
-    "lucide-react": "^1.72.0",
-    "react-markdown": "10.1.0",
-    "remark-gfm": "4.0.1",
     "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@clerk/tanstack-react-start": "^1.7.26",
+    "@happy-dom/global-registrator": "^21.0.4",
+    "@tanstack/query-core": "^5.108.4"
   },
   "peerDependencies": {
     "@cipherstash/stack": "1.2.1",
-    "@clerk/tanstack-react-start": "^1.7.11",
+    "@clerk/backend": "^3.36.0",
+    "@clerk/tanstack-react-start": "^1.7.26",
     "@effect/sql-pg": "^4.1.5",
     "@effect/sql-pglite": "^4.1.5",
     "@electric-sql/pglite": "^0.5.16",
     "@oxlint/plugins": ">=1.90.0",
     "@prisma/orm-postgres": "8.0.0-rc.23",
-    "@tanstack/react-router": "^1.170.46",
     "@tanstack/react-start": "^1.169.5",
     "better-auth": "^1.7.27",
     "effect": "^4.1.5",
     "nitro": "^3.0.260903-beta",
     "react": "^19.0.0",
-    "react-dom": "^19.0.0",
     "resend": "^6.38.0",
     "vite": "^8.0.0"
   },
   "peerDependenciesMeta": {
+    "@tanstack/react-start": {
+      "optional": true
+    },
+    "react": {
+      "optional": true
+    },
     "@cipherstash/stack": {
+      "optional": true
+    },
+    "@clerk/backend": {
       "optional": true
     },
     "@clerk/tanstack-react-start": {

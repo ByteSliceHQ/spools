@@ -34,7 +34,7 @@ bun install --frozen-lockfile
 There is nothing to sign up for. With no keys set, the starter keeps its records in a Postgres inside the server (`apps/starter/.data/pglite`) and signs you in as `dev@example.com`.
 
 ```bash
-bun run dev             # the starter at http://localhost:3000, the website at http://127.0.0.1:8788
+bun run dev             # the starter's API at http://localhost:3000/api/v1, the website at http://127.0.0.1:8788
 bun run verify          # build, type checks, tests, lint, and formatting checks
 bun run fmt             # oxfmt (write)
 bun run fmt:check       # oxfmt --check
@@ -72,22 +72,14 @@ bun install
 bun run verify
 ```
 
-To see the starter signed out, as someone else, or with canned assistant replies:
+To see the starter signed out, or as someone else:
 
 ```bash
 DEV_AUTH_SIGNED_OUT=1 bun run demo
 DEV_AUTH_EMAIL=someone@else.test bun run demo            # not on the access list
-E2E_ASSISTANT=stub bun run --cwd apps/starter dev:e2e    # on :3100
 ```
 
-To test the starter's interface in a browser (Chromium, with Playwright), run `bun run test:e2e` from the root. It builds the starter with the stubbed sign-in, starts it on seeded databases of its own under `apps/starter/e2e/.data`, and runs the tests in `apps/starter/e2e/tests`. One server is the starter with record scopes laid over its config (`e2e/scoped.ts`), for the tests of what each branch's people see. It uses ports 4310 to 4315 (4313 is a stand-in OAuth provider for the Integrations page, 4315 a stand-in file store); set `E2E_PORT` to move them. For the tests of many-to-many relations it adds a Tags object to the starter's config there (`apps/starter/e2e/tags.ts`), without changing the starter.
-The first run needs the browser: `bunx playwright install chromium`.
-
-To run the React Doctor audit:
-
-```bash
-bun run doctor
-```
+A small front end on the starter's config is in [`examples/tanstack-start`](./examples/tanstack-start): `bun run dev` there serves it on port 3200.
 
 ## Find your way around
 
@@ -106,19 +98,19 @@ bun run doctor
 
 ## Prepare a change for review
 
-Keep a pull request focused on one problem. Follow the surrounding code conventions and explain any change to public behavior. A change to the tables or to `crm.config.json` needs a word on what people with data in them have to do.
+Keep a pull request focused on one problem. Follow the surrounding code conventions and explain any change to public behavior. A change to the tables or to `spool.config.json` needs a word on what people with data in them have to do.
 
 Some things we hold to:
 
 - **Extend, don't patch.** A change should add or use an extension point, so that nobody has to edit the framework to get what they need.
 - **Ports, not vendors.** The framework asks for a port and never imports an adapter, a vendor's SDK, or the app. Lint refuses it. An adapter that can't keep a port's promise is a reason to talk before bending the port.
 - **A new adapter** passes the tests the others do and works without an account in CI. See [writing an adapter](https://spools.codes/docs/adapters#write-your-own).
-- **Config first.** If a feature can be expressed in `crm.config.json`, add it to the schema with validation and a clear message, to the generator if it affects storage, and to the [configuration reference](./docs/configuration.md).
-- **Rules and access live in the data layer.** A record rule or role access is checked in `packages/spools/src/server/records.ts` for every caller, never only in a page or a server function. Anything new that reads records, or rows hung off them, checks role access and works under the record-scope guard. `asSystem` is what marks the server's own work: nothing else lifts either.
-- **A feature set is a module, not a patch.** Something an app could plug in (its objects, code, tables, panels) is written with the public APIs as a [module](./docs/modules.md), as [`examples/modules/approvals`](./examples/modules/approvals) is. The framework never learns a module's nouns.
+- **Config first.** If a feature can be expressed in `spool.config.json`, add it to the schema with validation and a clear message, to the generator if it affects storage, and to the [configuration reference](./docs/configuration.md).
+- **Rules and access live in the data layer.** A record rule or role access is checked in `packages/spools/src/server/records.ts` for every caller, never only in an operation or an endpoint. Anything new that reads records, or rows hung off them, checks role access and works under the record-scope guard. `asSystem` is what marks the server's own work: nothing else lifts either.
+- **A feature set is a module, not a patch.** Something an app could plug in (its objects, code, tables, settings) is written with the public APIs as a [module](./docs/modules.md), as [`examples/modules/approvals`](./examples/modules/approvals) is. The framework never learns a module's nouns.
 - **No built-in door for outsiders.** An endpoint for people who are not teammates is the app's own, behind `publicRoute`, from the helpers in `@swirls/spools/extensions`. A change there keeps each helper to one job, and says in [Security](./docs/security.md#your-own-door) what it guarantees.
-- **Pages draw times with `<RelativeTime>`**, so the server and the browser draw the same. A test reads the source for it.
-- **Generated files are committed.** Run `bun run crm:gen` in `apps/starter` after changing the config or the tables, and `bun run build` after adding a route. CI fails when they are out of date.
+- **Spools draws nothing.** No page, component or stylesheet goes in the framework. What a front end needs is an operation's answer, or state with no markup in `@swirls/spools/react` over pure rules in `@swirls/spools/state`.
+- **Generated files are committed.** Run `bun run gen` in `apps/starter` after changing the config or the tables. CI fails when they are out of date.
 
 Every commit follows [Conventional Commits](https://www.conventionalcommits.org/), and so does the pull request's title.
 

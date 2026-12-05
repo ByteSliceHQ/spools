@@ -19,7 +19,7 @@ import { Vault } from '../../src/server/runtime/vault'
 import { SignIns } from '../../src/server/sign-ins'
 import { Integration, MailboxSync } from '../../src/server/store/tables'
 import { mailboxStatus, syncAll } from '../../src/server/sync'
-import type { CrmUser } from '../../src/server/users'
+import type { StaffUser } from '../../src/server/users'
 import {
   bodyText,
   db,
@@ -29,15 +29,15 @@ import {
 } from '../../src/testing/run'
 import { exampleTest, isExampleApp } from './example-app'
 
-// Mailboxes connected on the Integrations page, next to the sign-in ones: the
+// Mailboxes connected, next to the sign-in ones: the
 // same sync and the same sending, with tokens from the vault instead of Clerk.
 // Clerk, the vault's cipher, the OAuth endpoints and the mail APIs are stubbed.
 const tag = `cmb${Date.now()}`
-const ada: CrmUser = { id: `user_ada_${tag}`, name: 'Ada', email: `ada.${tag}@acme.example.com` }
+const ada: StaffUser = { id: `user_ada_${tag}`, name: 'Ada', email: `ada.${tag}@acme.example.com` }
 // Dee signs in with an email and password: no Google or Microsoft account in Clerk.
-const dee: CrmUser = { id: `user_dee_${tag}`, name: 'Dee', email: `dee.${tag}@acme.example.com` }
+const dee: StaffUser = { id: `user_dee_${tag}`, name: 'Dee', email: `dee.${tag}@acme.example.com` }
 // Gus connected a mailbox and was then taken off the allowlist.
-const gus: CrmUser = { id: `user_gus_${tag}`, name: 'Gus', email: `gus.${tag}@acme.example.com` }
+const gus: StaffUser = { id: `user_gus_${tag}`, name: 'Gus', email: `gus.${tag}@acme.example.com` }
 const client = `sam.${tag}@example.com`
 const sales = `sales.${tag}@acme.example.com`
 
@@ -63,7 +63,7 @@ beforeAll(async () => {
     return
   }
 
-  process.env['APP_URL'] = 'https://crm.example.com'
+  process.env['APP_URL'] = 'https://api.example.com'
   process.env['APP_SECRET'] = 's'.repeat(40)
 
   for (const name of ['GOOGLE', 'MICROSOFT']) {
@@ -180,7 +180,7 @@ afterAll(async () => {
   }
 })
 
-async function connect(user: CrmUser, provider: 'google' | 'microsoft', email: string) {
+async function connect(user: StaffUser, provider: 'google' | 'microsoft', email: string) {
   profile = email
   const { url, cookie } = await go(createAuthRequest(provider, user.id))
   const state = new URL(url).searchParams.get('state')
@@ -265,7 +265,7 @@ exampleTest(
       [sales, true],
     ])
 
-    // Left to the CRM, the address it knows her by sends; the token comes from Clerk.
+    // Left to the Spool, the address it knows her by sends; the token comes from Clerk.
     mailCalls.length = 0
 
     expect(await go(sendFromMailbox(ada, message))).toEqual({
@@ -334,7 +334,7 @@ exampleTest(
   },
 )
 
-exampleTest('a mailbox whose owner may no longer use the CRM is not read', async () => {
+exampleTest('a mailbox whose owner may no longer use the Spool is not read', async () => {
   await connect(gus, 'microsoft', gus.email)
   expect((await go(listMailboxAccounts())).some((a) => a.userId === gus.id)).toBe(false)
   mailCalls.length = 0

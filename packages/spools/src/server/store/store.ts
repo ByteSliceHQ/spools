@@ -379,7 +379,7 @@ const read = <A, E>(name: string, work: Effect.Effect<A, E>): BackendRead<A> =>
 const write = <A, E>(name: string, work: Effect.Effect<A, E>): BackendWrite<A> =>
   work.pipe(Effect.mapError(asDatabaseError), Effect.withSpan(`Store.${name}`))
 
-// A write with no condition would reach every row. Nothing in the CRM means that.
+// A write with no condition would reach every row. Nothing in the Spool means that.
 const required = (which: AnyWhich, verb: string): Effect.Effect<Predicate> => {
   const predicate = predicateOf(which)
   return predicate
@@ -531,7 +531,7 @@ export function makeStore<BackendError>(backend: Backend<BackendError>): StoreSh
 
   // SAFETY: `shape` is the store on rows with their types gone; StoreShape is the same store
   // with each table's row and insert types on it. A table's row type is worked out from its
-  // columns (`defineTable` in table.ts, `CrmRecord` for an object's table in objects.ts), and
+  // columns (`defineTable` in table.ts, `SpoolRecord` for an object's table in objects.ts), and
   // every backend gives each column's value back as that column describes it: sql-store.ts
   // reads them with `decode`, the Prisma adapter checks them with `isRawRow`. What is written
   // is an insert type's values, each a column's and so a `Scalar`; an object's inserts are

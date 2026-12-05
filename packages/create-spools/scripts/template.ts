@@ -17,22 +17,16 @@ const FILES = [
   '.dockerignore',
   '.env.example',
   'Dockerfile',
-  'crm.config.json',
-  'crm.config.schema.json',
+  'spool.config.json',
+  'spool.config.schema.json',
   'prisma.config.ts',
   'prisma',
   'scripts/seed.ts',
-  'server.prod.ts',
   'src',
   'supabase/config.toml',
   'swirls',
   'tests',
-  'vercel.json',
-  'vite.config.ts',
 ]
-
-/** Scripts that are about developing the framework. */
-const NOT_SCRIPTS = new Set(['dev:e2e', 'demo'])
 
 await rm(out, { recursive: true, force: true })
 
@@ -56,23 +50,19 @@ const manifest = await Bun.file(join(starter, 'package.json')).json()
 const { version } = await Bun.file(join(here, '../spools/package.json')).json()
 const root = await Bun.file(join(here, '../../package.json')).json()
 
-const scripts = Object.fromEntries(
-  Object.entries(manifest.scripts).filter(([name]) => !NOT_SCRIPTS.has(name)),
-)
-
 await Bun.write(
   join(out, 'package.json'),
   `${JSON.stringify(
     {
-      name: 'my-crm',
+      name: 'my-app',
       version: '0.0.0',
       private: true,
       type: 'module',
       engines: manifest.engines,
       scripts: {
-        ...scripts,
+        ...manifest.scripts,
         lint: 'bunx --bun oxlint --deny-warnings',
-        check: 'bun run check-types && bun run lint && bun run crm:gen --no-emit && bun run test',
+        check: 'bun run check-types && bun run lint && bun run gen --no-emit && bun run test',
       },
       dependencies: { ...manifest.dependencies, '@swirls/spools': `^${version}` },
       devDependencies: {

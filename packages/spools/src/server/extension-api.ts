@@ -1,8 +1,8 @@
 import { Effect, Predicate } from 'effect'
 import { z } from 'zod'
 
-import type { ModuleTable } from '../crm/modules'
-import { SYSTEM_ACCESS } from '../crm/scopes'
+import type { ModuleTable } from '../core/modules'
+import { SYSTEM_ACCESS } from '../core/scopes'
 import type { RunContext, RunResult } from './actions'
 import * as actions from './actions'
 import * as appLimits from './app-limits'
@@ -11,7 +11,7 @@ import * as callers from './callers'
 import * as files from './files'
 import * as integrations from './integrations'
 import * as kept from './kept'
-import type { CrmValue, RecordInput } from './records'
+import type { SpoolValue, RecordInput } from './records'
 import * as records from './records'
 import { carriedPerson, carrying, CurrentRecord } from './runtime/access'
 import { type AppServices, filesProblems, runServer } from './runtime/app'
@@ -40,9 +40,9 @@ import * as workspace from './workspace'
 
 export type { RecordRef } from './files'
 export type { Connection, ConnectionGroup, IntegrationProvider } from './integrations'
-export type { ActivityInput, CrmRecord, ListQuery } from './records'
+export type { ActivityInput, SpoolRecord, ListQuery } from './records'
 export { runServer } from './runtime/app'
-export type { CrmUser } from './users'
+export type { StaffUser } from './users'
 
 /**
  * Runs your code as the server itself: every scope, read and write, in a
@@ -68,14 +68,14 @@ export const asSystem = <A>(work: () => Promise<A>): Promise<A> =>
  *
  * - a record (its object and id): run when it is the bound one, refused otherwise;
  * - `others`: it reaches other records, or can't say which it is about, so it is refused;
- * - `free`: it reaches no record, and writes nothing in the CRM.
+ * - `free`: it reaches no record, and writes nothing in the Spool.
  *
  * `getAccessToken` and `findConnections` are free, on purpose. They hand your
  * code a credential for another service, the team's included, and a hook that
  * a workflow's write-back sets off is exactly where an app pushes a changed
- * record to the books or the phone system. A token is no way into the CRM's
+ * record to the books or the phone system. A token is no way into the Spool's
  * records, and what your code sends with it is your code's to decide: the
- * binding keeps the CRM's own records to one, not what leaves for a service
+ * binding keeps the Spool's own records to one, not what leaves for a service
  * you connected. Nothing here writes to Marketing, which every scope reads.
  *
  * Every function has to say, so a new one doesn't build until it does. Work
@@ -125,11 +125,11 @@ export const recordFolder = (
 export const shareRecordFolder = (from: files.RecordRef, to: files.RecordRef): Promise<void> =>
   runServer(bound('shareRecordFolder', 'others', files.shareRecordFolder(from, to)))
 
-/** Everyone who may use the CRM, by name. */
-export const listCrmUsers = () =>
+/** Everyone who may use the Spool, by name. */
+export const listStaffUsers = () =>
   runServer(
     bound(
-      'listCrmUsers',
+      'listStaffUsers',
       'free',
       Users.use((users) => users.team),
     ),
@@ -143,7 +143,7 @@ const idOf = (person: For | undefined) =>
   person === undefined || person === null ? null : Predicate.isString(person) ? person : person.id
 
 /**
- * A current access token for an account connected on the Integrations page
+ * A current access token for an account connected
  * (refreshed when it is about to expire). For an app's handlers that call the
  * provider's API.
  *
@@ -523,7 +523,7 @@ export const writeKeptFields = (
   objectKey: string,
   recordId: string,
   values: RecordInput,
-  options?: { when?: Record<string, CrmValue> },
+  options?: { when?: Record<string, SpoolValue> },
 ) =>
   runServer(
     bound(

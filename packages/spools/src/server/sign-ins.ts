@@ -1,15 +1,15 @@
 import { Context, Effect, Layer } from 'effect'
 
-import { type ProviderId, providerOf } from '../crm/mailbox'
+import { type ProviderId, providerOf } from '../core/mailbox'
 import { Auth } from './runtime/auth'
 import { MailboxError, type StaffError } from './runtime/errors'
-import { type CrmUser, Users } from './users'
+import { type StaffUser, Users } from './users'
 
 /**
  * The mailboxes teammates sign in with, as the mail code sees them: which
- * Google and Microsoft accounts each CRM user signs in with, what each has
+ * Google and Microsoft accounts each Spool user signs in with, what each has
  * granted, and a current access token for one. The auth provider holds the
- * tokens; the CRM stores none for these accounts.
+ * tokens; the Spool stores none for these accounts.
  *
  * Tests replace the whole thing with `SignIns.layerTest({ ... })`.
  */
@@ -22,14 +22,14 @@ export type MailboxAccount = {
   accountEmail: string
   /** What the account has granted. Empty for a connected mailbox that has to be connected again. */
   scopes: string[]
-  /** Set when the mailbox was connected on the Integrations page; absent for the sign-in account. */
+  /** Set when the mailbox was connected; absent for the sign-in account. */
   connectionId?: string
   /** A connected mailbox whose provider turned the stored grant down. */
   needsReconnect?: boolean
 }
 
 const toAccounts = (
-  user: CrmUser,
+  user: StaffUser,
   accounts: { provider: string; email: string; scopes: string[] }[],
 ) =>
   accounts.flatMap((a): MailboxAccount[] => {
@@ -40,11 +40,11 @@ const toAccounts = (
   })
 
 type Shape = {
-  /** Every CRM user's Google and Microsoft sign-in accounts. */
+  /** Every Spool user's Google and Microsoft sign-in accounts. */
   readonly all: Effect.Effect<MailboxAccount[], StaffError>
-  readonly of: (user: CrmUser) => Effect.Effect<MailboxAccount[], StaffError>
-  /** Everyone who may use the CRM, to put a name to a connected mailbox. */
-  readonly people: Effect.Effect<CrmUser[], StaffError>
+  readonly of: (user: StaffUser) => Effect.Effect<MailboxAccount[], StaffError>
+  /** Everyone who may use the Spool, to put a name to a connected mailbox. */
+  readonly people: Effect.Effect<StaffUser[], StaffError>
   /** A current access token for a sign-in account, or null when the auth provider has none. */
   readonly token: (
     userId: string,
@@ -52,7 +52,7 @@ type Shape = {
   ) => Effect.Effect<string | null, MailboxError>
 }
 
-export class SignIns extends Context.Service<SignIns, Shape>()('crm/SignIns') {
+export class SignIns extends Context.Service<SignIns, Shape>()('spools/SignIns') {
   static readonly layer = Layer.effect(
     SignIns,
     Effect.gen(function* () {
@@ -87,8 +87,8 @@ export class SignIns extends Context.Service<SignIns, Shape>()('crm/SignIns') {
   /** Accounts, people and tokens from plain functions (tests). A token function may throw a `MailboxError`. */
   static readonly layerTest = (source: {
     all: () => Promise<MailboxAccount[]>
-    of: (user: CrmUser) => Promise<MailboxAccount[]>
-    people: () => Promise<CrmUser[]>
+    of: (user: StaffUser) => Promise<MailboxAccount[]>
+    people: () => Promise<StaffUser[]>
     token: (userId: string, provider: ProviderId) => Promise<string | null>
   }) =>
     Layer.succeed(

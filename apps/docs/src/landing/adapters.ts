@@ -120,15 +120,7 @@ export const ports = [
   {
     id: 'vault',
     label: 'Vault',
-    optional: true,
     choices: [
-      {
-        label: 'AES',
-        call: 'aes()',
-        module: '@swirls/spools/vault/aes',
-        names: ['aes'],
-        variables: ['VAULT_KEY'],
-      },
       {
         label: 'CipherStash',
         call: 'cipherstash()',
@@ -136,6 +128,13 @@ export const ports = [
         names: ['cipherstash'],
         packages: ['@cipherstash/stack'],
         variables: ['CS_WORKSPACE_CRN', 'CS_CLIENT_ID', 'CS_CLIENT_KEY', 'CS_CLIENT_ACCESS_KEY'],
+      },
+      {
+        label: 'AES',
+        call: 'aes()',
+        module: '@swirls/spools/vault/aes',
+        names: ['aes'],
+        variables: ['VAULT_KEY'],
       },
     ],
   },
@@ -190,12 +189,12 @@ export function spoolFile(selection: Selection) {
   return [
     "import { defineSpool } from '@swirls/spools'",
     ...imports,
-    "import crm from '../crm.config.json' with { type: 'json' }",
+    "import config from '../spool.config.json' with { type: 'json' }",
     ...extras,
     "import extensions from './app/extensions'",
     '',
     'export default defineSpool({',
-    '  crm,',
+    '  config,',
     '  extensions,',
     ...lines.map(({ port, choice }) => `  ${port.id}: ${choice.call},`),
     '})',

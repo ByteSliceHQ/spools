@@ -1,4 +1,4 @@
-// Runs from the "Enrich with AI" action on a contact (crm.config.json).
+// Runs from the "Enrich with AI" action on a contact (spool.config.json).
 // Searches the web for the contact and their company, summarizes what it finds,
 // and writes the result to the contact's timeline.
 
@@ -9,7 +9,7 @@ workflow enrich_contact {
   root {
     type: code
     label: "Build search query"
-    inputSchema: crm_event
+    inputSchema: spool_event
     outputSchema: @json {
       {
         "type": "object",
@@ -76,14 +76,14 @@ workflow enrich_contact {
     type: http
     label: "Write enrichment to timeline"
     method: "POST"
-    secrets: { crm_app: [CRM_APP_URL, CRM_APP_TOKEN] }
-    url: @ts { return context.secrets.crm_app.CRM_APP_URL + "/api/swirls/tools/add_note" }
+    secrets: { spool_app: [SPOOL_APP_URL, SPOOL_APP_TOKEN] }
+    url: @ts { return context.secrets.spool_app.SPOOL_APP_URL + "/api/swirls/tools/add_note" }
     headers: @ts {
       const headers = {
-        "Authorization": "Bearer " + context.secrets.crm_app.CRM_APP_TOKEN,
+        "Authorization": "Bearer " + context.secrets.spool_app.SPOOL_APP_TOKEN,
         "Content-Type": "application/json"
       }
-      // With record scopes the CRM hands this run a grant: it goes back in this header, and nowhere else.
+      // With record scopes the Spool hands this run a grant: it goes back in this header, and nowhere else.
       const grant = context.nodes.root.input.grant
       return grant ? { ...headers, "X-Spools-Grant": String(grant) } : headers
     }

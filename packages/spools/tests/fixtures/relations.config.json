@@ -1,18 +1,32 @@
 {
   "version": 1,
-  "app": { "name": "Relations Test" },
-  "access": { "allowedDomains": ["example.com"] },
+  "app": {
+    "name": "Relations Test"
+  },
+  "access": {
+    "allowedDomains": ["example.com"]
+  },
   "objects": {
     "companies": {
       "label": "Company",
       "labelPlural": "Companies",
       "titleField": "name",
       "fields": {
-        "name": { "type": "text", "required": true, "searchable": true },
-        "tags": { "type": "relations", "to": "tags" }
+        "name": {
+          "type": "text",
+          "required": true,
+          "searchable": true
+        },
+        "tags": {
+          "type": "relations",
+          "to": "tags"
+        }
       },
       "views": [
-        { "id": "all", "label": "All companies", "type": "table", "columns": ["name", "tags"] }
+        {
+          "id": "all",
+          "label": "All companies"
+        }
       ]
     },
     "people": {
@@ -20,40 +34,72 @@
       "labelPlural": "People",
       "titleField": "name",
       "fields": {
-        "name": { "type": "text", "required": true, "searchable": true },
+        "name": {
+          "type": "text",
+          "required": true,
+          "searchable": true
+        },
         "status": {
           "type": "select",
           "default": "new",
-          "options": [{ "value": "new" }, { "value": "active" }]
+          "options": [
+            {
+              "value": "new"
+            },
+            {
+              "value": "active"
+            }
+          ]
         },
-        "company": { "type": "relation", "to": "companies" },
-        "tags": { "type": "relations", "to": "tags", "label": "Tags" },
-        "teams": { "type": "relations", "to": "teams" },
-        "mentors": { "type": "relations", "to": "people" },
-        "interests": { "type": "relations", "to": "tags" },
-        "mentees": { "type": "relations", "to": "people", "inverse": "mentors" }
+        "company": {
+          "type": "relation",
+          "to": "companies"
+        },
+        "tags": {
+          "type": "relations",
+          "to": "tags",
+          "label": "Tags"
+        },
+        "teams": {
+          "type": "relations",
+          "to": "teams"
+        },
+        "mentors": {
+          "type": "relations",
+          "to": "people"
+        },
+        "interests": {
+          "type": "relations",
+          "to": "tags"
+        },
+        "mentees": {
+          "type": "relations",
+          "to": "people",
+          "inverse": "mentors"
+        }
       },
       "views": [
         {
           "id": "all",
           "label": "All people",
-          "type": "table",
-          "columns": ["name", "company", "tags", "teams"],
-          "sort": { "field": "name", "dir": "asc" }
+          "sort": {
+            "field": "name",
+            "dir": "asc"
+          }
         },
         {
           "id": "tagged",
           "label": "Tagged",
-          "type": "table",
-          "columns": ["name", "tags"],
-          "filters": [{ "field": "tags", "op": "notEmpty" }]
+          "filters": [
+            {
+              "field": "tags",
+              "op": "notEmpty"
+            }
+          ]
         },
         {
           "id": "board",
-          "label": "By status",
-          "type": "board",
-          "groupBy": "status",
-          "cardFields": ["tags", "teams"]
+          "label": "By status"
         }
       ]
     },
@@ -62,12 +108,27 @@
       "labelPlural": "Tags",
       "titleField": "name",
       "fields": {
-        "name": { "type": "text", "required": true, "searchable": true },
-        "interested": { "type": "relations", "to": "people", "inverse": "interests" },
-        "people": { "type": "relations", "to": "people", "inverse": "tags" }
+        "name": {
+          "type": "text",
+          "required": true,
+          "searchable": true
+        },
+        "interested": {
+          "type": "relations",
+          "to": "people",
+          "inverse": "interests"
+        },
+        "people": {
+          "type": "relations",
+          "to": "people",
+          "inverse": "tags"
+        }
       },
       "views": [
-        { "id": "all", "label": "All tags", "type": "table", "columns": ["name", "people"] }
+        {
+          "id": "all",
+          "label": "All tags"
+        }
       ]
     },
     "teams": {
@@ -75,9 +136,18 @@
       "labelPlural": "Teams",
       "titleField": "name",
       "fields": {
-        "name": { "type": "text", "required": true, "searchable": true }
+        "name": {
+          "type": "text",
+          "required": true,
+          "searchable": true
+        }
       },
-      "views": [{ "id": "all", "label": "All teams", "type": "table", "columns": ["name"] }]
+      "views": [
+        {
+          "id": "all",
+          "label": "All teams"
+        }
+      ]
     }
   }
 }

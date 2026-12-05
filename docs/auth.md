@@ -2,12 +2,12 @@
 
 Two separate things decide who gets into a Spool.
 
-- **The auth adapter** says who someone is. You choose it in `src/spool.server.ts`, and
-  its browser half in `src/spool.ui.ts`.
-- **The access list** in `crm.config.json` says whether they may come in. It compares
+- **The auth adapter** says who someone is. You choose it in `src/spool.server.ts`.
+- **The access list** in `spool.config.json` says whether they may come in. It compares
   their email address, and only one the auth provider has verified as theirs, with
-  `access.allowedEmails` and `access.allowedDomains`. Anyone else who signs in sees a
-  page saying they have no access.
+  `access.allowedEmails` and `access.allowedDomains`. Anyone else who signs in is refused
+  every operation with a 403, and `session.get` answers them with `signedIn: true` and no
+  `user`, so a front end can say they have no access.
 
 ```json
 "access": { "allowedDomains": ["acme.com"], "allowedEmails": ["accountant@example.org"] }
@@ -22,21 +22,70 @@ takes effect within one.
 | `betterAuth()` | You want it in your own database, with no outside service  |
 | `devAuth()`    | Development, tests and demos. Refuses to run in production |
 
+The adapter is the server's side only. The sign-in form, the account button and signing out
+are your front end's to draw, with the provider's own kit for its framework.
+
+## How a caller is known
+
+Every request to the HTTP API says who is asking in one of three ways
+([Who is asking](front-ends.md#who-is-asking)):
+
+- **The session cookie**, for a front end on the same site as the API. The auth adapter reads
+  it from the request. A request from a page on another site is refused.
+- **A sign-in token**, sent as `Authorization: Bearer <token>`, for a front end on another
+  site. The server takes one only when `src/server.ts` names the front ends whose tokens
+  count, in `tokens.authorizedParties`, and lets their pages call with `origins`:
+
+  ```ts
+  const spools = headlessServer({
+    tokens: { authorizedParties: ['https://app.example.com'] },
+    origins: ['https://app.example.com'],
+  })
+  ```
+
+- **An API key**, sent the same way, for a script or a service. Keys are taken only when
+  `src/server.ts` says `keys: true`, and are made with `bunx spools keys create --name ...
+  --as <email>`. A key acts as that one teammate ([API keys](front-ends.md#api-keys)).
+
+A request with a bearer token is judged by the token alone, and a cookie sent with it counts
+for nothing. Whichever way they are known, the caller must be on the access list.
+
 ## Clerk
 
 ```ts
 // src/spool.server.ts
-import { clerk } from "@swirls/spools/auth/clerk";
-auth: clerk(),
+import { clerk } from '@swirls/spools/auth/clerk/backend'
 
-// src/spool.ui.ts
-import { clerkClient } from "@swirls/spools/auth/clerk/ui";
-export const authClients = [clerkClient];
+auth: clerk(),
 ```
 
-Set `CLERK_PUBLISHABLE_KEY` and `CLERK_SECRET_KEY`, and install
-`@clerk/tanstack-react-start`. Under Restrictions in the Clerk dashboard, limit sign-ups
-to your team; the access list is checked either way.
+Set `CLERK_PUBLISHABLE_KEY` and `CLERK_SECRET_KEY`, and install `@clerk/backend`. Under
+Restrictions in the Clerk dashboard, limit sign-ups to your team; the access list is checked
+either way.
+
+There are two imports of the same adapter:
+
+| Import                              | For                                                                                                                                |
+| ----------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
+| `@swirls/spools/auth/clerk/backend` | A Spool with no web framework, which is what a new Spool is. It reads the session from the request itself with Clerk's backend SDK |
+| `@swirls/spools/auth/clerk`         | A Spool inside an app on TanStack Start. Clerk's middleware reads the session, and the app installs `@clerk/tanstack-react-start`  |
+
+Your front end signs people in with Clerk's components for its framework, and Clerk keeps the
+session cookie fresh in the browser.
+
+Both take a session only from your own front end. The backend adapter takes a session cookie
+only when Clerk issued it to the origin of `APP_URL`, or to the origins you name with
+`clerk({ authorizedParties: [...] })` when the front end lives at another address. A
+production server that has neither takes no session, so a token made for another app on the
+same Clerk instance never opens the Spool. It reads the cookie only: a bearer token is left to
+the token check above. A session Clerk would renew by sending the browser away and back
+counts as signed out, because an API can't redirect, and Clerk's browser kit renews the
+cookie before that is needed.
+
+On TanStack Start, Clerk's middleware is told the origin of `APP_URL` on a production server,
+or the origins in `clerk({ authorizedParties: [...] })` in any mode. The app adds
+`authMiddleware` from `@swirls/spools/start` to its request middleware, which runs the
+adapter's ([In a TanStack Start app](front-ends.md#in-a-tanstack-start-app)).
 
 Clerk holds the Google and Microsoft tokens of the accounts people sign in with, which is
 how their [mail and calendar](mailbox.md) are read. It can also make the token that signs
@@ -50,12 +99,9 @@ role in one organization.
 
 ```ts
 // src/spool.server.ts
-import { betterAuth } from "@swirls/spools/auth/better-auth";
-auth: betterAuth(),
+import { betterAuth } from '@swirls/spools/auth/better-auth'
 
-// src/spool.ui.ts
-import { betterAuthClient } from "@swirls/spools/auth/better-auth/ui";
-export const authClients = [betterAuthClient];
+auth: betterAuth(),
 ```
 
 [Better Auth](https://better-auth.com) runs inside your server and keeps its users, sessions
@@ -63,9 +109,25 @@ and accounts in your own database. People sign in with a link sent to their addr
 Google or Microsoft. There are no passwords. Only someone on the access list is sent a link
 or gets an account.
 
-Install `better-auth`, then run `bun run crm:gen` and `bun run db:push` to create its four
+Install `better-auth`, then run `bun run gen` and `bun run db:push` to create its four
 tables (`auth_users`, `auth_sessions`, `auth_accounts`, `auth_verifications`). PGlite creates
 them itself.
+
+Sign-in runs from this server under `/api/auth`, and the cookie is this site's, so serve the
+front end from the same origin as the API (`APP_URL`), behind one proxy if they are two
+servers. Your front end draws the sign-in page and calls these:
+
+| Request                             |                                                                       |
+| ----------------------------------- | --------------------------------------------------------------------- |
+| `GET /api/auth/methods`             | Which ways to sign in are set up: `{ link, google, microsoft }`       |
+| `POST /api/auth/sign-in/magic-link` | Sends a link to an address                                            |
+| `GET /api/auth/magic-link/verify`   | Uses a link up and signs its person in                                |
+| `POST /api/auth/sign-in/social`     | Starts signing in with Google or Microsoft                            |
+| `POST /api/auth/link-social`        | Asks a signed-in person's Google or Microsoft account for more scopes |
+| `GET /api/auth/list-accounts`       | The accounts the signed-in person signs in with                       |
+| `POST /api/auth/sign-out`           | Ends the session                                                      |
+
+Besides those and the two providers' callbacks, nothing of Better Auth's is answered there.
 
 | Variable                                         |                                                                                                                                                                                                                          |
 | ------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
@@ -81,9 +143,13 @@ everyone is signed out when the server restarts.
 
 **Links by email** need an email provider in production (`RESEND_API_KEY` and `EMAIL_FROM`,
 or another [email adapter](adapters.md)). In development the link is written to the log. A
-link works once, for ten minutes. Opening it shows a page with one button, because mail
-filters open links to check them and would otherwise use it up. The answer to asking for a
-link is the same, and takes the same time, whether or not the address is on the access list.
+link works once, for ten minutes. It opens `<APP_URL>/sign-in#link=<token>`, a page of your
+front end's, which asks for one click and then calls `/api/auth/magic-link/verify` with the
+token. The click is there because mail filters open links to check them and would otherwise
+use the link up, and the server sends a verify request that comes from another site back to
+`/sign-in`. A sign-in that is refused ends at `/sign-in?error=<code>`. The answer to asking
+for a link is the same, and takes the same time, whether or not the address is on the access
+list.
 
 **Microsoft** lets any organization put any address in its own people's profiles, so an
 address counts only when Microsoft says who owns it. Either set `MICROSOFT_TENANT_ID` to your
@@ -91,10 +157,10 @@ own organization, whose word is then taken, or add the `xms_edov` or
 `verified_primary_email` optional claim to the ID token in the app's registration. Without
 one or the other, signing in with Microsoft always fails.
 
-**Mail and calendar.** "Open profile" in the mailbox panel asks Google or Microsoft for the
+**Mail and calendar.** `POST /api/auth/link-social` asks Google or Microsoft for the
 [mailbox scopes](mailbox.md). The account must have the address the person signs in with. If
-you use the Integrations page too, keep its redirect URIs
-(`<APP_URL>/api/integrations/<provider>/callback`) on the same client.
+teammates also [connect accounts](integrations.md), keep the redirect URIs of those
+connections (`<APP_URL>/api/integrations/<provider>/callback`) on the same client.
 
 **Swirls** needs `SWIRLS_API_KEY`, because Better Auth gives no identity token that Swirls
 could check.
@@ -109,9 +175,9 @@ once.
 ## The development sign-in
 
 `devAuth()` signs every request in as one person: whoever `DEV_AUTH_EMAIL` names, or the
-first address the access list lets in. `DEV_AUTH_SIGNED_OUT=1` shows the app signed out.
+first address the access list lets in. `DEV_AUTH_SIGNED_OUT=1` answers every request as a signed-out visitor.
 A new Spool uses it until you set a real provider's keys. It refuses to run with
-`NODE_ENV=production`, and a production build leaves it out.
+`NODE_ENV=production`.
 
 ## Record scopes
 
@@ -125,7 +191,7 @@ each person holds.
   option's `value` an organization's id and its `label` the name people know it by) and the
   role is the membership's without Clerk's prefix: `org:member` is `member` in
   `scopes.roles`. The organization active in the session is the scope the person works in;
-  switching with Clerk's own switcher switches the CRM. Every membership and every
+  switching with Clerk's own switcher switches the scope. Every membership and every
   organization is read, however many there are. Not run against a live Clerk account yet:
   the mapping and the paging are tested against a stand-in for Clerk's API.
 
@@ -134,7 +200,7 @@ each person holds.
   anyone any role in it, and Clerk's built-in `org:admin` is held by whoever runs any
   organization at all. An organization like that holds no records, but if it counted as a
   scope its maker would "write a scope", and whoever writes a scope may change what is
-  shared: shared objects' records, shared views, the file library, Marketing, the team's
+  shared: shared objects' records, shared views, the file library, marketing, the team's
   connections. So nothing is taken on an organization's word. You name the organizations
   that are scopes, and the ones a role marked `all` counts from, by id:
 
@@ -157,7 +223,7 @@ each person holds.
 
   Adding a branch is adding its organization's id to `scopesFrom` and deploying. Turning
   organization creation by users off in the Clerk dashboard is still worth doing, so the
-  list of organizations stays yours, but the CRM does not depend on it.
+  list of organizations stays yours, but the Spool does not depend on it.
 
   **Why the id and not the slug.** A slug reads better in a config, but it is not Clerk's to
   keep: an organization's administrators can rename it, and a slug let go of (by a rename, or
@@ -181,32 +247,33 @@ each person holds.
   [`src/app/extensions.ts`](extending.md#scopes-who-holds-what).
 
 What a person holds is kept for a minute, as the access list is, so the provider is not asked
-on every click. Taking a scope away from someone takes effect within that minute. Switching
+on every request. Taking a scope away from someone takes effect within that minute. Switching
 the scope you work in is not kept: it applies to the next request.
 
-## Tokens from your own front end
+## Tokens
 
-A front end of your own for people who are not teammates forwards each person's sign-in token
+A sign-in token sent as a bearer token is checked the same way wherever it arrives: at the
+HTTP API, for teammates (`tokens.authorizedParties`), and at an endpoint of your own for
+people who are not teammates
 ([Building your own door](extending.md#building-your-own-door)). Checking it is an optional
 capability of an auth adapter (`tokens` on the adapter, the `Tokens` port in
 `packages/spools/src/server/runtime/tokens.ts`), behind `verifyToken(token, { authorizedParties
 })` in `@swirls/spools/extensions`: the user id it was issued to, or null, never a failure.
 Without it every token is null.
 
-| Adapter        | Tokens                                                                                                                                                                                                                                                                                                                                                                    |
-| -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `clerk()`      | A session token of the same Clerk instance, issued to one of the origins you name (`azp`), checked with Clerk's `authenticateRequest` on a request that carries only the bearer header. `CLERK_JWT_KEY` lets it check offline; without it a token naming a key the instance doesn't have is refused before Clerk is asked, and the keys are fetched at most once a minute |
-| `devAuth()`    | The tokens of `outsiders: [{ id, name, email, token }]`, people the directory knows who are never on the team list. Origins are not checked                                                                                                                                                                                                                               |
-| `betterAuth()` | None. Its session tokens are the session cookie's value, with no audience: a teammate's token from the CRM itself would count, and nothing ties one to your front end. `verifyToken` gets null for every token                                                                                                                                                            |
+| Adapter        | Tokens                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
+| -------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `clerk()`      | A session token of the same Clerk instance, issued to one of the origins you name (`azp`), checked with Clerk's `authenticateRequest` on a request that carries only the bearer header. `CLERK_JWT_KEY` lets it check offline; without it a token naming a key the instance doesn't have is refused before Clerk is asked, and the keys are fetched at most once a minute                                                                                        |
+| `devAuth()`    | The tokens of `outsiders: [{ id, name, email, token }]`, people the directory knows who are never on the team list. Origins are not checked                                                                                                                                                                                                                                                                                                                      |
+| `betterAuth()` | None unless you ask: `betterAuth({ bearer: true })` takes a session's own token, which the answer that signs someone in then carries in a `set-auth-token` header. It is the session, with no front end to name, so `authorizedParties` is not read: a token from any front end of this server would count. Its signature is checked before anything is read. Without `bearer`, `verifyToken` gets null for every token and an `Authorization` header is ignored |
 
 A session cookie sent with such a request counts for nothing: only the bearer token is checked.
 
 ## Your own
 
-An auth adapter has a server half (a directory of people, the session of a request, and
-optionally middleware and endpoints under `/api/auth`) and a browser half (the sign-in
-form, the account button, signing out). Both contracts are short:
-`packages/spools/src/server/runtime/auth.ts` and `packages/spools/src/crm/ui/auth.tsx`.
+An auth adapter is a directory of people, the session of a request, and optionally endpoints
+under `/api/auth`, a resolver of scopes or roles, and a token check. The contract is short:
+[`packages/spools/src/server/runtime/auth.ts`](../packages/spools/src/server/runtime/auth.ts).
 
 The one rule that matters is that `AuthUser.email` is an address the provider has
 verified, or null. The access list trusts it.

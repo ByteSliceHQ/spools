@@ -3,7 +3,7 @@
  * helpers that keep every adapter's time limits and failures the same. See
  * docs/adapters.md.
  */
-export { titleFrom } from './crm/assistant'
+export { titleFrom } from './core/assistant'
 export type { Adapter, Env, Feature, Requirement } from './server/runtime/adapter'
 export { atLeast } from './server/runtime/adapter'
 export {

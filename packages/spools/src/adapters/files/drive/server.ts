@@ -166,7 +166,7 @@ const make = (blobs: Blobs) =>
 
     const ready = Effect.flatMap(blobs.problems, (problems) =>
       problems.length > 0
-        ? Effect.fail(new FilesError({ message: "Files haven't been set up for this CRM yet." }))
+        ? Effect.fail(new FilesError({ message: "Files haven't been set up for this Spool yet." }))
         : Effect.void,
     )
 

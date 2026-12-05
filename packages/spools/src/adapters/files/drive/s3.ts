@@ -19,7 +19,7 @@ import { type Blobs, gone, isKey } from './blobs'
  *
  * The browser sends bytes straight to the bucket with a link signed for one
  * object, and opens a file by one that lasts five minutes. The bucket's CORS
- * rules must let the CRM's own address PUT with a content-type header.
+ * rules must let the Spool's own address PUT with a content-type header.
  *
  * A signed link can't hold the browser to a size or a hash, and a bucket can't
  * be asked an object's SHA-256 this way: an upload is checked by its size.
@@ -69,8 +69,8 @@ const codeOf = (cause: unknown): string =>
 const refusal = ({ code }: Refused) =>
   new FilesError({
     message: DEFINITE.has(code)
-      ? "The file store refused this CRM's key. Ask whoever runs the CRM to check the bucket and its key."
-      : "The file store didn't do that. Try again in a moment; if it keeps happening, ask whoever runs the CRM to check the bucket.",
+      ? "The file store refused this Spool's key. Ask whoever runs the Spool to check the bucket and its key."
+      : "The file store didn't do that. Try again in a moment; if it keeps happening, ask whoever runs the Spool to check the bucket.",
     code,
   })
 
@@ -125,7 +125,7 @@ export function s3Blobs(options: S3Options = {}): Blobs {
 
   const client = Effect.flatMap(settings, ({ problems, ...s }) =>
     problems.length > 0
-      ? Effect.fail(new FilesError({ message: "Files haven't been set up for this CRM yet." }))
+      ? Effect.fail(new FilesError({ message: "Files haven't been set up for this Spool yet." }))
       : Effect.sync(() => new Bun.S3Client(s)),
   )
 

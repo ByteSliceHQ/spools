@@ -3,13 +3,13 @@ import { type Duration, Effect, Schedule } from 'effect'
 import { Timeout } from './errors'
 
 /**
- * How long the CRM waits for each outside service, and when it tries again.
+ * How long the Spool waits for each outside service, and when it tries again.
  * One table, so the limits can be reviewed (and changed) in one place. Each
  * service applies its row with `withPolicy`; no call site sets its own. An
  * adapter puts its provider's name to its port's row.
  *
  * Retries are only for calls that are safe to repeat: reads, and writes that
- * carry an idempotency key. A timeout stops the CRM waiting; it does not stop
+ * carry an idempotency key. A timeout stops the Spool waiting; it does not stop
  * work already started on the other side (a Postgres query, a Swirls run).
  */
 export type Policy = {

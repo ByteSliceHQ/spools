@@ -274,21 +274,46 @@ describe('copies racing from several servers', () => {
     let inside = 0
     let most = 0
 
+    // The copy that runs holds its work until every other copy has had its answer, so each of
+    // them arrives while it is still running however slow the machine is. A copy that never
+    // answers lets it go after a while, and the statuses then say what went wrong.
+    let answered = 0
+    let letGo: () => void = () => undefined
+
+    const others = new Promise<void>((resolve) => {
+      letGo = resolve
+    })
+
+    const patience = setTimeout(letGo, 20_000)
+
     const work = Effect.sync(() => {
       ran++
       inside++
       most = Math.max(most, inside)
     }).pipe(
-      // Long enough that every copy arrives while the first is still running.
+      // Long enough to ask who is connected while it runs.
       Effect.delay('150 millis'),
+      Effect.tap(() => Effect.promise(() => others)),
       Effect.tap(() => Effect.sync(() => inside--)),
       Effect.as(Response.json({ ok: true }, { status: 201 })),
+    )
+
+    const copy = replayable(claim, work).pipe(
+      Effect.onExit(() =>
+        Effect.sync(() => {
+          answered++
+
+          if (answered >= SERVERS * EACH - 1) {
+            letGo()
+          }
+        }),
+      ),
     )
 
     const running = servers(SERVERS, Vault.none)
 
     try {
-      const racing = onAll(running, replayable(claim, work), EACH)
+      const racing = onAll(running, copy, EACH)
       // Halfway through the first copy's work: who is connected to the world's database.
       await Bun.sleep(75)
       const connections = MANY_CONNECTIONS ? await connectedNow() : 0
@@ -296,6 +321,7 @@ describe('copies racing from several servers', () => {
       const statuses = exits.map((exit) => (Exit.isSuccess(exit) ? exit.value.status : 0))
       return { statuses: statuses.toSorted(), ran, most, connections }
     } finally {
+      clearTimeout(patience)
       await shutDown(running)
     }
   }
@@ -544,15 +570,9 @@ describe('kept answers', () => {
       { caller: `app:outside:${users.ben.id}` },
     )
 
-    const original = console.error
-    console.error = () => undefined
-
-    try {
-      const moved = await send(key, { note: 'hi' }, users.ben.id)
-      expect(moved.status).toBe(500)
-    } finally {
-      console.error = original
-    }
+    const moved = await send(key, { note: 'hi' }, users.ben.id)
+    expect(moved.headers.get('idempotent-body')).toBe('withheld')
+    expect(await moved.text()).not.toContain('kept')
   })
 })
 
@@ -985,4 +1005,22 @@ describe('apiRoute', () => {
     expect(await again.json()).toEqual({ ran: 1 })
     expect(ran).toBe(1)
   })
+})
+
+test("a repeat by a caller whose access has changed gets the first answer's status and not its body", async () => {
+  const claim = { caller: 'app:narrowed', endpoint: 'POST /narrowed', key: freshKey(), body: '{}' }
+  const work = Effect.sync(() => Response.json({ secret: 'north' }, { status: 201 }))
+
+  expect((await run(replayable({ ...claim, access: 'north' }, work))).status).toBe(201)
+
+  // The same access: the answer as it was.
+  const same = await run(replayable({ ...claim, access: 'north' }, work))
+  expect(await same.json()).toEqual({ secret: 'north' })
+
+  // Narrowed since: the change was made once, and what it showed is withheld.
+  const narrowed = await run(replayable({ ...claim, access: 'none' }, work))
+  expect(narrowed.status).toBe(201)
+  expect(narrowed.headers.get('idempotent-replayed')).toBe('true')
+  expect(narrowed.headers.get('idempotent-body')).toBe('withheld')
+  expect(await narrowed.text()).not.toContain('north')
 })

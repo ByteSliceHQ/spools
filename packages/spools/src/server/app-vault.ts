@@ -54,5 +54,5 @@ export const openText = Effect.fn('appVault.openText')(function* (sealed: string
     : yield* new VaultError({ message: 'That value was not sealed for this owner' })
 })
 
-/** Why nothing can be sealed, in words for whoever runs the CRM, or null when the vault is ready. */
+/** Why nothing can be sealed, in words for whoever runs the Spool, or null when the vault is ready. */
 export const vaultProblem = Effect.flatMap(Vault, (vault) => vault.problem)

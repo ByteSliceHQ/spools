@@ -1,4 +1,3 @@
-import type { AnyRequestMiddleware } from '@tanstack/react-start'
 import { Context, Effect, Layer } from 'effect'
 
 import type { Roles } from '../roles'
@@ -9,17 +8,17 @@ import type { Tokens } from './tokens'
 
 /**
  * Who signs people in. An auth provider (Clerk, the app's own sign-in, the
- * development stand-in) is an adapter with three parts:
+ * development stand-in) is an adapter with two parts:
  *
  * - the request half: middleware and `session`, which run in the request's own
  *   async context, before any Effect (runtime/boundary.ts);
  * - the directory: `Auth`, an Effect service that reads people and, when the
  *   provider keeps them, access tokens for the accounts they sign in with;
- * - the browser half: the sign-in page, the account button, signing out
- *   (src/crm/ui/auth.tsx). It is passed to the app separately, so the server
- *   half never reaches the browser.
  *
- * Who may use the CRM is not the provider's decision: it is the config's access
+ * The sign-in page, the account button and signing out are the front end's own,
+ * made with the provider's kit for its framework.
+ *
+ * Who may use the Spool is not the provider's decision: it is the config's access
  * list, checked in src/server/users.ts against the verified email given here.
  */
 
@@ -31,7 +30,7 @@ export type SignInAccount = {
   scopes: string[]
 }
 
-/** A person, as the CRM reads them from the auth provider. */
+/** A person, as the Spool reads them from the auth provider. */
 export type AuthUser = {
   id: string
   name: string | null
@@ -98,10 +97,23 @@ export class Auth extends Context.Service<
     )
 }
 
+/**
+ * What a request middleware is, by web framework. The port names none: a
+ * framework's binding adds its own here (src/start.ts adds TanStack Start's),
+ * so the server's types need no web framework to be installed.
+ */
+// oxlint-disable-next-line typescript/no-empty-object-type, typescript/consistent-type-definitions -- an interface, and empty, so that a binding can add to it
+export interface HostMiddleware {}
+
 /** An auth provider behind the `Auth` port, with the half of it that belongs to a request. */
 export type AuthAdapter = Adapter<Auth> & {
-  /** Middleware the provider needs on every request, if any. */
-  readonly middleware?: AnyRequestMiddleware
+  /**
+   * Middleware the provider needs on every request, if any, in the shape of the
+   * web framework the Spool is mounted in (`HostMiddleware`). The binding runs
+   * it (src/start.ts, for TanStack Start); a Spool with no web framework has
+   * no use for one.
+   */
+  readonly middleware?: HostMiddleware[keyof HostMiddleware]
   /**
    * The session of the request being served, or null. Called in the request's
    * own async context, after the middleware, and never from inside an Effect.
@@ -121,7 +133,7 @@ export type AuthAdapter = Adapter<Auth> & {
   /**
    * Who holds which role, for a provider that keeps roles (Clerk). Used in a
    * Spool with `roles` in its config, unless the app has a resolver of its own
-   * (`roles` in src/app/extensions.ts). Without either, the Team page keeps them.
+   * (`roles` in src/app/extensions.ts). Without either, the Spool keeps them (`roles.assign`).
    */
   readonly roles?: Layer.Layer<Roles>
   /**

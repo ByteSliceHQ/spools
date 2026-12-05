@@ -3,7 +3,7 @@ import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
 import type { Effect } from 'effect'
 
 import extensions from '../../../../apps/starter/src/app/extensions'
-import { crmConfigSchema } from '../../src/crm/config-schema'
+import { spoolConfigSchema } from '../../src/core/config-schema'
 import {
   createAuthRequest,
   IntegrationError,
@@ -25,7 +25,7 @@ import { testRuntime } from '../../src/testing/run'
 // tests/integration/shared-connections.test.ts for connections themselves.
 
 const vars = {
-  APP_URL: 'https://crm.example.com',
+  APP_URL: 'https://api.example.com',
   APP_SECRET: 's'.repeat(40),
   BOOKS_CLIENT_ID: 'books-client',
   BOOKS_CLIENT_SECRET: 'books-secret',
@@ -152,7 +152,7 @@ describe('what a provider says about whose its connections are', () => {
 
   test("the accounts marketing posts through are the team's, as they always were", () => {
     const offered = providersFor(
-      crmConfigSchema.shape.marketing.unwrap().parse({
+      spoolConfigSchema.shape.marketing.unwrap().parse({
         website: 'https://acme.com',
         channels: {
           page: { label: 'Page', network: 'linkedin', account: 'urn:li:person:abc' },
@@ -169,7 +169,7 @@ describe('what a provider says about whose its connections are', () => {
   })
 
   test('an app says who may manage the marketing accounts, as a provider of its own would', async () => {
-    const marketing = crmConfigSchema.shape.marketing.unwrap().parse({
+    const marketing = spoolConfigSchema.shape.marketing.unwrap().parse({
       website: 'https://acme.com',
       channels: { x: { label: 'X', network: 'x', account: 'acme' } },
       ads: { search: { label: 'Search', network: 'google', account: '1234567890' } },

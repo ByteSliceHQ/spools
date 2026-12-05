@@ -15,7 +15,7 @@ import { scopesOn } from './scopes'
  * told what to set up instead.
  */
 export const SHARED_CHATS =
-  "The assistant is off: this CRM keeps each group's records apart, and the assistant is set up with one key for everyone (SWIRLS_API_KEY), so everybody would see everybody's chats. Remove the key and sign people in to the agent engine as themselves (federation); see docs/swirls.md."
+  "The assistant is off: this Spool keeps each group's records apart, and the assistant is set up with one key for everyone (SWIRLS_API_KEY), so everybody would see everybody's chats. Remove the key and sign people in to the agent engine as themselves (federation); see docs/swirls.md."
 
 export const assistantChat = Effect.gen(function* () {
   const chat = yield* Agents.use((a) => a.chat)

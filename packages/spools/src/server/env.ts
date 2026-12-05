@@ -64,9 +64,4 @@ export function logEnvironment(env: Env = process.env): void {
       console.info(`[env] ${f.name}: on`)
     }
   }
-
-  // On unless switched off, so it is reported the other way round.
-  if (env['CRM_GUIDES'] === 'off') {
-    console.info('[env] Guides: not offered (CRM_GUIDES=off); Help still lists them')
-  }
 }

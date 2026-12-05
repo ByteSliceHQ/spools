@@ -16,9 +16,10 @@ import { $, SQL } from 'bun'
 
 import { devAuth } from '../../src/adapters/auth/dev/server'
 import { postgres } from '../../src/adapters/database/postgres/server'
-import { generatePrisma } from '../../src/crm/codegen'
-import { crmConfigSchema } from '../../src/crm/config-schema'
+import { generatePrisma } from '../../src/core/codegen'
+import { spoolConfigSchema } from '../../src/core/config-schema'
 import crm from '../fixtures/relations.config.json' with { type: 'json' }
+import { featureKeepers } from './features'
 import { relationsDatabaseUrl, relationsProject } from './relations-database'
 
 const databaseUrl = process.env['DATABASE_URL']
@@ -40,7 +41,12 @@ if (!found) {
 
 await sql.close()
 
-const { schema } = generatePrisma(crmConfigSchema.parse(crm), [devAuth(), postgres()])
+const { schema } = generatePrisma(spoolConfigSchema.parse(crm), [
+  devAuth(),
+  postgres(),
+  ...featureKeepers,
+])
+
 await Bun.write(new URL('prisma/schema.prisma', relationsProject), schema)
 
 const project = $.cwd(fileURLToPath(relationsProject)).env({ ...process.env, DATABASE_URL: target })

@@ -15,7 +15,7 @@ import {
   localBlobs,
   s3Blobs,
 } from '../../src/adapters/files/drive/server'
-import { generatePrisma } from '../../src/crm/codegen'
+import { generatePrisma } from '../../src/core/codegen'
 import {
   finishUpload,
   listFolder,
@@ -30,7 +30,7 @@ import { Auth } from '../../src/server/runtime/auth'
 import { FilesError } from '../../src/server/runtime/errors'
 import { FileStore } from '../../src/server/runtime/files'
 import { httpLayer } from '../../src/server/runtime/http'
-import { crmConfig } from '../../src/server/spool'
+import { spoolConfig } from '../../src/server/spool'
 import { eq, or } from '../../src/server/store/query'
 import { schemaSql } from '../../src/server/store/schema-sql'
 import { Store, type StoreShape } from '../../src/server/store/store'
@@ -112,7 +112,7 @@ const described = (name: string, folderId: string | null, text: string) => ({
   addedBy: 'Ada',
 })
 
-/** Adds a file the way the CRM does, and answers with its id. */
+/** Adds a file the way the Spool does, and answers with its id. */
 async function add(
   name: string,
   folderId: string | null = null,
@@ -722,7 +722,7 @@ describe("a drive that isn't set up", () => {
       (f: Files) => f.startUpload(described('x.txt', null, 'x')),
     ]) {
       expect((await there.fail<unknown, FilesError>(work)).message).toBe(
-        "Files haven't been set up for this CRM yet.",
+        "Files haven't been set up for this Spool yet.",
       )
     }
 
@@ -1114,7 +1114,7 @@ describe('a bucket', () => {
       const error = await run(Effect.flip(blobs.remove(key)))
 
       expect(error.message).toBe(
-        "The file store refused this CRM's key. Ask whoever runs the CRM to check the bucket and its key.",
+        "The file store refused this Spool's key. Ask whoever runs the Spool to check the bucket and its key.",
       )
 
       expect(asked.length).toBe(1)
@@ -1126,9 +1126,9 @@ describe('a bucket', () => {
   })
 })
 
-describe('under the CRM', () => {
+describe('under the Spool', () => {
   test('its table is made with the rest, whatever the environment', () => {
-    const { schema } = generatePrisma(crmConfig(), [drive({ blobs: localBlobs({ dir }) })])
+    const { schema } = generatePrisma(spoolConfig(), [drive({ blobs: localBlobs({ dir }) })])
     expect(schema).toContain('model FileNode {')
     expect(schema).toContain('@@map("file_nodes")')
     expect(schema).toContain('pending Boolean @default(false)')
@@ -1148,8 +1148,8 @@ describe('under the CRM', () => {
     )
 
     const ada = { id: 'user_ada', email: 'ada@example.com', name: 'Ada' }
-    const [objectKey] = Object.entries(crmConfig().objects).find(([, o]) => o.files) ?? ['']
-    const titled = crmConfig().objects[objectKey]?.titleField ?? 'name'
+    const [objectKey] = Object.entries(spoolConfig().objects).find(([, o]) => o.files) ?? ['']
+    const titled = spoolConfig().objects[objectKey]?.titleField ?? 'name'
 
     const record = await rt.runPromise(
       createRecord(objectKey, { [titled]: 'Globex: North' }, ada.id),

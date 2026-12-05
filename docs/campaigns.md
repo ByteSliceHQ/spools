@@ -1,16 +1,20 @@
 # Campaigns
 
-Campaigns are durable email sequences defined in `crm.config.json` (see the
+Campaigns are durable email sequences defined in `spool.config.json` (see the
 [reference](configuration.md#campaigns)): a few emails with waits between them.
 Each record that is enrolled has one row in the database saying which email is
 next and when it is due, so a three-week sequence survives deploys and
 restarts, and runs the same on a server and on a serverless host.
 
+Email sequences are the `sequences` [module](modules.md#built-in-modules): list it in
+`src/spool.server.ts` to have them.
+
 ## Enrolling records
 
 Add an action with `"run": "campaign:<key>"` to the campaign's object, or an
 automation such as `{ "on": "contacts.created", "run": "campaign:onboarding" }`.
-A record can be enrolled in a campaign only once; repeat clicks do nothing.
+A front end runs the action with `records.runAction`. A record can be enrolled in a
+campaign only once; a repeat does nothing.
 
 To start a sequence when a record reaches a stage, give the automation a `when`.
 It runs when a record comes to hold one of the values, not on every later edit:
@@ -32,7 +36,7 @@ In a Spool with [record scopes](security.md#record-scopes), an enrolment (a row 
 `sequence_runs`) belongs to its record's scope.
 
 - **Enrolling is a change to the record.** Someone who only reads a record can't enroll it,
-  and isn't offered the action; nobody can enroll a record they can't reach.
+  and nobody can enroll a record they can't reach.
 - **Counts and lists of runs** are of the scopes the reader holds.
 - **Sending.** The tick has nobody signed in. It finds what is due as the system, then sends
   each email with the reach of that run's own scope and nothing more: it reads that record,
@@ -59,9 +63,14 @@ configured)", which is handy in development.
 Every email includes:
 
 - an unsubscribe link at `APP_URL`, signed with `APP_SECRET` (`/unsubscribe?t=...`). Without
-  both, sequence email is not sent: an email with a dead unsubscribe link must not go out
+  both, sequence email is not sent: an email with a dead unsubscribe link must not go out.
+  With no front end the server answers the link itself, with one button that unsubscribes;
+  opening the link changes nothing, since mail scanners follow links. To draw the page
+  yourself, name it as `frontEnd.unsubscribe` in `defineSpool`
+  ([Front ends](front-ends.md#the-server)): the link then leads there, and the page hands
+  the token (`t`) to `email.unsubscribe`, which needs no sign-in
 - `List-Unsubscribe` and `List-Unsubscribe-Post` headers, so mail clients show a
-  one-click unsubscribe (RFC 8058)
+  one-click unsubscribe (RFC 8058). The server always answers it itself, at `POST /unsubscribe`
 
 ## Suppression
 
@@ -79,7 +88,7 @@ email and don't consult this list.
 ## Sending hours
 
 By default an email goes out when it is due, whatever the hour. To keep later
-emails to working hours, set `app.sendingHours` in `crm.config.json`:
+emails to working hours, set `app.sendingHours` in `spool.config.json`:
 
 ```json
 "app": {
@@ -121,4 +130,4 @@ no wait is always sent at once, because someone has just asked for it.
   email uses it. A run whose next step was removed stops. Avoid renaming step
   ids while runs are active.
 - **Without a scheduled job on a serverless host** only emails with no wait are
-  sent; the Workflows page says "Sequences need a scheduled job on this server".
+  sent; `workflows.overview` answers `sequencesTick: false`.

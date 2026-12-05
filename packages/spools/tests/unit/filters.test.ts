@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test'
 
-import type { CrmField } from '../../src/crm/field-types'
+import type { SpoolField } from '../../src/core/field-types'
 import {
   addDays,
   backRelations,
@@ -23,10 +23,10 @@ import {
   resolveTarget,
   startOfDay,
   todayIn,
-} from '../../src/crm/filters'
+} from '../../src/core/filters'
 
-const field = (f: Partial<CrmField> & { type: CrmField['type'] }): CrmField =>
-  ({ required: false, searchable: false, ...f }) as CrmField
+const field = (f: Partial<SpoolField> & { type: SpoolField['type'] }): SpoolField =>
+  ({ required: false, searchable: false, ...f }) as SpoolField
 
 const objects: Objects = {
   clients: {
@@ -119,7 +119,7 @@ describe("what a condition's field names", () => {
 
 describe('operators', () => {
   const ops = (objectKey: string, key: string) =>
-    operatorsFor(objects[objectKey]?.fields[key] as CrmField)
+    operatorsFor(objects[objectKey]?.fields[key] as SpoolField)
 
   test('each kind of field has its own', () => {
     expect(ops('clients', 'town')).toEqual([
