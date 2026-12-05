@@ -197,5 +197,5 @@ jobs:
           accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           workingDirectory: apps/docs
           packageManager: bun
-          wranglerVersion: 4.166.0
+          wranglerVersion: 4.171.0
           command: deploy --config .output/server/wrangler.json
