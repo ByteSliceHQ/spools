@@ -49,6 +49,9 @@
     "test:integration": {
       "cache": false
     },
+    "test:laws": {
+      "inputs": ["src/**", "tests/**", "vitest.config.ts", "tsconfig.json", "package.json"]
+    },
     "dev": {
       "cache": false,
       "persistent": true

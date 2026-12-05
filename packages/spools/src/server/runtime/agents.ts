@@ -5,9 +5,10 @@ import type { AgentsError } from './errors'
 
 /**
  * The engine that runs a Spool's agents and workflows. Config targets such as
- * `"run": "swirls:new_contact"` start a workflow here, and a front end talks to
- * the assistant through `chat`. Swirls is the one built in
- * (src/adapters/agents/swirls). Without an engine the Spool works as it is:
+ * `"run": "workflow:new_contact"` start a workflow here, and a front end talks to
+ * the assistant through `chat`. Two are built in: Swirls
+ * (src/adapters/agents/swirls) and eve (src/adapters/agents/eve). Without an
+ * engine the Spool works as it is:
  * workflows are skipped and say so on the record's timeline, and the assistant's
  * operations say it isn't connected.
  *

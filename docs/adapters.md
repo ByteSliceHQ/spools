@@ -49,6 +49,7 @@ an adapter can't do without stops a production server from starting.
 | Vault       | `@swirls/spools/vault/cipherstash`  | The `CS_*` variables, `@cipherstash/stack`. See below                        |
 |             | `@swirls/spools/vault/aes`          | `VAULT_KEY` (`openssl rand -base64 32`). No outside service                  |
 | Agents      | `@swirls/spools/agents/swirls`      | `SWIRLS_PROJECT_ID`. See [Swirls](swirls.md)                                 |
+|             | `@swirls/spools/agents/eve`         | `EVE_URL`, `eve`. An agent you run yourself. See [eve](eve.md)               |
 | Rate limits | `@swirls/spools/rate-limits/memory` | Nothing. The default: counts per server instance                             |
 |             | `@swirls/spools/rate-limits/store`  | The `rate_limit_slots` table. Counts the same on every instance              |
 

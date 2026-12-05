@@ -298,6 +298,8 @@
                   "resend",
                   "@swirls/sdk",
                   "@swirls/sdk/*",
+                  "eve",
+                  "eve/*",
                   "@cipherstash/**",
                   "better-auth",
                   "better-auth/*"
@@ -338,6 +340,8 @@
                   "resend",
                   "@swirls/sdk",
                   "@swirls/sdk/*",
+                  "eve",
+                  "eve/*",
                   "@cipherstash/**",
                   "better-auth",
                   "better-auth/*"

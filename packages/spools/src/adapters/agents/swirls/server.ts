@@ -237,6 +237,8 @@ export const swirls = ({
   id: 'swirls',
   label: 'Swirls',
   layer: layer(assistant),
+  setup:
+    'The assistant is not configured (SWIRLS_PROJECT_ID, and SWIRLS_API_KEY or federation with your sign-in provider)',
   features: [
     // SWIRLS_API_KEY is optional: without it the app federates the signed-in person's token.
     { name: 'Swirls workflows + assistant', vars: ['SWIRLS_PROJECT_ID'] },
