@@ -25,7 +25,8 @@ export { type SpoolField, fieldSchema } from './field-types'
 
 /**
  * What an action or automation runs, as "<kind>:<name>". Built-in kinds:
- *   swirls:<workflow>   a deployed Swirls workflow, by name
+ *   workflow:<name>     a workflow of the Spool's agent engine, by name
+ *   swirls:<workflow>   the same, as a Spool on Swirls writes it
  *   campaign:<key>      enroll the record in a campaign from `campaigns`
  *   local:<handler>     a handler from src/app/extensions.ts
  *   convert:<key>       make another record from this one, as `conversions` says

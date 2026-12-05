@@ -6,6 +6,7 @@ import { assistantChat } from '../assistant-chat'
 import { type AssistantChat, CHATS_LISTED } from '../runtime/agents'
 import { AgentsError, Invalid, messageOf, NotConfigured } from '../runtime/errors'
 import { policies, withPolicy } from '../runtime/policies'
+import { spool } from '../spool'
 import { staff } from './define'
 
 /**
@@ -14,19 +15,16 @@ import { staff } from './define'
  * once here (operations/define.ts) and reached by the HTTP API and the server's own code alike.
  */
 
-const notConfigured = new NotConfigured({
-  feature: 'assistant',
-  message:
-    'The assistant is not configured (SWIRLS_PROJECT_ID, and SWIRLS_API_KEY or federation with your sign-in provider)',
-})
+/** What staff are told when there is no assistant: how to connect this Spool's engine, when its adapter says. */
+const notConfigured = () =>
+  new NotConfigured({
+    feature: 'assistant',
+    message:
+      spool().agents?.setup ?? 'The assistant is not configured: this Spool has no agent engine',
+  })
 
 /** The assistant's chat for this person, or `NotConfigured`. */
-const chatOrRefuse = assistantChat.pipe(
-  Effect.filterOrFail(
-    (chat) => chat !== null,
-    () => notConfigured,
-  ),
-)
+const chatOrRefuse = assistantChat.pipe(Effect.filterOrFail((chat) => chat !== null, notConfigured))
 
 /** A chat as the assistant's list shows it. */
 type SessionSummary = { sessionId: string; title: string | null; updatedAt: string }
