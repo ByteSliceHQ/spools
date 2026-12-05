@@ -7,7 +7,7 @@ import { type Json, jsonValue } from './json'
 import { policies, withPolicy } from './policies'
 
 /**
- * The vault: encryption for secrets the CRM has to keep, such as a teammate's
+ * The vault: encryption for secrets the Spool has to keep, such as a teammate's
  * OAuth tokens. They are sealed in this process before they reach the database,
  * so a copy of the database alone can't be used to read anyone's mailbox.
  *
@@ -17,7 +17,7 @@ import { policies, withPolicy } from './policies'
  * A secret is sealed for its owner: the row it is stored on, named by whoever
  * seals it. The name is encrypted with the secret, and opening it for anything
  * else is refused. So someone who can write to the database but has no key
- * can't move one person's tokens onto a row of their own and have the CRM use
+ * can't move one person's tokens onto a row of their own and have the Spool use
  * them. This is the same for every cipher; an adapter only encrypts.
  */
 
@@ -62,7 +62,7 @@ export class Vault extends Context.Service<
       owner: string,
       shape: z.ZodType<T>,
     ) => Effect.Effect<Opened<T>, VaultError>
-    /** Why secrets can't be stored, in words for whoever runs the CRM, or null when they can. */
+    /** Why secrets can't be stored, in words for whoever runs the Spool, or null when they can. */
     readonly problem: Effect.Effect<string | null>
   }
 >()('spools/Vault') {

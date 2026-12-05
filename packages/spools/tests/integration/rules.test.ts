@@ -9,7 +9,7 @@ import { Conflict, Invalid } from '../../src/server/runtime/errors'
 import { asSystem } from '../../src/server/scopes'
 import * as service from '../../src/server/service'
 import { objectTable } from '../../src/server/spool'
-import { crmConfig } from '../../src/server/spool'
+import { spoolConfig } from '../../src/server/spool'
 import { allTables, schemaSql } from '../../src/server/store/schema-sql'
 import { Store } from '../../src/server/store/store'
 import { runTool } from '../../src/server/tools'
@@ -17,8 +17,8 @@ import { failure, run } from '../../src/testing/run'
 import { STORE } from '../support/fixture-store'
 import { rulesDatabase, useRulesSpool } from '../support/rules-spool'
 
-// Record rules (src/crm/rules.ts) end to end, on a Spool of its own (on the store TEST_STORE names),
-// through every way a record is written: the service (the CRM's forms and server
+// Record rules (src/core/rules.ts) end to end, on a Spool of its own (on the store TEST_STORE names),
+// through every way a record is written: the service (the Spool's forms and server
 // functions), the data layer (app code), the tool API (the assistant) and a CSV
 // import.
 
@@ -279,11 +279,13 @@ describe('readonly fields', () => {
       service.importRecords('jobs', [{ name: 'X', messageCount: '3' }], person),
     )
 
-    expect(byPerson.message).toBe("Message Count is kept by the CRM itself and can't be set here.")
+    expect(byPerson.message).toBe(
+      "Message Count is kept by the Spool itself and can't be set here.",
+    )
 
     expect(byTool).toMatchObject({
       ok: false,
-      error: "Message Count is kept by the CRM itself and can't be set here.",
+      error: "Message Count is kept by the Spool itself and can't be set here.",
     })
 
     expect(byImport.created).toBe(0)
@@ -501,7 +503,7 @@ describe('records already there that break a rule', () => {
 
     // PGlite's schema step meets the duplicates, warns, and goes on. (Prisma's push would refuse them.)
     if (STORE === 'pglite') {
-      for (const statement of schemaSql(allTables(crmConfig()))) {
+      for (const statement of schemaSql(allTables(spoolConfig()))) {
         await database.exec(statement)
       }
     }

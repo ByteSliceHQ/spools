@@ -1,8 +1,12 @@
 import { beforeEach, describe, expect, test } from 'bun:test'
 
+import { Effect } from 'effect'
+
+import { verifyToken } from '../../src/server/callers'
 import * as api from '../../src/server/extension-api'
 import { publicRoute } from '../../src/server/handlers'
 import * as records from '../../src/server/records'
+import { Tokens } from '../../src/server/runtime/tokens'
 import { Vault } from '../../src/server/runtime/vault'
 import { asSystem } from '../../src/server/scopes'
 import { run } from '../../src/testing/run'
@@ -55,6 +59,27 @@ describe('a bearer token', () => {
       expect(await api.verifyToken(tokens.ada, { authorizedParties: [] })).toBeNull()
       process.env['NODE_ENV'] = 'test'
       expect(await api.verifyToken(tokens.ada, { authorizedParties: [] })).toBe(users.ada.id)
+    } finally {
+      process.env['NODE_ENV'] = was
+    }
+  })
+
+  test("a server's own session tokens have no front end to name, and are taken in production", async () => {
+    const own = Tokens.of({
+      own: true,
+      verify: (token) => Effect.succeed(token === 'mine' ? 'u1' : null),
+    })
+
+    const was = process.env['NODE_ENV']
+
+    try {
+      process.env['NODE_ENV'] = 'production'
+
+      const check = (token: string) =>
+        run(verifyToken(token, { authorizedParties: [] }).pipe(Effect.provideService(Tokens, own)))
+
+      expect(await check('mine')).toBe('u1')
+      expect(await check('made-up')).toBeNull()
     } finally {
       process.env['NODE_ENV'] = was
     }

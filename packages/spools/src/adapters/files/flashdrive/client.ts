@@ -60,7 +60,7 @@ const settings = Effect.map(config.read(variables), (s) => {
   }
 })
 
-/** What is missing before files can be used, from the CRM's own environment. */
+/** What is missing before files can be used, from the Spool's own environment. */
 export const setupProblems: Effect.Effect<string[]> = Effect.map(settings, (s) => s.problems)
 
 // ── What the store answers ──────────────────────────────────────────────────
@@ -78,7 +78,7 @@ export const StoreFolder = Schema.Struct({
 export type StoreFolder = typeof StoreFolder.Type
 
 /** A file as the documents listing describes it: with who added it and when. */
-/** How large a document the store kept is: all the CRM reads of one after an upload. */
+/** How large a document the store kept is: all the Spool reads of one after an upload. */
 export const StoreDocumentSize = Schema.Struct({ source_bytes: Nullable(Schema.Finite) })
 
 export const StoreDocument = Schema.Struct({
@@ -208,7 +208,7 @@ type ClientProfile = {
 
 const CLIENT_PROFILES: ClientProfile[] = [
   {
-    'flashdrive-client': `swirls-crm/${STORE_CONTRACT}`,
+    'flashdrive-client': `spools/${STORE_CONTRACT}`,
     'flashdrive-write-protocol': WRITE_PROTOCOL,
   },
   {
@@ -224,7 +224,7 @@ const CLIENT_PROFILES: ClientProfile[] = [
  * one with a relayed file's bytes (a stream's length can't be read from it).
  * It travels under this name and is put back just before fetch.
  */
-const LENGTH = 'x-crm-content-length'
+const LENGTH = 'x-spool-content-length'
 
 /** Every header a request to the store may carry. */
 type StoreHeaders = Partial<ClientProfile> & {
@@ -283,9 +283,9 @@ function refusal(reply: Reply, error: RefusalDetail | undefined): FilesError {
 
   const message =
     status === 401 || status === 403
-      ? "The file store refused this CRM's key. Ask whoever runs the CRM to check FLASHDRIVE_API_KEY and the drive."
+      ? "The file store refused this Spool's key. Ask whoever runs the Spool to check FLASHDRIVE_API_KEY and the drive."
       : status === 426
-        ? 'The file store needs a newer client than this CRM speaks. Ask whoever runs the CRM to update it.'
+        ? 'The file store needs a newer client than this Spool speaks. Ask whoever runs the Spool to update it.'
         : status === 404
           ? 'That is no longer in the file store.'
           : code === 'duplicate_name' || code === 'already_exists'
@@ -293,7 +293,7 @@ function refusal(reply: Reply, error: RefusalDetail | undefined): FilesError {
             : status === 412 || code === 'stale_version'
               ? 'That changed while you were looking at it. Try again.'
               : error?.type === 'quota' || error?.type === 'payment_required'
-                ? 'The file store is full or over its plan. Ask whoever runs the CRM to add storage.'
+                ? 'The file store is full or over its plan. Ask whoever runs the Spool to add storage.'
                 : status === 429 || status >= 500
                   ? 'The file store is busy. Try again in a moment.'
                   : (error?.message ?? 'The file store refused the request.')
@@ -345,7 +345,7 @@ export class FlashDrive extends Context.Service<
         const s = yield* settings
 
         if (s.problems.length > 0) {
-          return yield* new FilesError({ message: "Files haven't been set up for this CRM yet." })
+          return yield* new FilesError({ message: "Files haven't been set up for this Spool yet." })
         }
 
         return s
@@ -454,7 +454,7 @@ export class FlashDrive extends Context.Service<
                     Effect.fail(
                       new FilesError({
                         message:
-                          "The file store answered in a way this CRM doesn't understand. Ask whoever runs the CRM to update it.",
+                          "The file store answered in a way this Spool doesn't understand. Ask whoever runs the Spool to update it.",
                         code: 'unexpected_answer',
                       }),
                     ),

@@ -1,7 +1,8 @@
-import { getRequest, setResponseHeader, setResponseStatus } from '@tanstack/react-start/server'
+import { createHash } from 'node:crypto'
+
 import { Cause, Duration, Effect, Exit, type ManagedRuntime, Option } from 'effect'
 
-import { grantNow } from '../../crm/scopes'
+import { grantNow } from '../../core/scopes'
 import { idempotencyKey, replayable } from '../idempotency'
 import { asPerson } from '../object-access'
 import {
@@ -15,29 +16,32 @@ import {
   withGrant,
 } from '../scopes'
 import { spool } from '../spool'
-import { type CrmUser, Users } from '../users'
+import { type StaffUser, Users } from '../users'
+import { CurrentAccess, CurrentObjectAccess } from './access'
 import { type AppServices, CurrentRequest, runtime, type Services } from './app'
 import type { Session } from './auth'
 import { bearerMatches } from './bearer'
 import * as config from './config'
 import { cronSecret, reveal } from './config'
 import { Invalid, type StaffError, Unauthorized } from './errors'
+import { host } from './host'
 import { isCount } from './rate-limit'
 
 /**
- * Where TanStack Start hands a request to an Effect program, and gets back
- * what the browser sees. Every server function and API route goes through one
+ * Where a request becomes an Effect program, and its answer what the caller
+ * sees. Nothing here imports a web framework: a route is handed its `Request`,
+ * and a server function asks the installed host for it (runtime/host.ts). Every server function and API route goes through one
  * of these (lint refuses one that doesn't; see docs/server-code.md). An app's
  * own use the same, as promises (server/handlers.ts):
  *
  *   export const markGuideFn = createServerFn({ method: "POST" })
  *     .validator(guides.markInput)
- *     .handler(crmHandler("markGuide", ({ data, user }) => guides.markGuide(user.id, data.id, data.outcome)));
+ *     .handler(staffHandler("markGuide", ({ data, user }) => guides.markGuide(user.id, data.id, data.outcome)));
  *
  * What the boundary does, in order:
  *   1. reads what belongs to the request (the auth adapter's session, the
  *      request's headers and abort signal) before any Effect runs;
- *   2. checks the person may use the CRM, failing with `Unauthorized`;
+ *   2. checks the person may use the Spool, failing with `Unauthorized`;
  *   3. runs the program on the process's runtime, with a span named after it;
  *   4. interrupts the program if the browser goes away (src/server.ts answers 499);
  *   5. turns a typed error into an `Error` whose message is the error's own,
@@ -55,11 +59,12 @@ const SLOW_MS = 1000
 
 const reference = () => crypto.randomUUID().slice(0, 8)
 
-/** The request TanStack Start is serving, read outside Effect. */
-function currentRequest(session: Session | null): CurrentRequest['Service'] {
-  const request = getRequest()
-  return { headers: request.headers, signal: request.signal, session }
-}
+/** A request as a program is given it. */
+const currentRequest = (request: Request, session: Session | null): CurrentRequest['Service'] => ({
+  headers: request.headers,
+  signal: request.signal,
+  session,
+})
 
 /** The session of the request being served, from the Spool's auth adapter, read outside Effect. */
 const sessionOf = (request: Request): Promise<Session | null> => spool().auth.session(request)
@@ -74,7 +79,7 @@ export const signedIn = Effect.fn('signedIn')(function* (userId: string | null |
     return yield* new Unauthorized({ reason: 'signed-out' })
   }
 
-  const user = yield* (yield* Users).crmUser(userId)
+  const user = yield* (yield* Users).staffUser(userId)
 
   if (!user) {
     return yield* new Unauthorized({ reason: 'not-allowed' })
@@ -82,6 +87,22 @@ export const signedIn = Effect.fn('signedIn')(function* (userId: string | null |
 
   return user
 })
+
+/**
+ * A program as a teammate runs it, whichever way they came in: on the access
+ * list (`Unauthorized` otherwise), in the record scope they asked to work in
+ * out of the ones they hold, and with what their roles let them reach. The
+ * HTTP API and the server's own calls go through this; a server function and a
+ * route do the same in `staffHandler` and `apiRoute`.
+ */
+export const forStaff = <A, E, R>(
+  userId: string | null | undefined,
+  scope: string | null | undefined,
+  program: (user: StaffUser) => Effect.Effect<A, E, R>,
+) =>
+  signedIn(userId).pipe(
+    Effect.flatMap((user) => asUser(user, scope)(asPerson(user)(program(user)))),
+  )
 
 /**
  * Runs a program for one request and settles it the way the browser expects.
@@ -152,7 +173,7 @@ const refusedPage = (request: Request) => (error: StaffError) =>
       error.reason === 'not-allowed' &&
       !request.headers.has('x-tsr-serverFn')
     ) {
-      setResponseStatus(403)
+      host().setStatus(403)
     }
   })
 
@@ -160,19 +181,20 @@ const refusedPage = (request: Request) => (error: StaffError) =>
  * A server function for signed-in staff. The program gets the validated
  * `data` and the signed-in `user`; there is no other way to learn who is asking.
  */
-export function crmHandler<I, A, E extends StaffError>(
+export function staffHandler<I, A, E extends StaffError>(
   name: string,
-  program: (input: { data: I; user: CrmUser }) => Program<A, E>,
+  program: (input: { data: I; user: StaffUser }) => Program<A, E>,
   options: { headers?: Record<string, string> } = {},
 ): (ctx: { data: I }) => Promise<A> {
   return async ({ data }) => {
-    const asked = getRequest()
+    const serving = host()
+    const asked = serving.request()
     const session = await sessionOf(asked)
-    const request = currentRequest(session)
+    const request = currentRequest(asked, session)
 
     // Response headers belong to the request too: set here, never from inside the program.
     for (const [header, value] of Object.entries(options.headers ?? {})) {
-      setResponseHeader(header, value)
+      serving.setHeader(header, value)
     }
 
     return serve(
@@ -224,16 +246,19 @@ export function publicHandler<I, A, E extends StaffError>(
   name: string,
   program: (input: { data: I }) => Program<A, E>,
 ): (ctx: { data: I }) => Promise<A> {
-  return async ({ data }) =>
-    serve(
+  return async ({ data }) => {
+    const asked = host().request()
+
+    return serve(
       runtime(),
       name,
-      currentRequest(await sessionOf(getRequest())),
+      currentRequest(asked, await sessionOf(asked)),
       forStrangers(name, program({ data })),
     )
+  }
 }
 
-/** The CRM user signed in to this request, or null (signed out, or not on the access list). */
+/** The Spool user signed in to this request, or null (signed out, or not on the access list). */
 export const signedInUser = Effect.gen(function* () {
   const request = yield* CurrentRequest
 
@@ -241,7 +266,7 @@ export const signedInUser = Effect.gen(function* () {
     return null
   }
 
-  return yield* (yield* Users).crmUser(request.session.userId)
+  return yield* (yield* Users).staffUser(request.session.userId)
 })
 
 /** Whether a request is from the scheduler: `CRON_SECRET` set (16+ characters) and sent as a bearer token. */
@@ -258,7 +283,32 @@ export const cronAuthorized = (headers: Headers) =>
  * by default; a typed failure the program doesn't answer itself is 500 JSON
  * with its message.
  */
-export type RouteInput<P> = { request: Request; params: P; user: CrmUser }
+export type RouteInput<P> = { request: Request; params: P; user: StaffUser }
+
+declare global {
+  /**
+   * The handlers a route adapter made. On the global object so that every copy
+   * of this module (the app's bundle, the dev server's own) sees the same ones.
+   */
+  var spoolsCheckedRoutes: WeakSet<object> | undefined
+}
+
+const checked = (): WeakSet<object> => (globalThis.spoolsCheckedRoutes ??= new WeakSet())
+
+/** Marks a handler as one a route adapter made: it settles who is calling before the route's own code runs. */
+const checksCaller = <F extends (...args: never[]) => Promise<Response>>(handler: F): F => {
+  checked().add(handler)
+  return handler
+}
+
+/**
+ * Whether a handler was made by a route adapter (`apiRoute`, `cronRoute`,
+ * `publicRoute`, `toolRoute`). A server refuses to serve an app's route whose
+ * handler was not: nothing would have checked who is calling.
+ */
+export const madeByAdapter = (
+  handler: ((...args: never[]) => Promise<Response>) | undefined,
+): boolean => handler !== undefined && checked().has(handler)
 
 export function apiRoute<P, E extends StaffError>(
   name: string,
@@ -273,7 +323,7 @@ export function apiRoute<P, E extends StaffError>(
     idempotency?: { keepFor?: Duration.Input; bodyLimit?: number }
   } = {},
 ): (ctx: { request: Request; params: P }) => Promise<Response> {
-  return async ({ request, params }) => {
+  return checksCaller(async ({ request, params }) => {
     const session = await sessionOf(request)
     return serve(
       runtime(),
@@ -306,7 +356,7 @@ export function apiRoute<P, E extends StaffError>(
         ),
       ),
     )
-  }
+  })
 }
 
 /**
@@ -319,7 +369,7 @@ export function publicRoute<E extends StaffError>(
   name: string,
   program: (request: Request) => Program<Response, E>,
 ): (ctx: { request: Request }) => Promise<Response> {
-  return ({ request }) =>
+  return checksCaller(({ request }) =>
     serve(
       runtime(),
       name,
@@ -327,17 +377,18 @@ export function publicRoute<E extends StaffError>(
       forStrangers(name, program(request)).pipe(
         Effect.catch((error: StaffError) => Effect.succeed(failureResponse(error))),
       ),
-    )
+    ),
+  )
 }
 
 /** A request body larger than a route takes, by default (1 MB). */
-const BODY_LIMIT = 1_000_000
+export const BODY_LIMIT = 1_000_000
 
 /**
  * A request's body as text, read a chunk at a time and given up on as soon as
  * it passes `limit` bytes, whatever its length header said. Null when too large.
  */
-const readBody = (request: Request, limit: number) =>
+export const readBody = (request: Request, limit: number) =>
   Effect.tryPromise({
     try: async (): Promise<string | null> => {
       const declared = Number(request.headers.get('content-length') ?? '0')
@@ -407,6 +458,35 @@ export type IdempotentOptions = {
   readonly bodyLimit?: number | undefined
 }
 
+const sorted = (scopes: 'all' | readonly string[]) =>
+  scopes === 'all' ? scopes : scopes.toSorted()
+
+/**
+ * What the program running may reach, as one short mark: its record scopes and
+ * what role access keeps from it. A kept answer is sealed for the mark its
+ * caller had (src/server/idempotency.ts), so once someone's access changes, a
+ * repeat of their own request no longer shows them what the first answer did.
+ */
+export const accessMark = Effect.gen(function* () {
+  const scopes = yield* CurrentAccess
+  const objects = yield* CurrentObjectAccess
+
+  const held = {
+    scopes: scopes && {
+      read: sorted(scopes.read),
+      write: sorted(scopes.write),
+      active: scopes.active,
+      system: scopes.system === true,
+    },
+    objects: objects && {
+      hidden: objects.hidden.toSorted(),
+      readOnly: objects.readOnly.toSorted(),
+    },
+  }
+
+  return createHash('sha256').update(JSON.stringify(held)).digest('base64url')
+})
+
 /**
  * Runs a write once per `Idempotency-Key` for `caller` (src/server/idempotency.ts):
  * its body is read here, bounded, and the program is handed a request that
@@ -453,11 +533,17 @@ export const idempotent = <E, R>(
     const url = new URL(request.url)
     const endpoint = `${request.method} ${url.pathname}${url.search}`
 
-    return yield* read === 'none'
-      ? program(again, body)
-      : replayable({ caller, endpoint, key: read.key, body }, program(again, body), {
-          keepFor: options.keepFor,
-        })
+    if (read === 'none') {
+      return yield* program(again, body)
+    }
+
+    const access = yield* accessMark
+
+    return yield* replayable(
+      { caller, endpoint, key: read.key, body, access },
+      program(again, body),
+      { keepFor: options.keepFor },
+    )
   })
 
 /** Whether a request is from Swirls: `SWIRLS_APP_TOKEN` set (32+ characters) and sent as a bearer token. */
@@ -479,7 +565,7 @@ const grantStanding = Effect.fn('boundary.grantStanding')(function* (grant: Gran
     return grant
   }
 
-  const user = yield* (yield* Users).crmUser(grant.userId)
+  const user = yield* (yield* Users).staffUser(grant.userId)
 
   if (!user) {
     return null
@@ -499,7 +585,7 @@ export function toolRoute<P, E extends StaffError>(
   name: string,
   program: (input: { request: Request; params: P }) => Program<Response, E>,
 ): (ctx: { request: Request; params: P }) => Promise<Response> {
-  return ({ request, params }) =>
+  return checksCaller(({ request, params }) =>
     serve(
       runtime(),
       name,
@@ -520,7 +606,8 @@ export function toolRoute<P, E extends StaffError>(
           ? withGrant(standing)(program({ request, params }))
           : program({ request, params })
       }).pipe(Effect.catch((error: StaffError) => Effect.succeed(failureResponse(error)))),
-    )
+    ),
+  )
 }
 
 /** Answers a route's typed failure as JSON: 401 when signed out, 500 otherwise. */
@@ -542,7 +629,7 @@ export function cronRoute<E extends StaffError>(
   options: { limit?: Duration.Input } = {},
 ): (ctx: { request: Request }) => Promise<Response> {
   const limit = options.limit ?? '50 seconds'
-  return ({ request }) =>
+  return checksCaller(({ request }) =>
     serve(
       runtime(),
       name,
@@ -569,5 +656,6 @@ export function cronRoute<E extends StaffError>(
             ),
         }),
       ),
-    )
+    ),
+  )
 }

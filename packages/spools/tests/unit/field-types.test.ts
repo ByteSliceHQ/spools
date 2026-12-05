@@ -1,13 +1,13 @@
 import { describe, expect, test } from 'bun:test'
 
 import {
-  type CrmField,
+  type SpoolField,
   fieldInputSchema,
   fieldSchema,
   fieldTypes,
   isTextLike,
-} from '../../src/crm/field-types'
-import { LINKS_EXPORT, LINKS_WRITE } from '../../src/crm/links'
+} from '../../src/core/field-types'
+import { LINKS_EXPORT, LINKS_WRITE } from '../../src/core/links'
 
 const field = (f: Record<string, unknown>) => fieldSchema.parse(f)
 
@@ -84,7 +84,9 @@ describe('field types', () => {
 
   test('text-like types are the ones that can be searched and encrypted', () => {
     expect(
-      ['text', 'longtext', 'email', 'phone', 'url'].every((t) => isTextLike(t as CrmField['type'])),
+      ['text', 'longtext', 'email', 'phone', 'url'].every((t) =>
+        isTextLike(t as SpoolField['type']),
+      ),
     ).toBe(true)
 
     expect(isTextLike('number')).toBe(false)

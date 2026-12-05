@@ -34,7 +34,7 @@ A Spool runs your own code. Hooks, handlers, pages, adapters, and installed depe
 
 Your application is responsible for:
 
-- Choosing who may use the CRM, in `access` in `crm.config.json` and at your sign-in provider
+- Choosing who may use the CRM, in `access` in `spool.config.json` and at your sign-in provider
 - Keeping secrets on the server, and rotating them when someone who had them leaves
 - Keeping the bucket, disk, or drive behind the Files pages private, and the database reachable only by the server
 - Configuring the number of proxies in front of the server, request limits, and backups

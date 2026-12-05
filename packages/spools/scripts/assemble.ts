@@ -1,7 +1,7 @@
 #!/usr/bin/env bun
 /**
- * Builds `dist/`, the package as it is published: compiled JavaScript,
- * declarations and styles, with a package.json whose entry points lead to them.
+ * Builds `dist/`, the package as it is published: compiled JavaScript and
+ * declarations, with a package.json whose entry points lead to them.
  *
  * In this repository `@swirls/spools` is its source, so a change shows at once.
  * What npm gets is this folder (`publishConfig.directory`).
@@ -80,16 +80,6 @@ await cp(join(compiled, 'packages/spools/src'), output, { recursive: true })
 await rm(compiled, { recursive: true, force: true })
 await rewriteImports(output)
 
-// The styles name the files Tailwind reads classes from: the built ones, here.
-const styles = await readFile(join(root, 'src/crm/ui/theme.css'), 'utf8')
-const builtStyles = styles.replace('*.{ts,tsx}', '*.js')
-
-if (builtStyles === styles) {
-  throw new Error('theme.css has no @source this script knows how to rewrite')
-}
-
-await writeFile(join(output, 'crm/ui/theme.css'), builtStyles)
-
 const manifest = await Bun.file(join(root, 'package.json')).json()
 const { directory: _directory, ...publishConfig } = manifest.publishConfig
 const { scripts: _scripts, devDependencies: _devDependencies, files: _files, ...kept } = manifest
@@ -99,7 +89,7 @@ await writeFile(
   `${JSON.stringify(
     {
       ...kept,
-      sideEffects: ['./crm/ui/theme.css', './cli/*.js'],
+      sideEffects: ['./start.js', './cli/*.js'],
       bin: { spools: './cli/main.js' },
       publishConfig,
       exports: Object.fromEntries(

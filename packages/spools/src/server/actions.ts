@@ -1,18 +1,18 @@
 import { Cause, Effect } from 'effect'
 
-import type { RunContext, RunResult, RunTargetHandler } from '../crm/extensions'
-import { automationRuns } from '../crm/sequences'
+import type { RunContext, RunResult, RunTargetHandler } from '../core/extensions'
+import { automationRuns } from '../core/sequences'
 import { enroll } from './campaigns'
 import { convert } from './conversions'
 import { mustEdit, unrestricted } from './object-access'
-import { addActivity, type CrmRecord, valueText } from './records'
+import { addActivity, type SpoolRecord, valueText } from './records'
 import { Agents } from './runtime/agents'
 import { runServer } from './runtime/app'
 import { fromHook, Invalid } from './runtime/errors'
 import { grantFor, mustWrite } from './scopes'
-import { crmConfig, spool } from './spool'
+import { spoolConfig, spool } from './spool'
 
-export type { RunContext, RunResult } from '../crm/extensions'
+export type { RunContext, RunResult } from '../core/extensions'
 
 /** A deployed workflow of the agent engine, by name. Input: { objectKey, record, actor, trigger }. */
 const startWorkflow = Effect.fn('actions.startWorkflow')(function* (name: string, ctx: RunContext) {
@@ -60,14 +60,14 @@ const builtIn = {
   /** Enroll the record in a campaign from `campaigns` in the config. */
   campaign: {
     validate: (name) =>
-      Object.hasOwn(crmConfig().campaigns, name) ? null : `unknown campaign "${name}"`,
+      Object.hasOwn(spoolConfig().campaigns, name) ? null : `unknown campaign "${name}"`,
     run: (name, ctx) => runServer(enroll(name, ctx.objectKey, ctx.record, ctx.actor)),
   },
 
   /** Make another record from this one, as `conversions` in the config says. */
   convert: {
     validate: (name) =>
-      Object.hasOwn(crmConfig().conversions, name) ? null : `unknown conversion "${name}"`,
+      Object.hasOwn(spoolConfig().conversions, name) ? null : `unknown conversion "${name}"`,
     run: (name, ctx) => runServer(convert(name, ctx)),
   },
 
@@ -146,7 +146,7 @@ export const runTarget = Effect.fn('actions.runTarget')(function* (
 
 /**
  * Check that every `run` in the config resolves to a known kind and name.
- * Returns human-readable problems; empty means valid. Run by crm:gen and at start-up.
+ * Returns human-readable problems; empty means valid. Run by gen and at start-up.
  */
 export function validateRunTargets(): string[] {
   const problems: string[] = []
@@ -160,13 +160,13 @@ export function validateRunTargets(): string[] {
     }
   }
 
-  for (const [objectKey, obj] of Object.entries(crmConfig().objects)) {
+  for (const [objectKey, obj] of Object.entries(spoolConfig().objects)) {
     for (const action of obj.actions) {
       check(`objects.${objectKey}.actions.${action.id}`, action.run)
     }
   }
 
-  for (const [i, automation] of crmConfig().automations.entries()) {
+  for (const [i, automation] of spoolConfig().automations.entries()) {
     check(`automations[${i}]`, automation.run)
   }
 
@@ -174,7 +174,7 @@ export function validateRunTargets(): string[] {
 }
 
 /** A record's fields as text, to compare with the values an automation's `when` names. */
-const asText = (record: CrmRecord) =>
+const asText = (record: SpoolRecord) =>
   Object.fromEntries(
     Object.entries(record).map(([key, value]) => [
       key,
@@ -192,13 +192,13 @@ export const fireAutomations = Effect.fn('actions.fireAutomations')(
   function* (
     event: 'created' | 'updated' | 'deleted',
     ctx: Omit<RunContext, 'trigger'>,
-    previous?: CrmRecord,
+    previous?: SpoolRecord,
   ) {
     const on = `${ctx.objectKey}.${event}`
     const now = asText(ctx.record)
     const before = event === 'updated' && previous ? asText(previous) : undefined
 
-    const matches = crmConfig().automations.filter(
+    const matches = spoolConfig().automations.filter(
       (a) => a.on === on && automationRuns(a.when, now, before),
     )
 

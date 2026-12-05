@@ -1,12 +1,12 @@
 import { afterAll, beforeAll, expect } from 'bun:test'
 
 import { toolsHandlers } from '../../src/api/tools'
-import { NO_ACCESS } from '../../src/crm/scopes'
+import { NO_ACCESS } from '../../src/core/scopes'
 import * as records from '../../src/server/records'
 import { asUser, Scopes, scopeSession, scopesOn, withAccess } from '../../src/server/scopes'
 import * as search from '../../src/server/search'
 import * as service from '../../src/server/service'
-import { crmConfig } from '../../src/server/spool'
+import { spoolConfig } from '../../src/server/spool'
 import { Users } from '../../src/server/users'
 import * as workspace from '../../src/server/workspace'
 import { installLiveServices, installStandIns, run } from '../../src/testing/run'
@@ -47,7 +47,7 @@ afterAll(async () => {
 })
 
 exampleTest('the starter has no scopes', () => {
-  expect(crmConfig().scopes).toBeUndefined()
+  expect(spoolConfig().scopes).toBeUndefined()
   expect(scopesOn()).toBe(false)
 })
 

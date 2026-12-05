@@ -1,5 +1,5 @@
 {
-  "$schema": "./crm.config.schema.json",
+  "$schema": "./spool.config.schema.json",
   "version": 1,
   "app": {
     "name": "Acme"
@@ -55,9 +55,7 @@
       "views": [
         {
           "id": "all",
-          "label": "All companies",
-          "type": "table",
-          "columns": ["name", "domain", "industry", "employees"]
+          "label": "All companies"
         }
       ]
     },
@@ -139,8 +137,6 @@
         {
           "id": "all",
           "label": "All contacts",
-          "type": "table",
-          "columns": ["name", "email", "company", "status", "createdAt"],
           "sort": {
             "field": "createdAt",
             "dir": "desc"
@@ -148,10 +144,7 @@
         },
         {
           "id": "pipeline",
-          "label": "By status",
-          "type": "board",
-          "groupBy": "status",
-          "cardFields": ["email", "company"]
+          "label": "By status"
         }
       ],
       "actions": [
@@ -241,16 +234,11 @@
       "views": [
         {
           "id": "pipeline",
-          "label": "Pipeline",
-          "type": "board",
-          "groupBy": "stage",
-          "cardFields": ["value", "company", "closeDate"]
+          "label": "Pipeline"
         },
         {
           "id": "all",
-          "label": "All deals",
-          "type": "table",
-          "columns": ["title", "value", "stage", "company", "closeDate"]
+          "label": "All deals"
         }
       ]
     }

@@ -1,8 +1,8 @@
 /**
  * What can be asked of a store: conditions, order and which columns to bring
  * back, as plain data. A store turns it into whatever its database speaks.
- * Everything here is meant to be answerable by any database a CRM would run on,
- * so a condition only exists when the CRM needs it.
+ * Everything here is meant to be answerable by any database a Spool would run on,
+ * so a condition only exists when the Spool needs it.
  */
 
 /** A value in a condition. Days are strings, moments are `Date`s, money is a string (table.ts). */

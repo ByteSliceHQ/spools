@@ -1,4 +1,4 @@
-import type { CrmField } from '../crm/field-types'
+import type { SpoolField } from '../core/field-types'
 import {
   type Condition,
   cleanFilters,
@@ -10,9 +10,9 @@ import {
   type Scalar,
   startOfDay,
   todayIn,
-} from '../crm/filters'
-import { phoneDigits } from '../crm/search'
-import { crmConfig } from './spool'
+} from '../core/filters'
+import { phoneDigits } from '../core/search'
+import { spoolConfig } from './spool'
 import { backRelation, linkSide } from './store/objects'
 import {
   and,
@@ -38,7 +38,7 @@ import {
 } from './store/query'
 
 /**
- * Turns filters (src/crm/filters.ts) into a store condition. What goes in has
+ * Turns filters (src/core/filters.ts) into a store condition. What goes in has
  * been through `cleanFilters`, which only lets through fields the config has
  * and operators their type allows.
  */
@@ -56,7 +56,11 @@ export type FilterContext = {
  * a phone number are compared with the stored number's digits alone, so
  * 4105550100 finds (410) 555-0100 and 0100 finds only numbers with 0100 in them.
  */
-export function containsText(column: string, field: CrmField | undefined, text: string): Predicate {
+export function containsText(
+  column: string,
+  field: SpoolField | undefined,
+  text: string,
+): Predicate {
   const digits = field?.type === 'phone' ? phoneDigits(text.trim()) : undefined
   return digits ? digitsContain(column, digits) : contains(column, text)
 }
@@ -67,7 +71,7 @@ export function containsText(column: string, field: CrmField | undefined, text: 
  * one such test for each record named.
  */
 function onLinks(objectKey: string, key: string, cond: Condition): Predicate | undefined {
-  const side = linkSide(crmConfig(), objectKey, key)
+  const side = linkSide(spoolConfig(), objectKey, key)
 
   if (!side) {
     return undefined
@@ -100,7 +104,7 @@ function onLinks(objectKey: string, key: string, cond: Condition): Predicate | u
 function onColumn(
   objectKey: string,
   key: string,
-  field: CrmField,
+  field: SpoolField,
   cond: Condition,
   ctx: Context,
 ): Predicate | undefined {
@@ -248,7 +252,7 @@ const TRUE_OF_NOTHING = new Set<Condition['op']>([
 ])
 
 function compile(objectKey: string, cond: Condition, ctx: Context): Predicate | undefined {
-  const target = resolveTarget(crmConfig().objects, objectKey, cond.field)
+  const target = resolveTarget(spoolConfig().objects, objectKey, cond.field)
 
   if (!target) {
     return undefined
@@ -284,7 +288,7 @@ export function compileFilters(
   filters: Filters | undefined,
   context: FilterContext = {},
 ): Predicate | undefined {
-  const groups = cleanFilters(crmConfig().objects, objectKey, filters ?? [])
+  const groups = cleanFilters(spoolConfig().objects, objectKey, filters ?? [])
 
   if (groups.length === 0) {
     return undefined
@@ -294,7 +298,7 @@ export function compileFilters(
   const ctx: Context = {
     userId: context.userId ?? '',
     now: context.now ?? new Date(),
-    timeZone: context.timeZone ?? crmConfig().app.timezone,
+    timeZone: context.timeZone ?? spoolConfig().app.timezone,
   }
 
   const any = groups.map((group) => {

@@ -4,15 +4,15 @@ import type { Transaction } from '@electric-sql/pglite'
 import { Effect, Exit, Layer } from 'effect'
 
 import { toolsHandlers } from '../../src/api/tools'
-import { crmConfigSchema } from '../../src/crm/config-schema'
-import type { Filters } from '../../src/crm/filters'
+import { spoolConfigSchema } from '../../src/core/config-schema'
+import type { Filters } from '../../src/core/filters'
 import * as records from '../../src/server/records'
 import type { AppServices } from '../../src/server/runtime/app'
 import { DatabaseError } from '../../src/server/runtime/errors'
 import { GRANT_HEADER, grantFor, withGrant } from '../../src/server/scopes'
 import * as search from '../../src/server/search'
 import * as service from '../../src/server/service'
-import { crmConfig, objectTable, spool } from '../../src/server/spool'
+import { spoolConfig, objectTable, spool } from '../../src/server/spool'
 import { inHoldOrder } from '../../src/server/store/hold'
 import { type LinkTable, linkSide, linkTables } from '../../src/server/store/objects'
 import { asc, desc, eq, oneOf, or } from '../../src/server/store/query'
@@ -99,7 +99,7 @@ const beforeScopes = async <A>(work: () => Promise<A>): Promise<A> => {
 }
 
 const table = (objectKey: string, field: string): LinkTable => {
-  const side = linkSide(crmConfig(), objectKey, field)
+  const side = linkSide(spoolConfig(), objectKey, field)
 
   if (!side) {
     throw new Error(`${objectKey}.${field} is not a relations field`)
@@ -203,7 +203,7 @@ test('the links are there, the crossing one included, as the server itself sees 
 
 test('a links table with a scoped record at either end is scoped, and one between shared objects is not', () => {
   const marked = Object.fromEntries(
-    linkTables(crmConfig()).map((link) => [link.table.name, link.table.scope?.kind]),
+    linkTables(spoolConfig()).map((link) => [link.table.name, link.table.scope?.kind]),
   )
 
   expect(marked).toEqual({
@@ -216,7 +216,7 @@ test('a links table with a scoped record at either end is scoped, and one betwee
 
 test('without scopes in the config, no links table is marked: links are as they were', () => {
   const { scopes: _, ...rest } = fixture
-  const config = crmConfigSchema.parse(rest)
+  const config = spoolConfigSchema.parse(rest)
 
   expect(linkTables(config).map((link) => link.table.scope)).toEqual([
     undefined,

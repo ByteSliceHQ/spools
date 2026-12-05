@@ -7,7 +7,7 @@ import {
   logSummary,
   presetRange,
   summariseActivity,
-} from '../../src/crm/activity'
+} from '../../src/core/activity'
 
 const users = [
   { id: 'u_ada', name: 'Ada Lopez' },

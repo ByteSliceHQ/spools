@@ -3,7 +3,7 @@ import { expect, test } from 'bun:test'
 import { Effect, Layer } from 'effect'
 
 import { sequencesHandlers } from '../../src/api/sequences'
-import { crmConfigSchema } from '../../src/crm/config-schema'
+import { spoolConfigSchema } from '../../src/core/config-schema'
 import { enroll } from '../../src/server/campaigns'
 import * as files from '../../src/server/files'
 import * as records from '../../src/server/records'
@@ -16,7 +16,7 @@ import {
 } from '../../src/server/scope-backfill'
 import { scopeOnly, withAccess } from '../../src/server/scopes'
 import { deepSearch } from '../../src/server/search'
-import { defineSpool, objectTable, spool } from '../../src/server/spool'
+import { objectTable, restoreSpool, spool } from '../../src/server/spool'
 import { oneOf } from '../../src/server/store/query'
 import { Store } from '../../src/server/store/store'
 import {
@@ -61,7 +61,7 @@ const { nora, sam, bo } = people
  */
 const withShared = async <A>(objectKeys: readonly string[], work: () => Promise<A>): Promise<A> => {
   const now = spool()
-  const parsed = crmConfigSchema.parse(structuredClone(fixture))
+  const parsed = spoolConfigSchema.parse(structuredClone(fixture))
 
   if (parsed.scopes) {
     parsed.scopes.objects = Object.fromEntries(
@@ -69,12 +69,12 @@ const withShared = async <A>(objectKeys: readonly string[], work: () => Promise<
     )
   }
 
-  defineSpool({ ...now, crm: parsed })
+  restoreSpool({ ...now, config: parsed })
 
   try {
     return await work()
   } finally {
-    defineSpool({ ...now, crm: now.config })
+    restoreSpool(now)
   }
 }
 

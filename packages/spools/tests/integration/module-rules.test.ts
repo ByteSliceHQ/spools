@@ -1,8 +1,8 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
 
 import { devAuth } from '../../src/adapters/auth/dev/server'
-import { defineModule, moduleTable, type ObjectInput } from '../../src/crm/modules'
-import { objectAccess } from '../../src/crm/roles'
+import { defineModule, moduleTable, type ObjectInput } from '../../src/core/modules'
+import { objectAccess } from '../../src/core/roles'
 import { asPerson } from '../../src/server/object-access'
 import { uniqueViolations } from '../../src/server/record-rules'
 import * as records from '../../src/server/records'
@@ -10,7 +10,14 @@ import { disposeRuntime } from '../../src/server/runtime/app'
 import { Conflict, Invalid } from '../../src/server/runtime/errors'
 import * as service from '../../src/server/service'
 import { changedSince } from '../../src/server/signals'
-import { crmConfig, defineSpool, ModuleConflict, type Spool, spool } from '../../src/server/spool'
+import {
+  defineSpool,
+  ModuleConflict,
+  restoreSpool,
+  type Spool,
+  spool,
+  spoolConfig,
+} from '../../src/server/spool'
 import { createdAt, id, text } from '../../src/server/store/table'
 import { ChangeSignal, TeamRole } from '../../src/server/store/tables'
 import { db, failure, installStandIns, run } from '../../src/testing/run'
@@ -27,7 +34,7 @@ const object = (label: string, fields: ObjectInput['fields'], title = 'name'): O
   labelPlural: `${label}s`,
   titleField: title,
   fields,
-  views: [{ id: 'all', label: 'All', type: 'table', columns: [title] }],
+  views: [{ id: 'all', label: 'All' }],
 })
 
 const app = {
@@ -38,7 +45,7 @@ const app = {
   assistant: { deny: ['jobs'] },
 } as const
 
-/** The module's own bookkeeping: never a CRM record. */
+/** The module's own bookkeeping: never a Spool record. */
 const Ledger = moduleTable('fieldOps', {
   model: 'Entry',
   name: 'entries',
@@ -96,7 +103,7 @@ beforeAll(async () => {
   before = spool()
 
   opened = await openFixtureStore('module_rules', {
-    crm: app,
+    config: app,
     auth: devAuth(),
     modules: [fieldOps],
   })
@@ -105,14 +112,14 @@ beforeAll(async () => {
 }, OPENING)
 
 afterAll(async () => {
-  defineSpool({ ...before, crm: before.config })
+  restoreSpool(before)
   await disposeRuntime()
   await opened.close()
 })
 
 describe('a module carries every new key', () => {
   test('composed: rules, signals, flags, role access and assistant.deny', () => {
-    const cfg = crmConfig()
+    const cfg = spoolConfig()
     expect(cfg.objects['visits']?.unique?.[0]?.name).toBe('oneOpenVisit')
     expect(cfg.objects['visits']?.lock?.when).toEqual({ field: 'closed', equals: true })
     expect(cfg.objects['visits']?.signals).toEqual({ also: ['job'] })
@@ -139,7 +146,7 @@ describe('a module carries every new key', () => {
 
     try {
       defineSpool({
-        crm: app,
+        config: app,
         auth: devAuth(),
         database: opened.adapter,
         modules: [fieldOps, again],
@@ -153,7 +160,7 @@ describe('a module carries every new key', () => {
     ])
 
     // The Spool the tests run on is still the one with one module.
-    defineSpool({ crm: app, auth: devAuth(), database: opened.adapter, modules: [fieldOps] })
+    defineSpool({ config: app, auth: devAuth(), database: opened.adapter, modules: [fieldOps] })
   })
 })
 

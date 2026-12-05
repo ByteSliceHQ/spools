@@ -179,7 +179,7 @@ test('a scope that is not one of this Spool’s gives its holder nothing, whatev
       )
 
       await expect(
-        as(who, views.createView('contacts', { label: 'Planted view', type: 'table' }, person.id)),
+        as(who, views.createView('contacts', { label: 'Planted view' }, person.id)),
       ).rejects.toThrow('not change the views everyone shares')
 
       await expect(as(who, files.createFolder(null, 'Planted folder'))).rejects.toThrow(

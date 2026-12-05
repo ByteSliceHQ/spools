@@ -9,11 +9,12 @@ the framework's public APIs, which a Spool lists in `modules` ([Modules](../docs
 framework's tests run it (`packages/spools/tests/unit/modules.test.ts`,
 `tests/integration/modules.test.ts`).
 
-| File                                       | What it is                                                                         |
-| ------------------------------------------ | ---------------------------------------------------------------------------------- |
-| [`postmark.ts`](./postmark.ts)             | An email adapter that sends through Postmark                                       |
-| [`bun-postgres.ts`](./bun-postgres.ts)     | A database adapter on Bun's own Postgres client                                    |
-| [`modules/approvals`](./modules/approvals) | A module: send records for approval, with its own table, settings, panels and page |
+| File                                       | What it is                                                                     |
+| ------------------------------------------ | ------------------------------------------------------------------------------ |
+| [`postmark.ts`](./postmark.ts)             | An email adapter that sends through Postmark                                   |
+| [`bun-postgres.ts`](./bun-postgres.ts)     | A database adapter on Bun's own Postgres client                                |
+| [`modules/approvals`](./modules/approvals) | A module: send records for approval, with its own table, settings and endpoint |
+| [`tanstack-start`](./tanstack-start)       | A small front end on TanStack Start, with a Spool in the same server           |
 
 ```bash
 bun run examples   # checks their types and runs their tests

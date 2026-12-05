@@ -1,9 +1,9 @@
 import { Effect } from 'effect'
 
-import { sameValue } from '../crm/rules'
+import { sameValue } from '../core/rules'
 import { fieldOfKey } from './record-rules'
 import * as records from './records'
-import type { CrmValue, RecordInput } from './records'
+import type { SpoolValue, RecordInput } from './records'
 import { Invalid } from './runtime/errors'
 import { asSystem } from './scopes'
 import { getObject } from './spool'
@@ -17,7 +17,7 @@ import { Store } from './store/store'
  * Why it may skip what every other write goes through:
  *
  * - **Only `readonly` fields.** A field the config marks `readonly` is one no
- *   person writes (src/crm/rules.ts): not a teammate, not the assistant, not an
+ *   person writes (src/core/rules.ts): not a teammate, not the assistant, not an
  *   import. So a write here hides no person's change from the
  *   timeline, a hook or an automation; there is none to tell. Any other field
  *   is refused, so this is no way around a hook for a field people write.
@@ -54,7 +54,7 @@ export const writeKeptFields = Effect.fn('kept.writeKeptFields')(function* (
   objectKey: string,
   id: string,
   values: RecordInput,
-  options: { readonly when?: Readonly<Record<string, CrmValue>> | undefined } = {},
+  options: { readonly when?: Readonly<Record<string, SpoolValue>> | undefined } = {},
 ) {
   const refused = notKept(objectKey, values)
 

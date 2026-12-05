@@ -3,7 +3,7 @@ import { afterAll, beforeAll, beforeEach, expect, test } from 'bun:test'
 import { Effect, Layer } from 'effect'
 
 import extensions from '../../../../apps/starter/src/app/extensions'
-import type { CrmMarketing } from '../../src/crm/config-schema'
+import type { SpoolMarketing } from '../../src/core/config-schema'
 import { completeAuth, createAuthRequest } from '../../src/server/integrations'
 import * as marketing from '../../src/server/marketing'
 import { providersFor } from '../../src/server/marketing-providers'
@@ -35,7 +35,7 @@ import {
 const tag = `mkt${Date.now()}`
 const website = `https://${tag}.example.com`
 
-const settings: CrmMarketing = {
+const settings: SpoolMarketing = {
   website,
   tags: { ga4: 'G-ABCDE12345' },
   channels: {
@@ -168,7 +168,7 @@ const agents = Layer.succeed(
 const variables = ['META_ACCESS_TOKEN', 'LINKEDIN_CLIENT_ID', 'LINKEDIN_CLIENT_SECRET']
 
 beforeAll(async () => {
-  process.env['APP_URL'] = 'https://crm.example.com'
+  process.env['APP_URL'] = 'https://api.example.com'
   process.env['APP_SECRET'] = 's'.repeat(40)
   process.env['META_ACCESS_TOKEN'] = 'business-token'
   process.env['LINKEDIN_CLIENT_ID'] = 'linkedin-client'
@@ -534,7 +534,7 @@ test('an ad account reached directly is read and kept in the same request', asyn
 test('an ad account whose token is missing says what to set, and the others are still read', async () => {
   delete process.env['META_ACCESS_TOKEN']
   const asked = await run(marketing.syncAds(staff))
-  expect(asked.message).toContain("Meta: Set META_ACCESS_TOKEN in the CRM's environment")
+  expect(asked.message).toContain("Meta: Set META_ACCESS_TOKEN in the Spool's environment")
   expect(asked.message).toContain('Search: being read')
   expect(asked.started).toBe(true)
 })
@@ -599,16 +599,14 @@ test('a scheduled post to a direct channel goes out with nobody signed in', asyn
 test("a channel that needs a teammate's account says so until one is connected", async () => {
   const before = await run(marketing.reach())
 
-  expect(before.channels.find((c) => c.key === 'me')?.problem).toBe(
-    'Connect LinkedIn on the Integrations page',
-  )
+  expect(before.channels.find((c) => c.key === 'me')?.problem).toBe('Connect LinkedIn')
 
   const { id } = await draft('me')
   await run(marketing.publishPost(id, staff))
 
   expect(await post(id)).toMatchObject({
     status: 'failed',
-    note: 'Connect LinkedIn on the Integrations page first',
+    note: 'Connect LinkedIn first',
   })
 
   expect(wrote('/v2/ugcPosts')).toHaveLength(0)
@@ -726,6 +724,6 @@ test('the page is told how each channel is reached, and no token', async () => {
   const without = await run(marketing.reach())
 
   expect(without.channels.find((c) => c.key === 'fb')?.problem).toBe(
-    "Set META_ACCESS_TOKEN in the CRM's environment",
+    "Set META_ACCESS_TOKEN in the Spool's environment",
   )
 })

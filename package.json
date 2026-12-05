@@ -2,7 +2,7 @@
   "name": "spools",
   "version": "0.1.0",
   "private": true,
-  "description": "Open source CRM framework for coding agents",
+  "description": "Open source backend for custom business software, built for coding agents",
   "license": "Apache-2.0",
   "repository": {
     "type": "git",
@@ -11,6 +11,7 @@
   "workspaces": [
     "apps/*",
     "examples",
+    "examples/tanstack-start",
     "packages/*"
   ],
   "type": "module",
@@ -20,10 +21,8 @@
     "fmt": "oxfmt",
     "fmt:check": "oxfmt --check",
     "lint": "oxlint . --deny-warnings",
-    "doctor": "react-doctor --verbose -y",
     "test": "turbo run test",
     "test:integration": "turbo run test:integration",
-    "test:e2e": "playwright test --config apps/starter/e2e/playwright.config.ts",
     "test:e2e:npm": "bun run scripts/e2e-npm-package.ts",
     "verify": "turbo run build --filter=@swirls/spools && turbo run check-types && turbo run test && turbo run test:integration && bun run lint && bun run fmt:check",
     "dev": "turbo run dev --filter=@spools/starter --filter=@spools/docs",
@@ -43,14 +42,12 @@
     "@commitlint/config-conventional": "^21.2.4",
     "@effect/tsgo": "0.73.4",
     "@oxlint/plugins": "1.94.0",
-    "@playwright/test": "1.65.1",
     "@stylistic/eslint-plugin": "5.10.0",
     "@types/bun": "^1.4.4",
     "effect": "4.1.5",
     "oxfmt": "0.80.0",
     "oxlint": "1.94.0",
     "oxlint-tsgolint": "7.0.2008",
-    "react-doctor": "^0.9.23",
     "turbo": "^2.11.13",
     "typescript": "^7.0.2"
   },

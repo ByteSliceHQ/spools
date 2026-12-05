@@ -3,11 +3,8 @@
  * nothing belongs here but plain values.
  */
 
-/** Where the server answers (src/routes/api/auth.$.ts). */
+/** Where the server answers (src/api/auth.ts). */
 export const API = '/api/auth'
-
-/** The sign-in page: where a link in an email opens, and where a sign-in that went wrong ends up. */
-export const SIGN_IN = '/sign-in'
 
 /**
  * The name a link's token has after the `#` of the sign-in page's address. What

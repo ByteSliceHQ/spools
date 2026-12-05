@@ -1,7 +1,7 @@
-import type { CrmConfig } from '../../crm/config-schema'
-import { fieldTypes } from '../../crm/field-types'
-import { inverseOf, linkEnds, linksRelation, linksTableName } from '../../crm/links'
-import { modelName, tableName } from '../../crm/naming'
+import type { SpoolConfig } from '../../core/config-schema'
+import { fieldTypes } from '../../core/field-types'
+import { inverseOf, linkEnds, linksRelation, linksTableName } from '../../core/links'
+import { modelName, tableName } from '../../core/naming'
 import {
   clauseList,
   groupList,
@@ -9,7 +9,7 @@ import {
   type RuleConditions,
   ruleName,
   valueKey,
-} from '../../crm/rules'
+} from '../../core/rules'
 import {
   type Column,
   type ColumnClause,
@@ -27,19 +27,24 @@ import {
 } from './table'
 
 /** A value as it comes back from the store (relations included as nested records). */
-export type CrmValue =
+export type SpoolValue =
   | string
   | number
   | boolean
   | Date
   | null
   | undefined
-  | CrmValue[]
-  | { [key: string]: CrmValue }
-export type CrmRecord = { id: string; createdAt: Date; updatedAt: Date; [key: string]: CrmValue }
+  | SpoolValue[]
+  | { [key: string]: SpoolValue }
+export type SpoolRecord = {
+  id: string
+  createdAt: Date
+  updatedAt: Date
+  [key: string]: SpoolValue
+}
 
 /** An object's table: its columns come from the config, so its rows are typed loosely. */
-export type ObjectTable = Table<CrmRecord, Record<string, unknown>>
+export type ObjectTable = Table<SpoolRecord, Record<string, unknown>>
 
 const capital = (s: string) => s.charAt(0).toUpperCase() + s.slice(1)
 
@@ -48,7 +53,7 @@ export const backRelation = (objectKey: string, field: string) => `${objectKey}V
 
 /** A rule's conditions on an object's fields, as conditions on its table's columns. */
 function columnClauses(
-  obj: CrmConfig['objects'][string],
+  obj: SpoolConfig['objects'][string],
   where: RuleConditions | undefined,
 ): ColumnClause[] {
   const one = (c: RuleCondition): ColumnCondition => {
@@ -88,7 +93,7 @@ type MutableRelations = Record<string, Relation>
 
 /** An object's table while it is made: its relations are added once every table exists. */
 type Building = {
-  readonly object: CrmConfig['objects'][string]
+  readonly object: SpoolConfig['objects'][string]
   readonly table: ObjectTable
   readonly relations: MutableRelations
 }
@@ -131,7 +136,7 @@ export type LinkSide = {
 
 type Built = { readonly tables: Record<string, ObjectTable>; readonly links: readonly Link[] }
 
-function build(cfg: CrmConfig): Built {
+function build(cfg: SpoolConfig): Built {
   const building = new Map<string, Building>()
 
   for (const [objectKey, obj] of Object.entries(cfg.objects)) {
@@ -181,7 +186,7 @@ function build(cfg: CrmConfig): Built {
         columns: Object.fromEntries(columns),
         relations,
         unique: [],
-        // The object's uniqueness rules (src/crm/rules.ts), each over the rows its condition picks out.
+        // The object's uniqueness rules (src/core/rules.ts), each over the rows its condition picks out.
         uniqueWhere: (obj.unique ?? []).map((rule) => ({
           rule: ruleName(rule),
           columns: rule.fields.map((field) => valueKey(obj, field)),
@@ -302,10 +307,10 @@ function build(cfg: CrmConfig): Built {
   }
 }
 
-const built = new WeakMap<CrmConfig, Built>()
+const built = new WeakMap<SpoolConfig, Built>()
 
 /** A config's tables, worked out once per config. */
-function tablesOf(cfg: CrmConfig): Built {
+function tablesOf(cfg: SpoolConfig): Built {
   const known = built.get(cfg)
 
   if (known) {
@@ -318,14 +323,14 @@ function tablesOf(cfg: CrmConfig): Built {
 }
 
 /** Every object's table, by object key. */
-export const objectTables = (cfg: CrmConfig): Record<string, ObjectTable> => tablesOf(cfg).tables
+export const objectTables = (cfg: SpoolConfig): Record<string, ObjectTable> => tablesOf(cfg).tables
 
 /** Every many-to-many relation of a config, in the order their owning fields come. */
-export const linkTables = (cfg: CrmConfig): readonly Link[] => tablesOf(cfg).links
+export const linkTables = (cfg: SpoolConfig): readonly Link[] => tablesOf(cfg).links
 
 /** The links a relations field reads and writes, from that field's side. Undefined for any other field. */
 export function linkSide(
-  cfg: CrmConfig,
+  cfg: SpoolConfig,
   objectKey: string,
   fieldKey: string,
 ): LinkSide | undefined {

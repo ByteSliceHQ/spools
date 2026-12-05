@@ -5,13 +5,13 @@ import { join } from 'node:path'
 import { $ } from 'bun'
 
 /**
- * Makes a Spool from what is on npm, and builds it:
+ * Makes a Spool from what is on npm, and checks it:
  *
  *   bun run test:e2e:npm [version]
  */
 const version = process.argv[2] ?? 'latest'
 const directory = await mkdtemp(join(tmpdir(), 'spools-npm-e2e-'))
-const app = join(directory, 'my-crm')
+const app = join(directory, 'my-app')
 
 const env = {
   PATH: process.env.PATH ?? '',
@@ -26,9 +26,8 @@ try {
     .env(env)
 
   await $`bun run check-types`.cwd(app).env(env)
-  await $`bun run build`.cwd(app).env(env)
   await $`bun run db:seed`.cwd(app).env(env)
-  console.log(`\nMade, built and seeded a Spool from @swirls/create-spools@${version}`)
+  console.log(`\nMade, checked and seeded a Spool from @swirls/create-spools@${version}`)
 } finally {
   await rm(directory, { force: true, recursive: true })
 }

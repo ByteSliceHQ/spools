@@ -19,12 +19,6 @@ import { atLeast, type Env, type Feature } from './adapter'
 /** Bearer secret for /api/cron/*. Unset or under 16 characters means the cron routes refuse every call. */
 export const cronSecret = Config.option(Config.Redacted('CRON_SECRET'))
 
-/** `CRM_GUIDES=off` stops guides being offered (the Help menu still lists them). */
-export const guidesOffered = Config.String('CRM_GUIDES').pipe(
-  Config.withDefault('on'),
-  Config.map((value) => value !== 'off'),
-)
-
 /**
  * One variable by a name only known at run time (an app's integration names
  * its own client id variable), or undefined when unset or empty.
@@ -69,7 +63,7 @@ export const read = <A>(config: Config.Config<A>): Effect.Effect<A> => Effect.or
 export const localAddress = (env: Env): string | null =>
   env['NODE_ENV'] === 'production' &&
   /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(:|\/|$)/.test(env['APP_URL'] ?? '')
-    ? "APP_URL is this machine's own address, so links in email won't open for anyone else. Set it to the CRM's public address"
+    ? "APP_URL is this machine's own address, so links in email won't open for anyone else. Set it to the Spool's public address"
     : null
 
 export const features: Feature[] = [
@@ -92,7 +86,7 @@ export const features: Feature[] = [
     vars: ['MICROSOFT_CLIENT_ID', 'MICROSOFT_CLIENT_SECRET'],
   },
   {
-    name: 'Cron routes (/api/cron/mail-sync, /api/cron/sequences, /api/cron/warm)',
+    name: 'Cron routes (/api/cron/*)',
     vars: ['CRON_SECRET'],
     check: atLeast('CRON_SECRET', 16),
   },

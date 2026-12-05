@@ -37,6 +37,13 @@ export class Tokens extends Context.Service<
      * token would tell them, and the adapter logs why.
      */
     readonly verify: (token: string, options: VerifyOptions) => Effect.Effect<string | null>
+    /**
+     * True when the tokens are this server's own sessions (Better Auth with
+     * `bearer`): it signed each one for someone it signed in itself, so there
+     * is no other front end's token to tell apart, and `authorizedParties` is
+     * not read. `verifyToken` then takes a token in production with none named.
+     */
+    readonly own?: boolean
   }
 >()('spools/Tokens') {
   /** A Spool whose auth adapter can't check a token: every token proves nothing. */

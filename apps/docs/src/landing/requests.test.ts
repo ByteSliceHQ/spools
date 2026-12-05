@@ -1,8 +1,8 @@
 import { expect, test } from 'bun:test'
 
-import { crmConfigSchema } from '@swirls/spools/config-schema'
+import { spoolConfigSchema } from '@swirls/spools/config-schema'
 
-import starter from '../../../starter/crm.config.json'
+import starter from '../../../starter/spool.config.json'
 import { requests } from './requests'
 
 for (const { label, lang, code } of requests) {
@@ -21,6 +21,6 @@ for (const { label, lang, code } of requests) {
       objects: added.renewals ? { ...starter.objects, renewals: added.renewals } : starter.objects,
     }
 
-    expect(crmConfigSchema.safeParse(config).error?.issues ?? []).toEqual([])
+    expect(spoolConfigSchema.safeParse(config).error?.issues ?? []).toEqual([])
   })
 }

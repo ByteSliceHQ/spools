@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test'
 
-import { crmConfigSchema } from '../../src/crm/config-schema'
+import { spoolConfigSchema } from '../../src/core/config-schema'
 import {
   checkPost,
   clickRate,
@@ -13,7 +13,7 @@ import {
   tagReport,
   tagSnippets,
   withUtm,
-} from '../../src/crm/marketing'
+} from '../../src/core/marketing'
 import { providersFor } from '../../src/server/marketing-providers'
 
 const page = `<!doctype html><html><head>
@@ -161,12 +161,12 @@ test('rates are empty when there is nothing to divide by', () => {
   expect(costPer(100, 0)).toBeNull()
 })
 
-describe('marketing in crm.config.json', () => {
+describe('marketing in spool.config.json', () => {
   const base = async () =>
     Bun.file(new URL('../fixtures/example.config.json', import.meta.url)).json()
 
   const withMarketing = async (marketing: unknown) =>
-    crmConfigSchema.safeParse({ ...(await base()), marketing })
+    spoolConfigSchema.safeParse({ ...(await base()), marketing })
 
   test('a website alone is enough', async () => {
     const parsed = await withMarketing({ website: 'https://acme.com' })
@@ -208,23 +208,13 @@ describe('marketing in crm.config.json', () => {
     expect((await one({ network: 'linkedin', via: 'carrier-pigeon' })).success).toBe(false)
     expect((await one({ network: 'Not A Key' })).success).toBe(false)
   })
-
-  test('"marketing" can\'t be an object key: it is the page\'s address', async () => {
-    const config = await base()
-    const [first] = Object.values(config.objects)
-
-    expect(
-      crmConfigSchema.safeParse({ ...config, objects: { ...config.objects, marketing: first } })
-        .success,
-    ).toBe(false)
-  })
 })
 
 type Entry = { label: string; network: string; account: string; via?: string }
 
 describe('the accounts marketing asks teammates to connect', () => {
   const marketing = (channels: Record<string, Entry>, ads: Record<string, Entry> = {}) =>
-    crmConfigSchema.shape.marketing.unwrap().parse({ website: 'https://acme.com', channels, ads })
+    spoolConfigSchema.shape.marketing.unwrap().parse({ website: 'https://acme.com', channels, ads })
 
   test('a Spool with no marketing is offered none', () => {
     expect(providersFor(undefined)).toEqual({})

@@ -6,4 +6,4 @@ export const repositoryUrl = 'https://github.com/ByteSliceHQ/spools'
 export const promptUrl = 'https://md.spools.codes/prompt.md'
 
 /** What a person pastes into their agent. */
-export const agentPrompt = `Read ${promptUrl} and follow it to build my CRM with Spools`
+export const agentPrompt = `Read ${promptUrl} and follow it to build my business software with Spools`

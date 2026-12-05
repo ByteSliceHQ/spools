@@ -8,5 +8,5 @@
     "rootDir": "../..",
     "outDir": ".build"
   },
-  "include": ["src", "../../apps/starter/src/router.tsx"]
+  "include": ["src"]
 }

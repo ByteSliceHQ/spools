@@ -11,8 +11,8 @@ export type Request = {
 export const requests = [
   {
     label: 'Track renewals',
-    prompt: 'Track policy renewals, with a board by status that shows the client and the due date.',
-    file: 'crm.config.json',
+    prompt: 'Track policy renewals, with a saved view of the open ones by due date.',
+    file: 'spool.config.json',
     lang: 'json',
     code: `"renewals": {
   "label": "Renewal",
@@ -29,15 +29,16 @@ export const requests = [
     ] }
   },
   "views": [{
-    "id": "board", "label": "By status", "type": "board",
-    "groupBy": "status", "cardFields": ["client", "due"]
+    "id": "open", "label": "Open renewals",
+    "filters": [{ "field": "status", "op": "in", "value": ["open", "quoted"] }],
+    "sort": { "field": "due", "dir": "asc" }
   }]
 }`,
   },
   {
     label: 'Email new leads',
     prompt: 'Email new leads on day 0, day 3 and day 10. Stop when they become a customer.',
-    file: 'crm.config.json',
+    file: 'spool.config.json',
     lang: 'json',
     code: `"campaigns": {
   "welcome": {

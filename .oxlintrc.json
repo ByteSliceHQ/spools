@@ -17,8 +17,10 @@
     "**/.flox/**",
     "**/routeTree.gen.ts",
     "**/prisma/schema.d.ts",
+    "**/spool.types.ts",
     "**/migrations/**",
     "packages/create-spools/template/**",
+    "packages/create-spools/overrides/**",
     ".agent/**",
     ".agents/**",
     ".claude/**",
@@ -184,7 +186,7 @@
       }
     },
     {
-      "files": ["**/*.config.ts", "**/*.config.e2e.ts"],
+      "files": ["**/*.config.ts"],
       "rules": {
         "effecttsgo/node-builtin-import": "off",
         "effecttsgo/process-env": "off"
@@ -206,7 +208,7 @@
     },
     {
       "files": [
-        "packages/spools/src/crm/extensions.ts",
+        "packages/spools/src/core/extensions.ts",
         "packages/spools/src/server/runtime/agents.ts",
         "packages/spools/src/server/store/objects.ts"
       ],
@@ -215,7 +217,12 @@
       }
     },
     {
-      "files": ["packages/spools/src/crm/filters.ts", "packages/spools/src/crm/options.ts"],
+      "files": [
+        "packages/spools/src/core/filters.ts",
+        "packages/spools/src/core/options.ts",
+        "packages/spools/src/core/list-state.ts",
+        "packages/spools/src/core/record-state.ts"
+      ],
       "rules": {
         "anti-slop/no-unknown-parameters": "off",
         "anti-slop/no-known-value-widening": "off"
@@ -232,7 +239,7 @@
       }
     },
     {
-      "files": ["packages/spools/src/server/**", "apps/starter/src/routes/api/**"],
+      "files": ["packages/spools/src/server/**"],
       "excludeFiles": [
         "packages/spools/src/server/runtime/**",
         "packages/spools/src/server/env.ts",
@@ -268,13 +275,11 @@
         "no-restricted-imports": [
           "error",
           {
-            "paths": [
-              {
-                "name": "@tanstack/react-start/server",
-                "message": "The request belongs to the boundary (packages/spools/src/server/runtime/boundary.ts); a program reads it from CurrentRequest."
-              }
-            ],
             "patterns": [
+              {
+                "group": ["@tanstack/**", "react", "react/**", "react-dom", "react-dom/**"],
+                "message": "The server is free of any web framework, so a Spool runs with none (docs/architecture.md). TanStack Start is bound in packages/spools/src/start.ts and start-client.ts, and React in react.ts."
+              },
               {
                 "group": ["**/app/extensions", "**/spool.server"],
                 "message": "The framework never imports the app. Read it from the Spool (packages/spools/src/server/spool.ts)."
@@ -312,6 +317,10 @@
           {
             "patterns": [
               {
+                "group": ["@tanstack/**", "react", "react/**", "react-dom", "react-dom/**"],
+                "message": "The server is free of any web framework, so a Spool runs with none (docs/architecture.md). TanStack Start is bound in packages/spools/src/start.ts and start-client.ts, and React in react.ts."
+              },
+              {
                 "group": ["**/app/extensions", "**/spool.server"],
                 "message": "The framework never imports the app. Read it from the Spool (packages/spools/src/server/spool.ts)."
               },
@@ -341,28 +350,14 @@
       }
     },
     {
-      "files": ["packages/spools/src/server/*.functions.ts"],
-      "rules": {
-        "spools/server-function-files": "error"
-      }
-    },
-    {
-      "files": ["packages/spools/src/api/**", "apps/starter/src/routes/**"],
+      "files": ["packages/spools/src/api/**"],
       "rules": {
         "spools/route-adapters": "error"
       }
     },
     {
-      "files": [
-        "packages/spools/src/crm/**",
-        "packages/spools/src/pages/**",
-        "packages/spools/src/views/**",
-        "apps/starter/src/routes/**",
-        "apps/starter/src/router.tsx",
-        "apps/starter/src/start.ts",
-        "apps/starter/src/spool.ui.ts"
-      ],
-      "excludeFiles": ["apps/starter/src/routes/api/**", "packages/spools/src/crm/codegen.ts"],
+      "files": ["packages/spools/src/core/**"],
+      "excludeFiles": ["packages/spools/src/core/codegen.ts"],
       "rules": {
         "no-restricted-imports": [
           "error",
@@ -370,11 +365,11 @@
             "patterns": [
               {
                 "group": ["effect", "effect/*"],
-                "message": "Effect is server-only: it must not reach the browser bundle. Call a server function instead; see docs/server-code.md."
+                "message": "This code is shared with the browser (a front end imports it through @swirls/spools/state), and Effect is server-only; see docs/server-code.md."
               },
               {
                 "group": ["@clerk/**", "better-auth", "better-auth/*"],
-                "message": "Pages reach the auth provider with useAuth() (packages/spools/src/crm/ui/auth.tsx), so any adapter works; see docs/adapters.md."
+                "message": "Only an auth adapter (packages/spools/src/adapters/auth) talks to an auth provider; see docs/adapters.md."
               },
               {
                 "group": [
@@ -385,7 +380,7 @@
                   "@swirls/spools/email/*",
                   "@swirls/spools/files/*"
                 ],
-                "message": "Pages never import an adapter. The app chooses its adapters in src/spool.server.ts and src/spool.ui.ts; see docs/adapters.md."
+                "message": "Code shared with the browser never imports an adapter. The app chooses its adapters in src/spool.server.ts; see docs/adapters.md."
               }
             ]
           }

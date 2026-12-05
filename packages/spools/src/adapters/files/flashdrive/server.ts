@@ -1,6 +1,6 @@
 import { Effect, Layer, Schema } from 'effect'
 
-import { storeFormat } from '../../../crm/files'
+import { storeFormat } from '../../../core/files'
 import { FilesError } from '../../../server/runtime/errors'
 import {
   FileStore,
@@ -31,7 +31,7 @@ import {
 /**
  * Files in a FlashDrive drive (https://flashdrive.space): a shared drive with an
  * HTTP API that also mounts as a folder, so the team can open the same files in
- * Finder. The drive is the source of truth: whatever is in it is what the CRM
+ * Finder. The drive is the source of truth: whatever is in it is what the Spool
  * shows, however it got there.
  *
  *   FLASHDRIVE_API_KEY    a read-write key for the workspace that holds the drive
@@ -62,7 +62,7 @@ const toFile = (f: StoreFile): StoredFile => ({
   addedAt: null,
 })
 
-/** Who added a file, as the CRM wrote it in the file's metadata. */
+/** Who added a file, as the Spool wrote it in the file's metadata. */
 const isName = Schema.is(Schema.NonEmptyString)
 
 const fromDocument = (d: typeof StoreDocument.Type): StoredFile => {
@@ -358,10 +358,10 @@ const layer = Layer.effect(
             format: storeFormat(upload.name),
             size_bytes: upload.sizeBytes,
             sha256: upload.sha256,
-            // The CRM's id for the upload: the same upload retried is the same file.
+            // The Spool's id for the upload: the same upload retried is the same file.
             external_id: upload.id,
             folder_id: upload.folderId,
-            metadata: { added_by: upload.addedBy, added_in: 'crm' },
+            metadata: { added_by: upload.addedBy, added_in: 'spool' },
           },
           idempotencyKey: key(upload.id, 'create'),
         })
@@ -393,7 +393,9 @@ const layer = Layer.effect(
           return { uploadId: `${RELAYED}${uploadId}`, target: { transport: 'relay' as const } }
         }
 
-        return yield* fail("The file store offered a way to upload that this CRM doesn't support.")
+        return yield* fail(
+          "The file store offered a way to upload that this Spool doesn't support.",
+        )
       }),
 
       relay: Effect.fn('FlashDrive.relay')(function* (uploadId, body, sizeBytes) {
@@ -447,7 +449,7 @@ const layer = Layer.effect(
           return { state: 'refused' as const, error }
         }
 
-        // How large what it kept is: the CRM refuses a file larger than the upload said. An
+        // How large what it kept is: the Spool refuses a file larger than the upload said. An
         // accepted upload is stored with its size (`source_bytes` on the document), so a failed
         // read is the store's bad moment, not a store that can't say: the upload stays open and
         // can be finished again (asking `/complete` again is safe, by its idempotency key).

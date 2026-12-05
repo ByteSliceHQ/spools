@@ -382,7 +382,7 @@ describe('Clerk, when it says no or has a bad moment', () => {
       failure: {
         kind: 'setup',
         message:
-          "Clerk is using its shared development credentials for Google, which can't give the CRM mailbox access. Set up custom credentials for Google in Clerk.",
+          "Clerk is using its shared development credentials for Google, which can't give the Spool mailbox access. Set up custom credentials for Google in Clerk.",
       },
     })
 
@@ -536,7 +536,7 @@ describe('Clerk as the source of roles', () => {
       .finally(() => rt.dispose())
   }
 
-  test('without the option, the adapter says nothing of roles: the Team page keeps them', () => {
+  test('without the option, the adapter says nothing of roles: a front end’s team page keeps them', () => {
     expect(clerk().roles).toBeUndefined()
     expect(clerk({ scopes: 'organizations' }).roles).toBeUndefined()
   })
@@ -562,11 +562,11 @@ describe('Clerk as the source of roles', () => {
     expect(await held({ roles: 'metadata' })).toEqual([[], 'Clerk'])
   })
 
-  test('the Team page can write metadata roles: onto the account, beside what else is there', async () => {
+  test('a front end’s team page can write metadata roles: onto the account, beside what else is there', async () => {
     const { roles } = clerk({ roles: 'metadata' })
     const rt = testRuntime(Layer.merge(roles!, Layer.succeed(Store, Store.of(noStore))))
 
-    // What their account holds now: one of this CRM's roles, and another system's.
+    // What their account holds now: one of this Spool's roles, and another system's.
     instead.push({
       path: '/v1/users/user_1',
       response: () =>
@@ -609,14 +609,14 @@ describe('Clerk as the source of roles', () => {
       rolesMetadata({ roles: ['office', 'payroll-admin'] }, ['designer', 'management'], configured),
     ).toEqual({ roles: ['designer', 'management', 'payroll-admin'], role: null })
 
-    // Taking every role away leaves only what was never this CRM's.
+    // Taking every role away leaves only what was never this Spool's.
     expect(rolesMetadata({ roles: ['office', 'payroll-admin'] }, [], configured)).toEqual({
       roles: ['payroll-admin'],
       role: null,
     })
   })
 
-  test('a role in an organization is a membership: the Team page does not write it', () => {
+  test('a role in an organization is a membership: a front end’s team page does not write it', () => {
     const { roles } = clerk({ roles: { organization: 'org_7' } })
     const rt = testRuntime(Layer.merge(roles!, Layer.succeed(Store, Store.of(noStore))))
 

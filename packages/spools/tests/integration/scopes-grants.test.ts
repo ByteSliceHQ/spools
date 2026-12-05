@@ -3,7 +3,7 @@ import { expect, test } from 'bun:test'
 import { Effect, Layer } from 'effect'
 
 import { toolsHandlers } from '../../src/api/tools'
-import type { ScopeAccess } from '../../src/crm/scopes'
+import type { ScopeAccess } from '../../src/core/scopes'
 import { runTarget } from '../../src/server/actions'
 import * as api from '../../src/server/extension-api'
 import * as records from '../../src/server/records'

@@ -375,7 +375,7 @@ const SITES: readonly Site[] = [
   },
   {
     file: 'server/handlers.ts',
-    within: 'crmHandler',
+    within: 'staffHandler',
     effect: /fromHook\(/,
     after: null,
     why: 'an app’s own server function: the boundary has checked the session',
@@ -560,15 +560,15 @@ const SITES: readonly Site[] = [
     why: 'one account’s reading, called by syncAds, which has checked',
   },
   {
-    file: 'server/assistant.functions.ts',
-    within: 'createAssistantSessionFn',
+    file: 'server/operations/assistant.ts',
+    within: 'createSession',
     effect: /chat\.createSession\(/,
     after: /chatOrRefuse/,
     why: 'a chat is used only when its history is the person’s own',
   },
   {
-    file: 'server/assistant.functions.ts',
-    within: 'deleteAssistantSessionFn',
+    file: 'server/operations/assistant.ts',
+    within: 'deleteSession',
     effect: /chat\.deleteSession\(/,
     after: /listed\.some\(/,
     why: 'only a chat this person is shown',
@@ -596,7 +596,8 @@ function declarations(text: string): Map<string, string> {
   )
 }
 
-const files = ['server', 'api'].flatMap((folder) =>
+// The operations are where the interface's and the HTTP API's programs live (src/server/operations).
+const files = ['server', 'server/operations', 'api'].flatMap((folder) =>
   readdirSync(join(src, folder))
     .filter((name) => name.endsWith('.ts'))
     .map((name) => `${folder}/${name}`),

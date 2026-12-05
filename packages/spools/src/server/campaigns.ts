@@ -1,15 +1,15 @@
 import { Cause, Effect, type Fiber, Schedule } from 'effect'
 import { z } from 'zod'
 
-import type { CrmCampaign } from '../crm/config-schema'
-import type { Actor } from '../crm/extensions'
-import { dueAt, fieldPath, stepAfter } from '../crm/sequences'
-import { isSuppressed, renderTemplate, textToHtml, unsubscribeUrl } from './email'
+import type { SpoolCampaign } from '../core/config-schema'
+import type { Actor } from '../core/extensions'
+import { dueAt, fieldPath, stepAfter } from '../core/sequences'
+import { isSuppressed, renderTemplate, textToHtml, unsubscribePage, unsubscribeUrl } from './email'
 import { mustEdit } from './object-access'
 import {
   addActivity,
-  type CrmRecord,
-  type CrmValue,
+  type SpoolRecord,
+  type SpoolValue,
   getRecord,
   relatedField,
   relatedRecord,
@@ -27,10 +27,10 @@ import { and, asc, lte, not } from './store/query'
 import { Store } from './store/store'
 import { SequenceRun } from './store/tables'
 
-export { durationMs } from '../crm/sequences'
+export { durationMs } from '../core/sequences'
 
 /**
- * Email sequences: the `campaigns` in crm.config.json, each a few emails with
+ * Email sequences: the `campaigns` in spool.config.json, each a few emails with
  * waits between them.
  *
  * An enrolment is one row in `sequence_runs`, saying which email is next and
@@ -84,8 +84,8 @@ const send = (email: OutboundEmail) => {
 
 /** Decide whether a step may send right now; re-reads the record so edits and stop conditions apply. */
 const checkStep = Effect.fn('campaigns.checkStep')(function* (
-  campaign: CrmCampaign,
-  record: CrmRecord | null,
+  campaign: SpoolCampaign,
+  record: SpoolRecord | null,
 ): Effect.fn.Return<{ to: string } | { skip: string } | { stop: string }, StaffError, Store> {
   if (!record) {
     return { stop: 'record deleted' }
@@ -145,12 +145,12 @@ const over = (status: 'finished' | 'stopped', note: string | null) =>
  */
 export function templateValues(
   objectKey: string,
-  record: CrmRecord,
+  record: SpoolRecord,
   zone?: string,
 ): Record<string, string> {
   const own = getObject(objectKey).fields
 
-  const show = (fields: typeof own, key: string, value: CrmValue): string => {
+  const show = (fields: typeof own, key: string, value: SpoolValue): string => {
     if (value === null || value === undefined) {
       return ''
     }
@@ -282,7 +282,9 @@ const runStep = Effect.fn('campaigns.runStep')(function* (run: Run, now: Date) {
       actor: 'Sequence',
     })
   } else {
-    const unsubscribe = yield* unsubscribeUrl(check.to)
+    // The header is for mail clients, which post to the server; the link in the text is for a person.
+    const oneClick = yield* unsubscribeUrl(check.to)
+    const unsubscribe = yield* unsubscribePage(check.to)
 
     // A run whose record is gone stopped above, so the record is always here.
     const values: Record<string, string> = record ? templateValues(objectKey, record, zone) : {}
@@ -296,7 +298,7 @@ const runStep = Effect.fn('campaigns.runStep')(function* (run: Run, now: Date) {
       text: `${renderTemplate(step.body, values)}\n\nUnsubscribe: ${unsubscribe}`,
       html: textToHtml(renderTemplate(step.body, values), unsubscribe),
       headers: {
-        'List-Unsubscribe': `<${unsubscribe}>`,
+        'List-Unsubscribe': `<${oneClick}>`,
         'List-Unsubscribe-Post': 'List-Unsubscribe=One-Click',
       },
       // The same for every try at this step of this run, so a repeat after a crash is dropped by the provider.
@@ -503,7 +505,7 @@ export const tick = Effect.fn('campaigns.tick')(function* (
 export const enroll = Effect.fn('campaigns.enroll')(function* (
   campaignKey: string,
   objectKey: string,
-  record: CrmRecord,
+  record: SpoolRecord,
   actor: Actor,
 ) {
   // An enrolment is a change to the record, and sends its email: refused, before anything is

@@ -1,6 +1,6 @@
 #!/usr/bin/env bun
 /**
- * First-run setup for a new business: names the CRM, sets the access allowlist,
+ * First-run setup for a new business: names the Spool, sets the access allowlist,
  * and writes .env with freshly generated secrets.
  *
  *   spools init                                  # interactive
@@ -35,8 +35,8 @@ const ask = (question: string, fallback?: string): string => {
   return answer?.trim() || fallback || ''
 }
 
-// ── crm.config.json ─────────────────────────────────────────────────────────
-const configFile = Bun.file(`${root}crm.config.json`)
+// ── spool.config.json ─────────────────────────────────────────────────────────
+const configFile = Bun.file(`${root}spool.config.json`)
 const config = await configFile.json()
 
 const name = args.name ?? ask('Business name', config.app?.name)
@@ -52,7 +52,7 @@ const access = z
 const allowed = { domains: access.allowedDomains ?? [], emails: access.allowedEmails ?? [] }
 
 const domain = (
-  args.domain ?? ask('Team email domain allowed into the CRM (blank to skip)', allowed.domains[0])
+  args.domain ?? ask('Team email domain allowed into the Spool (blank to skip)', allowed.domains[0])
 )
   .replace(/^@/, '')
   .toLowerCase()
@@ -74,14 +74,14 @@ config.access = {
 }
 
 if (config.access.allowedDomains.length + config.access.allowedEmails.length === 0) {
-  console.error('You need at least one allowed domain or email: the CRM is deny-by-default.')
+  console.error('You need at least one allowed domain or email: the Spool is deny-by-default.')
   process.exit(1)
 }
 
 await Bun.write(configFile, `${JSON.stringify(config, null, 2)}\n`)
 
 console.log(
-  `✓ crm.config.json: "${config.app.name}", access for ${[...config.access.allowedDomains, ...config.access.allowedEmails].join(', ')}`,
+  `✓ spool.config.json: "${config.app.name}", access for ${[...config.access.allowedDomains, ...config.access.allowedEmails].join(', ')}`,
 )
 
 // ── supabase/config.toml ────────────────────────────────────────────────────
@@ -94,14 +94,14 @@ if (await supabaseFile.exists()) {
     config.app.name
       .toLowerCase()
       .replace(/[^a-z0-9]+/g, '-')
-      .replace(/^-|-$/g, '') || 'crm'
+      .replace(/^-|-$/g, '') || 'spool'
 
   const toml = await supabaseFile.text()
-  const next = toml.replace(/^project_id = ".*"$/m, `project_id = "${slug}-crm"`)
+  const next = toml.replace(/^project_id = ".*"$/m, `project_id = "${slug}-spool"`)
 
   if (next !== toml) {
     await Bun.write(supabaseFile, next)
-    console.log(`✓ supabase/config.toml: local project "${slug}-crm"`)
+    console.log(`✓ supabase/config.toml: local project "${slug}-spool"`)
   }
 }
 

@@ -11,7 +11,7 @@ import {
 
 /**
  * The failures staff can see. Each one's `message` is written for the person
- * using the CRM and is exactly what the browser shows (`err.message`), so the
+ * using the Spool and is exactly what the browser shows (`err.message`), so the
  * wording here is the wording on screen. The boundary (`boundary.ts`) turns any
  * of these into an `Error` with that message; anything else that goes wrong is
  * a bug (a "defect"), logged in full and rethrown as it is.
@@ -27,7 +27,7 @@ export class Unauthorized extends Schema.TaggedError<Unauthorized>()('Unauthoriz
   override get message(): string {
     return this.reason === 'signed-out'
       ? 'Sign in required'
-      : 'Your account is not allowed to use this CRM'
+      : 'Your account is not allowed to use this Spool'
   }
 }
 
@@ -38,7 +38,7 @@ export class NotFound extends Schema.TaggedError<NotFound>()('NotFound', { what:
   }
 }
 
-/** The request asked for something the CRM won't do, said in the message (an unknown guide, a bad value). */
+/** The request asked for something the Spool won't do, said in the message (an unknown guide, a bad value). */
 export class Invalid extends Schema.TaggedError<Invalid>()('Invalid', { message: Schema.String }) {}
 
 /** An optional feature was used without the environment it needs. The message says what to set. */
@@ -71,11 +71,11 @@ export class ScopeRefused extends Schema.TaggedError<ScopeRefused>()('ScopeRefus
   message: Schema.String,
 }) {}
 
-// ── Record rules (src/crm/rules.ts) ─────────────────────────────────────────
+// ── Record rules (src/core/rules.ts) ─────────────────────────────────────────
 
 /**
  * A record would break one of its object's uniqueness rules (`unique` in
- * crm.config.json): another record already has those values. `rule` is the
+ * spool.config.json): another record already has those values. `rule` is the
  * rule's name and `message` what staff read: the config's own words when it
  * gives them. Never the database's: a clash the database caught in a race is
  * said the same way (src/server/records.ts).
@@ -98,7 +98,7 @@ export class AuthError extends Schema.TaggedError<AuthError>()('AuthError', {
 }) {}
 
 /**
- * An outside service took longer than its time limit (`policies.ts`). The CRM
+ * An outside service took longer than its time limit (`policies.ts`). The Spool
  * stopped waiting; the work on the other side may still finish.
  */
 export class Timeout extends Schema.TaggedError<Timeout>()('Timeout', { service: Schema.String }) {

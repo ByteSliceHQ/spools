@@ -2,7 +2,7 @@ import { beforeAll, describe, expect, test } from 'bun:test'
 
 import type { Effect } from 'effect'
 
-import { objectAccess } from '../../src/crm/roles'
+import { objectAccess } from '../../src/core/roles'
 import { runTarget } from '../../src/server/actions'
 import * as api from '../../src/server/extension-api'
 import { accessOfPerson, asPerson, withObjectAccess } from '../../src/server/object-access'
@@ -12,7 +12,7 @@ import { fromHook, Invalid, NotFound } from '../../src/server/runtime/errors'
 import { asSystem, changesNothing } from '../../src/server/scopes'
 import { deepSearch, quickIndex, suggestValues } from '../../src/server/search'
 import * as service from '../../src/server/service'
-import { crmConfig } from '../../src/server/spool'
+import { spoolConfig } from '../../src/server/spool'
 import { TeamRole } from '../../src/server/store/tables'
 import { runTool } from '../../src/server/tools'
 import { createView, deleteView, resolveViews, saveView } from '../../src/server/views'
@@ -116,7 +116,7 @@ beforeAll(async () => {
 
 describe('what a role reaches', () => {
   test('is the union of the roles held; no role is full access; a role without access allows everything', () => {
-    const cfg = crmConfig()
+    const cfg = spoolConfig()
     const keys = Object.keys(cfg.objects)
 
     expect(objectAccess(cfg, ['designer'], keys)).toEqual({
@@ -217,9 +217,9 @@ describe('a denied object is not found on every read path', () => {
   test('saved views', async () => {
     expect(await denied(resolveViews('ledger', designer.id))).toBeInstanceOf(NotFound)
 
-    expect(
-      await denied(createView('ledger', { label: 'Mine', type: 'table' }, designer.id)),
-    ).toBeInstanceOf(NotFound)
+    expect(await denied(createView('ledger', { label: 'Mine' }, designer.id))).toBeInstanceOf(
+      NotFound,
+    )
   })
 
   test('tasks and notes on a record, and the lists that gather them', async () => {
@@ -441,9 +441,7 @@ describe('read-only objects', () => {
   })
 
   test('their shared views are not changed by someone who may only read them; their own views are', async () => {
-    const shared = await refused(designer)(
-      createView('jobs', { label: 'Shared', type: 'table' }, designer.id),
-    )
+    const shared = await refused(designer)(createView('jobs', { label: 'Shared' }, designer.id))
 
     expect(shared).toBeInstanceOf(Invalid)
 
@@ -454,7 +452,7 @@ describe('read-only objects', () => {
     expect(await refused(designer)(deleteView('jobs', 'all', designer.id))).toBeInstanceOf(Invalid)
 
     const mine = await as(designer)(
-      createView('jobs', { label: 'Mine', type: 'table', private: true }, designer.id),
+      createView('jobs', { label: 'Mine', private: true }, designer.id),
     )
 
     await as(designer)(saveView('jobs', mine, { label: 'Still mine' }, designer.id))
@@ -483,13 +481,11 @@ describe('a role that may change no object (`readOnly: true`)', () => {
     ).toBe(message)
 
     expect(
-      await refused(viewer)(createView('crews', { label: 'Shared', type: 'table' }, viewer.id)),
+      await refused(viewer)(createView('crews', { label: 'Shared' }, viewer.id)),
     ).toBeInstanceOf(Invalid)
 
     // Their own is theirs.
-    await as(viewer)(
-      createView('crews', { label: 'Mine', type: 'table', private: true }, viewer.id),
-    )
+    await as(viewer)(createView('crews', { label: 'Mine', private: true }, viewer.id))
 
     expect(await as(viewer)(workspace.toggleFavorite(viewer.id, 'jobs', job))).toBe(true)
   })

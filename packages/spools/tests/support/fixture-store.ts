@@ -4,10 +4,11 @@ import { $, SQL } from 'bun'
 import { pglite } from '../../src/adapters/database/pglite/server'
 import { postgres } from '../../src/adapters/database/postgres/server'
 import { prisma } from '../../src/adapters/database/prisma/server'
-import { generatePrisma } from '../../src/crm/codegen'
+import { generatePrisma } from '../../src/core/codegen'
 import { defineSpool, type SpoolOptions, spool, tableKeepersOf } from '../../src/server/spool'
 import { allTables } from '../../src/server/store/schema-sql'
 import type { StoreAdapter } from '../../src/server/store/store'
+import { everyFeature } from './features'
 
 /**
  * The store of a fixture Spool: one an integration test defines for itself, on
@@ -177,13 +178,19 @@ const shared = new Map<string, PGlite>()
  * says what its store is. `name` names its database on Postgres. With `shared`,
  * the files that open it in one run share its rows: one PGlite, a database
  * emptied once. Without, each file starts with none (on Postgres: emptied, and
- * its schema pushed again).
+ * its schema pushed again). With `bare`, the Spool has no built-in module but those it lists.
  */
 export async function openFixtureStore(
   name: string,
   options: Omit<SpoolOptions, 'database'>,
-  { shared: share = false }: { shared?: boolean } = {},
+  { shared: share = false, bare = false }: { shared?: boolean; bare?: boolean } = {},
 ): Promise<FixtureStore> {
+  // Every fixture is the whole CRM the starter is, with its own modules after: the schema a fixture
+  // was pushed with has every built-in feature's tables. `bare` is a Spool with its own modules only.
+  const whole = bare
+    ? options
+    : { ...options, modules: [...everyFeature, ...(options.modules ?? [])] }
+
   if (STORE === 'pglite') {
     const client = share ? (shared.get(name) ?? (await PGlite.create())) : await PGlite.create()
 
@@ -192,7 +199,7 @@ export async function openFixtureStore(
     }
 
     const adapter = pglite({ client })
-    defineSpool({ ...options, database: adapter })
+    defineSpool({ ...whole, database: adapter })
 
     return {
       adapter,
@@ -213,13 +220,13 @@ export async function openFixtureStore(
   const main = process.env['DATABASE_URL']
 
   // Defined first on an adapter that is never connected, for the schema the Spool has.
-  defineSpool({ ...options, database: postgres() })
+  defineSpool({ ...whole, database: postgres() })
   const { url, contract } = await prepare(name, !share)
 
   // The adapters read DATABASE_URL when they connect: while the file runs, it names the fixture's.
   process.env['DATABASE_URL'] = url
   const adapter = STORE === 'prisma' ? prisma({ contract }) : postgres()
-  defineSpool({ ...options, database: adapter })
+  defineSpool({ ...whole, database: adapter })
   const raw = new SQL(url)
 
   return {

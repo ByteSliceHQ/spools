@@ -20,7 +20,7 @@ afterAll(() => rt.dispose())
 
 beforeAll(() => {
   process.env['APP_SECRET'] = 's'.repeat(40)
-  process.env['APP_URL'] = 'https://crm.example.com/'
+  process.env['APP_URL'] = 'https://api.example.com/'
 })
 
 describe('templates', () => {
@@ -57,7 +57,7 @@ describe('unsubscribe tokens', () => {
 
   test('URL uses APP_URL without a double slash', async () => {
     expect(await run(unsubscribeUrl('a@b.co'))).toStartWith(
-      'https://crm.example.com/unsubscribe?t=',
+      'https://api.example.com/unsubscribe?t=',
     )
   })
 

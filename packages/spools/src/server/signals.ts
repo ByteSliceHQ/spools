@@ -5,8 +5,8 @@ import { z } from 'zod'
 
 import { canSee } from './object-access'
 import { asSystem } from './scopes'
-import { crmConfig, objectTable } from './spool'
-import type { CrmValue } from './store/objects'
+import { spoolConfig, objectTable } from './spool'
+import type { SpoolValue } from './store/objects'
 import { oneOf } from './store/query'
 import { afterCommit, Store } from './store/store'
 import { ChangeSignal } from './store/tables'
@@ -14,7 +14,7 @@ import { ChangeSignal } from './store/tables'
 /**
  * Change signals: a "last changed" mark for each object and each record, so a
  * page that shows them can ask, cheaply and often, whether what it shows has
- * changed, and refresh only then (src/crm/ui/live.ts).
+ * changed, and refresh only then (the operation `changes.since`).
  *
  * The data layer touches a record's mark, its object's, and (with `signals:
  * { also }` on the object) the marks of the records its relations point at,
@@ -28,7 +28,7 @@ import { ChangeSignal } from './store/tables'
  */
 
 /** A record as the store gives it back, or the values a write sent. */
-type Row = Readonly<Record<string, CrmValue>>
+type Row = Readonly<Record<string, SpoolValue>>
 
 /** A record's key: "<object>:<id>". An object's key is its own. */
 export const recordKey = (objectKey: string, id: string): string => `${objectKey}:${id}`
@@ -43,8 +43,8 @@ function keysOf(
 ): string[] {
   const keys = new Set([objectKey, recordKey(objectKey, id)])
 
-  const obj = Object.hasOwn(crmConfig().objects, objectKey)
-    ? crmConfig().objects[objectKey]
+  const obj = Object.hasOwn(spoolConfig().objects, objectKey)
+    ? spoolConfig().objects[objectKey]
     : undefined
 
   for (const field of obj?.signals?.also ?? []) {
@@ -117,11 +117,11 @@ export const touchHanging = Effect.fn('signals.touchHanging')(function* (
   objectKey: string | null | undefined,
   id: string | null | undefined,
 ) {
-  if (!objectKey || !id || !Object.hasOwn(crmConfig().objects, objectKey)) {
+  if (!objectKey || !id || !Object.hasOwn(spoolConfig().objects, objectKey)) {
     return
   }
 
-  const also = crmConfig().objects[objectKey]?.signals?.also ?? []
+  const also = spoolConfig().objects[objectKey]?.signals?.also ?? []
   const store = yield* Store
 
   const row =
@@ -225,7 +225,7 @@ export const changedSinceFor = Effect.fn('signals.changedSinceFor')(function* (
     Effect.gen(function* () {
       const { objectKey, recordId } = keyOf(key)
 
-      if (!Object.hasOwn(crmConfig().objects, objectKey) || !(yield* canSee(objectKey))) {
+      if (!Object.hasOwn(spoolConfig().objects, objectKey) || !(yield* canSee(objectKey))) {
         return false
       }
 
@@ -258,7 +258,7 @@ export const changedSinceAs = Effect.fn('signals.changedSinceAs')(function* (
   const allowed = yield* Effect.forEach(input.keys, (key) => {
     const asked = keyOf(key)
 
-    return Object.hasOwn(crmConfig().objects, asked.objectKey)
+    return Object.hasOwn(spoolConfig().objects, asked.objectKey)
       ? mayRead(asked)
       : Effect.succeed(false)
   })

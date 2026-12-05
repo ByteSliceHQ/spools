@@ -1,9 +1,10 @@
 import { describe, expect, test } from 'bun:test'
 
-import { generatePrisma } from '../../src/crm/codegen'
-import { crmConfigSchema } from '../../src/crm/config-schema'
-import { cleanFilters, operatorsFor } from '../../src/crm/filters'
-import { objectAccess, roleReach, usesObjectAccess } from '../../src/crm/roles'
+import { generatePrisma } from '../../src/core/codegen'
+import { spoolConfigSchema } from '../../src/core/config-schema'
+import { cleanFilters, operatorsFor } from '../../src/core/filters'
+import { pageReach } from '../../src/core/reach'
+import { objectAccess, roleReach, usesObjectAccess } from '../../src/core/roles'
 import {
   appendAudit,
   auditLine,
@@ -13,13 +14,12 @@ import {
   fieldEditable,
   rulesFor,
   sameValue,
-} from '../../src/crm/rules'
-import { pageReach } from '../../src/crm/ui/write-reach'
+} from '../../src/core/rules'
 import { objectTables } from '../../src/server/store/objects'
 import { schemaSql } from '../../src/server/store/schema-sql'
 import rulesConfig from '../fixtures/rules.config.json' with { type: 'json' }
 
-const cfg = crmConfigSchema.parse(rulesConfig)
+const cfg = spoolConfigSchema.parse(rulesConfig)
 const obj = (key: string) => cfg.objects[key]!
 
 describe('the condition language', () => {
@@ -88,7 +88,7 @@ describe('the condition language', () => {
   })
 
   test('the database says the same: one of, none of, and any of in a partial index', () => {
-    const changed = crmConfigSchema.parse({
+    const changed = spoolConfigSchema.parse({
       ...rulesConfig,
       objects: {
         ...rulesConfig.objects,
@@ -125,7 +125,7 @@ describe('the condition language', () => {
   })
 
   test('the config checks every value one of several names', () => {
-    const issues = crmConfigSchema
+    const issues = spoolConfigSchema
       .safeParse({
         ...rulesConfig,
         objects: {
@@ -188,7 +188,7 @@ describe('uniqueness rules', () => {
       /CREATE UNIQUE INDEX IF NOT EXISTS "jobs_oneJobPerNumber_\w+" ON "public"."jobs" \("job_number"\);/,
     )
 
-    const changed = crmConfigSchema.parse({
+    const changed = spoolConfigSchema.parse({
       ...rulesConfig,
       objects: {
         ...rulesConfig.objects,
@@ -239,7 +239,7 @@ describe('uniqueness rules', () => {
   })
 
   test('a config that uses no rule makes the schema it always did', () => {
-    const plain = crmConfigSchema.parse({
+    const plain = spoolConfigSchema.parse({
       ...rulesConfig,
       objects: { crews: rulesConfig.objects.crews },
       roles: undefined,
@@ -281,7 +281,7 @@ describe('audit trails', () => {
 
 describe('the config refuses rules it cannot keep', () => {
   const refused = (patch: (raw: typeof rulesConfig) => unknown) => {
-    const result = crmConfigSchema.safeParse(patch(structuredClone(rulesConfig)))
+    const result = spoolConfigSchema.safeParse(patch(structuredClone(rulesConfig)))
     return result.success ? [] : result.error.issues.map((i) => i.message)
   }
 
@@ -365,9 +365,9 @@ describe('the config refuses rules it cannot keep', () => {
 })
 
 describe('role access', () => {
-  test('is off without any `access` key, and the Team page reads each role', () => {
+  test('is off without any `access` key, and a front end’s team page reads each role', () => {
     expect(usesObjectAccess(cfg)).toBe(true)
-    expect(usesObjectAccess({ roles: { a: { label: 'A', hide: [] } } })).toBe(false)
+    expect(usesObjectAccess({ roles: { a: { label: 'A' } } })).toBe(false)
     expect(roleReach(cfg.roles!['designer']!, 'ledger')).toBe('hidden')
     expect(roleReach(cfg.roles!['designer']!, 'jobs')).toBe('reads')
     expect(roleReach(cfg.roles!['office']!, 'jobs')).toBe('edits')

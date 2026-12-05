@@ -1,6 +1,6 @@
-// Posts and ad results through Swirls connections, for the CRM's Marketing page.
-// Use this when a channel or an ad account in crm.config.json says "via": "swirls":
-// the account is then a connection of your Swirls project, and the CRM stores
+// Posts and ad results through Swirls connections, for the Spool's Marketing page.
+// Use this when a channel or an ad account in spool.config.json says "via": "swirls":
+// the account is then a connection of your Swirls project, and the Spool stores
 // no token for it. Copy this file into your Spool's swirls/ folder, beside
 // schemas.swirls, which declares `tool_result`. Keep the workflows you use.
 //
@@ -10,7 +10,7 @@
 //   ads_meta           reads one Meta ad account's campaigns and results
 //   ads_google         reads one Google Ads account's campaigns and results
 //
-// The CRM starts `publish_<network>` and `ads_<network>` by name, so a network
+// The Spool starts `publish_<network>` and `ads_<network>` by name, so a network
 // of your own is one more workflow named that way.
 //
 // LinkedIn and X are in the built-in Swirls catalog. Facebook and Google Ads
@@ -131,7 +131,7 @@ schema marketing_post_event {
 
 workflow publish_linkedin {
   label: "Publish to LinkedIn"
-  description: "Send one post to LinkedIn and tell the CRM how it went"
+  description: "Send one post to LinkedIn and tell the Spool how it went"
 
   root {
     type: code
@@ -187,12 +187,12 @@ workflow publish_linkedin {
 
   node linkedin_result {
     type: http
-    label: "Tell the CRM"
+    label: "Tell the Spool"
     method: "POST"
-    secrets: { crm_app: [CRM_APP_URL, CRM_APP_TOKEN] }
-    url: @ts { return context.secrets.crm_app.CRM_APP_URL + "/api/swirls/tools/post_result" }
+    secrets: { spool_app: [SPOOL_APP_URL, SPOOL_APP_TOKEN] }
+    url: @ts { return context.secrets.spool_app.SPOOL_APP_URL + "/api/swirls/tools/post_result" }
     headers: @ts {
-      return { "Authorization": "Bearer " + context.secrets.crm_app.CRM_APP_TOKEN, "Content-Type": "application/json" }
+      return { "Authorization": "Bearer " + context.secrets.spool_app.SPOOL_APP_TOKEN, "Content-Type": "application/json" }
     }
     body: @ts {
       const r = context.nodes.linkedin_send.output ?? {}
@@ -213,7 +213,7 @@ workflow publish_linkedin {
 
 workflow publish_x {
   label: "Publish to X"
-  description: "Send one post to X and tell the CRM how it went"
+  description: "Send one post to X and tell the Spool how it went"
 
   root {
     type: code
@@ -256,12 +256,12 @@ workflow publish_x {
 
   node x_result {
     type: http
-    label: "Tell the CRM"
+    label: "Tell the Spool"
     method: "POST"
-    secrets: { crm_app: [CRM_APP_URL, CRM_APP_TOKEN] }
-    url: @ts { return context.secrets.crm_app.CRM_APP_URL + "/api/swirls/tools/post_result" }
+    secrets: { spool_app: [SPOOL_APP_URL, SPOOL_APP_TOKEN] }
+    url: @ts { return context.secrets.spool_app.SPOOL_APP_URL + "/api/swirls/tools/post_result" }
     headers: @ts {
-      return { "Authorization": "Bearer " + context.secrets.crm_app.CRM_APP_TOKEN, "Content-Type": "application/json" }
+      return { "Authorization": "Bearer " + context.secrets.spool_app.SPOOL_APP_TOKEN, "Content-Type": "application/json" }
     }
     body: @ts {
       const r = context.nodes.x_send.output ?? {}
@@ -283,7 +283,7 @@ workflow publish_x {
 
 workflow publish_facebook {
   label: "Publish to Facebook"
-  description: "Send one post to a Facebook page and tell the CRM how it went"
+  description: "Send one post to a Facebook page and tell the Spool how it went"
 
   root {
     type: code
@@ -331,12 +331,12 @@ workflow publish_facebook {
 
   node facebook_result {
     type: http
-    label: "Tell the CRM"
+    label: "Tell the Spool"
     method: "POST"
-    secrets: { crm_app: [CRM_APP_URL, CRM_APP_TOKEN] }
-    url: @ts { return context.secrets.crm_app.CRM_APP_URL + "/api/swirls/tools/post_result" }
+    secrets: { spool_app: [SPOOL_APP_URL, SPOOL_APP_TOKEN] }
+    url: @ts { return context.secrets.spool_app.SPOOL_APP_URL + "/api/swirls/tools/post_result" }
     headers: @ts {
-      return { "Authorization": "Bearer " + context.secrets.crm_app.CRM_APP_TOKEN, "Content-Type": "application/json" }
+      return { "Authorization": "Bearer " + context.secrets.spool_app.SPOOL_APP_TOKEN, "Content-Type": "application/json" }
     }
     body: @ts {
       const r = context.nodes.facebook_send.output ?? {}
@@ -357,7 +357,7 @@ workflow publish_facebook {
 
 workflow ads_meta {
   label: "Read a Meta ad account"
-  description: "Read one Meta ad account's campaigns and the last 30 days of results, and hand them to the CRM"
+  description: "Read one Meta ad account's campaigns and the last 30 days of results, and hand them to the Spool"
 
   root {
     type: code
@@ -430,12 +430,12 @@ workflow ads_meta {
 
   node meta_save {
     type: http
-    label: "Tell the CRM"
+    label: "Tell the Spool"
     method: "POST"
-    secrets: { crm_app: [CRM_APP_URL, CRM_APP_TOKEN] }
-    url: @ts { return context.secrets.crm_app.CRM_APP_URL + "/api/swirls/tools/save_ads" }
+    secrets: { spool_app: [SPOOL_APP_URL, SPOOL_APP_TOKEN] }
+    url: @ts { return context.secrets.spool_app.SPOOL_APP_URL + "/api/swirls/tools/save_ads" }
     headers: @ts {
-      return { "Authorization": "Bearer " + context.secrets.crm_app.CRM_APP_TOKEN, "Content-Type": "application/json" }
+      return { "Authorization": "Bearer " + context.secrets.spool_app.SPOOL_APP_TOKEN, "Content-Type": "application/json" }
     }
     body: @ts {
       const campaigns = ((context.nodes.meta_campaigns.output ?? {}).body ?? {}).data ?? []
@@ -474,7 +474,7 @@ workflow ads_meta {
 
 workflow ads_google {
   label: "Read a Google Ads account"
-  description: "Read one Google Ads account's campaigns and the last 30 days of results, and hand them to the CRM"
+  description: "Read one Google Ads account's campaigns and the last 30 days of results, and hand them to the Spool"
 
   root {
     type: code
@@ -535,12 +535,12 @@ workflow ads_google {
 
   node google_save {
     type: http
-    label: "Tell the CRM"
+    label: "Tell the Spool"
     method: "POST"
-    secrets: { crm_app: [CRM_APP_URL, CRM_APP_TOKEN] }
-    url: @ts { return context.secrets.crm_app.CRM_APP_URL + "/api/swirls/tools/save_ads" }
+    secrets: { spool_app: [SPOOL_APP_URL, SPOOL_APP_TOKEN] }
+    url: @ts { return context.secrets.spool_app.SPOOL_APP_URL + "/api/swirls/tools/save_ads" }
     headers: @ts {
-      return { "Authorization": "Bearer " + context.secrets.crm_app.CRM_APP_TOKEN, "Content-Type": "application/json" }
+      return { "Authorization": "Bearer " + context.secrets.spool_app.SPOOL_APP_TOKEN, "Content-Type": "application/json" }
     }
     body: @ts {
       const rows = ((context.nodes.google_search.output ?? {}).body ?? {}).results ?? []

@@ -1,18 +1,20 @@
 import { expect, test } from 'bun:test'
 
-import { crmConfigSchema } from '@swirls/spools/config-schema'
+import { spoolConfigSchema } from '@swirls/spools/config-schema'
 
-import crm from '../crm.config.json' with { type: 'json' }
+import config from '../spool.config.json' with { type: 'json' }
 import extensions from '../src/app/extensions'
 
-test('crm.config.json is valid', () => {
-  expect(crmConfigSchema.safeParse(crm).error?.issues ?? []).toEqual([])
+test('spool.config.json is valid', () => {
+  expect(spoolConfigSchema.safeParse(config).error?.issues ?? []).toEqual([])
 })
 
 test('every local: target in the config has a handler', () => {
   const targets = [
-    ...Object.values(crm.objects).flatMap((object) => ('actions' in object ? object.actions : [])),
-    ...crm.automations,
+    ...Object.values(config.objects).flatMap((object) =>
+      'actions' in object ? object.actions : [],
+    ),
+    ...config.automations,
   ].map(({ run }) => run)
 
   const handlers = Object.keys(extensions.handlers ?? {})

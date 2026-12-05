@@ -7,24 +7,25 @@ import { pglite } from '../../src/adapters/database/pglite/server'
 import { postgres } from '../../src/adapters/database/postgres/server'
 import { prisma } from '../../src/adapters/database/prisma/server'
 import { flashdrive } from '../../src/adapters/files/flashdrive/server'
-import { crmConfigSchema } from '../../src/crm/config-schema'
-import { defineExtensions } from '../../src/crm/extensions'
-import type { ScopeGrant, ScopeInfo } from '../../src/crm/scopes'
+import { spoolConfigSchema } from '../../src/core/config-schema'
+import { defineExtensions } from '../../src/core/extensions'
+import type { ScopeGrant, ScopeInfo } from '../../src/core/scopes'
 import * as api from '../../src/server/extension-api'
 import * as records from '../../src/server/records'
 import { type AppServices, disposeRuntime } from '../../src/server/runtime/app'
 import { Auth, type AuthAdapter, type AuthUser } from '../../src/server/runtime/auth'
 import { Email, type OutboundEmail } from '../../src/server/runtime/email'
 import { asSystem, asUser, Scopes } from '../../src/server/scopes'
-import { defineSpool, type Spool, spool } from '../../src/server/spool'
+import { defineSpool, restoreSpool, spool, type Spool } from '../../src/server/spool'
 import { allTables } from '../../src/server/store/schema-sql'
 import type { StoreAdapter } from '../../src/server/store/store'
-import type { CrmUser } from '../../src/server/users'
+import type { StaffUser } from '../../src/server/users'
 import * as workspace from '../../src/server/workspace'
 import { createFakeStore } from '../../src/testing/fake-file-store'
 import { installStandIns, run } from '../../src/testing/run'
 import fixture from '../fixtures/scoped.config.json' with { type: 'json' }
 import contract from '../fixtures/scoped/prisma/schema.json' with { type: 'json' }
+import { everyFeature, featureKeepers } from '../support/features'
 import { prepareScopedDatabase } from '../support/scoped-database'
 
 /**
@@ -53,7 +54,7 @@ import { prepareScopedDatabase } from '../support/scoped-database'
  * one, and "Birch rebate" is a South deal on a North contact.
  */
 
-const person = (id: string, name: string): CrmUser => ({
+const person = (id: string, name: string): StaffUser => ({
   id,
   name,
   email: `${id.replace('user_', '')}@example.com`,
@@ -416,7 +417,7 @@ async function worldStore(): Promise<StoreAdapter> {
 
   postgresUrl ??= await prepareScopedDatabase(
     process.env,
-    allTables(crmConfigSchema.parse(fixture)),
+    allTables(spoolConfigSchema.parse(fixture), featureKeepers),
   )
 
   process.env['DATABASE_URL'] = postgresUrl
@@ -425,7 +426,7 @@ async function worldStore(): Promise<StoreAdapter> {
 
 const ENV = {
   APP_SECRET: 's'.repeat(40),
-  APP_URL: 'https://crm.example.com',
+  APP_URL: 'https://api.example.com',
   CRON_SECRET: 'c'.repeat(32),
   SWIRLS_APP_TOKEN: 't'.repeat(40),
   FLASHDRIVE_API_KEY: 'test-key',
@@ -481,11 +482,12 @@ export function scopedWorld(
     saved.set('DATABASE_URL', process.env['DATABASE_URL'])
 
     defineSpool({
-      crm: fixture,
+      config: fixture,
       extensions,
       auth: options.auth ?? auth,
       database: await worldStore(),
       files: flashdrive(),
+      modules: everyFeature,
     })
 
     // The world is always seeded as its own people, whatever sign-in the test is about.
@@ -509,7 +511,7 @@ export function scopedWorld(
     }
 
     // The other test files in this process go on with the Spool and the services they had.
-    defineSpool({ ...before, crm: before.config })
+    restoreSpool(before)
     await disposeRuntime()
   })
 }

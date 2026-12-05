@@ -22,7 +22,7 @@ import {
 export const AuthUser = defineTable({
   model: 'AuthUser',
   name: 'auth_users',
-  doc: `People who sign in. Being here is not permission to use the CRM: the
+  doc: `People who sign in. Being here is not permission to use the Spool: the
 config's access list decides that, every time.`,
   columns: {
     id: id(),
@@ -34,7 +34,7 @@ config's access list decides that, every time.`,
     email: text({ doc: 'Lower-cased.' }),
     emailVerified: withDefault(
       boolean({
-        doc: "Whether the address is known to be theirs. The CRM ignores an address that isn't.",
+        doc: "Whether the address is known to be theirs. The Spool ignores an address that isn't.",
       }),
       false,
     ),
@@ -66,7 +66,7 @@ BETTER_AUTH_SECRET, so a copy of this table alone signs nobody in.`,
 export const AuthAccount = defineTable({
   model: 'AuthAccount',
   name: 'auth_accounts',
-  doc: 'The Google and Microsoft accounts people sign in with, and what each has let the CRM do.',
+  doc: 'The Google and Microsoft accounts people sign in with, and what each has let the Spool do.',
   columns: {
     id: id(),
     createdAt: createdAt(),

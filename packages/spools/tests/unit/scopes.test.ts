@@ -3,8 +3,8 @@ import { describe, expect, test } from 'bun:test'
 import { Effect, Layer } from 'effect'
 
 import { everyScopeUnnamed, scopesUnnamed, toGrants } from '../../src/adapters/auth/clerk/server'
-import { crmConfigSchema } from '../../src/crm/config-schema'
-import { createMemory } from '../../src/crm/memory'
+import { spoolConfigSchema } from '../../src/core/config-schema'
+import { pageReach } from '../../src/core/reach'
 import {
   accessFrom,
   grantNow,
@@ -17,9 +17,8 @@ import {
   SYSTEM_ACCESS,
   writeReach,
   WRITES_EVERYTHING,
-} from '../../src/crm/scopes'
-import { createIndexStore, type QuickIndex, recentsKey } from '../../src/crm/search'
-import { pageReach } from '../../src/crm/ui/write-reach'
+} from '../../src/core/scopes'
+import { createIndexStore, type QuickIndex, recentsKey } from '../../src/core/search'
 import { Scopes, wantedScope } from '../../src/server/scopes'
 import { testRuntime } from '../../src/testing/run'
 import scoped from '../fixtures/scoped.config.json' with { type: 'json' }
@@ -28,17 +27,17 @@ import scoped from '../fixtures/scoped.config.json' with { type: 'json' }
 // person may reach from what they hold, and what the browser keeps when the
 // scope changes.
 
-describe('scopes in crm.config.json', () => {
+describe('scopes in spool.config.json', () => {
   const problems = (scopes: unknown) => {
-    const result = crmConfigSchema.safeParse({ ...scoped, scopes })
+    const result = spoolConfigSchema.safeParse({ ...scoped, scopes })
     return result.success ? [] : result.error.issues.map((i) => `${i.path.join('.')}: ${i.message}`)
   }
 
   test('a config without scopes has none, and one with them names objects, fields and roles', () => {
     const { scopes: _scopes, ...unscoped } = scoped
-    expect(crmConfigSchema.parse(unscoped).scopes).toBeUndefined()
+    expect(spoolConfigSchema.parse(unscoped).scopes).toBeUndefined()
 
-    expect(crmConfigSchema.parse(scoped).scopes).toEqual({
+    expect(spoolConfigSchema.parse(scoped).scopes).toEqual({
       label: 'Branch',
       labelPlural: 'Branches',
       objects: { companies: 'branch', contacts: 'branch', deals: 'branch', depots: 'region' },
@@ -159,7 +158,7 @@ describe('what a person may reach', () => {
 })
 
 describe('which edit controls a person is shown', () => {
-  const config = crmConfigSchema.parse(scoped)
+  const config = spoolConfigSchema.parse(scoped)
 
   const session = (writes: 'all' | string[]) => ({
     canWrite: writes === 'all' || writes.length > 0,
@@ -321,43 +320,9 @@ describe('what the browser keeps when the scope changes', () => {
     expect(asked.at(-1)).toBeUndefined()
   })
 
-  test('picker answers and titles remembered for one scope are forgotten when the session is for another', async () => {
-    let scope = 'north'
-    let dropped = 0
-    const asked: string[] = []
-
-    const memory = createMemory({
-      session: async () => ({ scope }),
-      search: async (objectKey: string, q: string) => {
-        asked.push(`${scope}:${objectKey}:${q}`)
-        return scope
-      },
-      title: async () => scope,
-      usable: () => true,
-      scopeOf: (session: { scope: string }) => session.scope,
-      onScopeChange: () => dropped++,
-      remember: true,
-      sessionFreshMs: 0,
-    })
-
-    await memory.session()
-    expect(await memory.search('companies', 'a')).toBe('north')
-    expect(await memory.search('companies', 'a')).toBe('north')
-    expect(asked).toEqual(['north:companies:a'])
-    expect(dropped).toBe(0)
-
-    // The person switched scope in another tab: the next session this tab is given says so.
-    scope = 'south'
-    memory.keep({ scope })
-    expect(dropped).toBe(1)
-    expect(await memory.search('companies', 'a')).toBe('south')
-    expect(await memory.title('companies', 'id')).toBe('south')
-    expect(asked).toEqual(['north:companies:a', 'south:companies:a'])
-  })
-
   test('recently opened records are kept per scope in the browser', () => {
-    expect(recentsKey()).toBe('crm-recent')
-    expect(recentsKey('north')).toBe('crm-recent:north')
+    expect(recentsKey()).toBe('spool-recent')
+    expect(recentsKey('north')).toBe('spool-recent:north')
     expect(recentsKey('north+south')).not.toBe(recentsKey('north'))
   })
 
@@ -429,11 +394,11 @@ describe('Clerk organizations as record scopes', () => {
   })
 })
 
-describe('scopes in crm.config.json: defaults', () => {
+describe('scopes in spool.config.json: defaults', () => {
   test('a scope field can’t have a default', () => {
     const withDefault = structuredClone(scoped)
     Object.assign(withDefault.objects.contacts.fields.branch, { default: 'north' })
-    const result = crmConfigSchema.safeParse(withDefault)
+    const result = spoolConfigSchema.safeParse(withDefault)
     expect(result.success).toBe(false)
     expect(result.error?.issues.map((i) => i.path.join('.'))).toEqual(['scopes.objects.contacts'])
     expect(result.error?.issues[0]?.message).toContain("can't have a default")

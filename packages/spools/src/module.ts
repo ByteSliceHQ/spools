@@ -10,7 +10,6 @@ export {
   defineModule,
   defineModuleSettings,
   type FieldInput,
-  type GuideInput,
   type Json,
   type ModuleConfig,
   type ModuleDefinition,
@@ -22,7 +21,6 @@ export {
   type CodePath,
   type ConfigPathsOf,
   type RoleInput,
-  type RouteClaim,
   type SpoolModule,
-} from './crm/modules'
+} from './core/modules'
 export * as table from './server/store/table'

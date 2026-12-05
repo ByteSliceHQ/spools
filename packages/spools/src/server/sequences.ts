@@ -1,30 +1,30 @@
 import { Context, Effect, Layer, Predicate } from 'effect'
 
-import type { CrmCampaign } from '../crm/config-schema'
-import type { SendingHours } from '../crm/sequences'
-import { crmConfig } from './spool'
+import type { SpoolCampaign } from '../core/config-schema'
+import type { SendingHours } from '../core/sequences'
+import { spoolConfig } from './spool'
 
 /**
- * The email sequences the CRM runs: `campaigns` in crm.config.json, with the
+ * The email sequences the Spool runs: `campaigns` in spool.config.json, with the
  * app's sending hours and time zone. Read each time, so a config reloaded in
  * development applies at once. Tests run their own with `Sequences.layerTest`.
  */
 export type SequenceSource = {
-  campaigns: Record<string, CrmCampaign>
+  campaigns: Record<string, SpoolCampaign>
   hours?: SendingHours
   zone: string
 }
 
 const fromConfig = (): SequenceSource => ({
-  campaigns: crmConfig().campaigns,
-  hours: crmConfig().app.sendingHours,
-  zone: crmConfig().app.timezone,
+  campaigns: spoolConfig().campaigns,
+  hours: spoolConfig().app.sendingHours,
+  zone: spoolConfig().app.timezone,
 })
 
 export class Sequences extends Context.Service<
   Sequences,
   { readonly current: Effect.Effect<SequenceSource> }
->()('crm/Sequences') {
+>()('spools/Sequences') {
   static readonly layer = Layer.succeed(
     Sequences,
     Sequences.of({ current: Effect.sync(fromConfig) }),

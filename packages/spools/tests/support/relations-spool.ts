@@ -6,15 +6,16 @@ import { devAuth } from '../../src/adapters/auth/dev/server'
 import { pglite } from '../../src/adapters/database/pglite/server'
 import { postgres } from '../../src/adapters/database/postgres/server'
 import { prisma } from '../../src/adapters/database/prisma/server'
-import type { Extensions } from '../../src/crm/extensions'
+import type { Extensions } from '../../src/core/extensions'
 import { disposeRuntime } from '../../src/server/runtime/app'
-import { defineSpool, type Spool, spool } from '../../src/server/spool'
+import { defineSpool, restoreSpool, spool, type Spool } from '../../src/server/spool'
 import { linkTables, objectTables } from '../../src/server/store/objects'
 import { notNull } from '../../src/server/store/query'
 import { Store, type StoreAdapter, type StoreShape } from '../../src/server/store/store'
 import { Activity } from '../../src/server/store/tables'
 import { db, installStandIns } from '../../src/testing/run'
 import crm from '../fixtures/relations.config.json' with { type: 'json' }
+import { everyFeature } from './features'
 import { relationsContract, relationsDatabaseUrl } from './relations-database'
 
 /**
@@ -164,13 +165,21 @@ export function useRelationsSpool(extensions: Extensions = {}): void {
   beforeAll(async () => {
     before = spool()
     opened = await open()
-    defineSpool({ crm, extensions, auth: devAuth(), database: noted(opened.adapter) })
+
+    defineSpool({
+      config: crm,
+      extensions,
+      auth: devAuth(),
+      database: noted(opened.adapter),
+      modules: everyFeature,
+    })
+
     await installStandIns({})
     await empty()
   })
 
   afterAll(async () => {
-    defineSpool({ ...before, crm: before.config })
+    restoreSpool(before)
     await disposeRuntime()
     await opened.close()
   })

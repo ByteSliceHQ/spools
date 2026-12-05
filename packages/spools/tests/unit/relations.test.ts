@@ -5,10 +5,10 @@ import type { Effect } from 'effect'
 import { Exit, Layer } from 'effect'
 
 import { pglite } from '../../src/adapters/database/pglite/server'
-import { generatePrisma } from '../../src/crm/codegen'
-import { toPublicConfig } from '../../src/crm/config'
-import { crmConfigSchema } from '../../src/crm/config-schema'
-import { mapCsv, relationCells } from '../../src/crm/csv'
+import { generatePrisma } from '../../src/core/codegen'
+import { toPublicConfig } from '../../src/core/config'
+import { spoolConfigSchema } from '../../src/core/config-schema'
+import { mapCsv, relationCells } from '../../src/core/csv'
 import {
   arityOf,
   cleanFilters,
@@ -17,9 +17,8 @@ import {
   type Op,
   operatorsFor,
   relationIds,
-} from '../../src/crm/filters'
-import { heldState, linksChange, readLinksChange, writeLinksChange } from '../../src/crm/links-form'
-import { suggest } from '../../src/crm/suggest'
+} from '../../src/core/filters'
+import { heldState, linksChange } from '../../src/core/links-form'
 import { compileFilters } from '../../src/server/filter-query'
 import { httpLayer } from '../../src/server/runtime/http'
 import { linkSide, linkTables, objectTables } from '../../src/server/store/objects'
@@ -29,6 +28,7 @@ import { lockSql } from '../../src/server/store/sql'
 import { Store, type StoreShape } from '../../src/server/store/store'
 import { testRuntime } from '../../src/testing/run'
 import example from '../fixtures/example.config.json' with { type: 'json' }
+import { featureKeepers } from '../support/features'
 import { relationsConfig, useRelationsSpool } from '../support/relations-spool'
 
 // Many-to-many relations (`"type": "relations"`): what the config accepts, what
@@ -43,7 +43,7 @@ type Json = Record<string, any>
 function changed(change: (config: Json) => void) {
   const copy: Json = structuredClone(relationsConfig)
   change(copy)
-  return crmConfigSchema.safeParse(copy)
+  return spoolConfigSchema.safeParse(copy)
 }
 
 /** Every problem found, as "path: message". */
@@ -54,14 +54,16 @@ const A = '11111111-1111-4111-8111-111111111111'
 const B = '22222222-2222-4222-8222-222222222222'
 
 describe('a config without many-to-many relations', () => {
-  const config = crmConfigSchema.parse(example)
+  const config = spoolConfigSchema.parse(example)
 
   test('generates the Prisma schema it did before', async () => {
-    expect(generatePrisma(config).schema).toBe(await baseline('example.schema.prisma'))
+    expect(generatePrisma(config, featureKeepers).schema).toBe(
+      await baseline('example.schema.prisma'),
+    )
   })
 
   test('makes the tables it did before', async () => {
-    expect(`${schemaSql(allTables(config)).join(';\n')};\n`).toBe(
+    expect(`${schemaSql(allTables(config, featureKeepers)).join(';\n')};\n`).toBe(
       await baseline('example.schema.sql'),
     )
   })
@@ -148,7 +150,7 @@ describe('the config', () => {
     expect(problems(result).join('\n')).toContain('"people_tags"')
   })
 
-  test("refuses a links table, or an object's, that would be one of the CRM's own", () => {
+  test("refuses a links table, or an object's, that would be one of the Spool's own", () => {
     // An object "file" with a field "uploads" would keep its links in file_uploads, where uploads are kept.
     const links = changed((c) => {
       c['objects'].file = {
@@ -161,7 +163,7 @@ describe('the config', () => {
     })
 
     expect(problems(links)).toEqual([
-      `objects.file.fields.uploads: its links would be kept in the table "file_uploads", which is one of the CRM's own tables. Rename the field`,
+      `objects.file.fields.uploads: its links would be kept in the table "file_uploads", which is one of the Spool's own tables. Rename the field`,
     ])
 
     const object = changed((c) => {
@@ -169,7 +171,7 @@ describe('the config', () => {
     })
 
     expect(problems(object).join('\n')).toContain(
-      `objects.activities: its records would be kept in the table "activities", which is one of the CRM's own tables`,
+      `objects.activities: its records would be kept in the table "activities", which is one of the Spool's own tables`,
     )
   })
 
@@ -191,12 +193,6 @@ describe('the config', () => {
     })
 
     expect(problems(searchable).join('\n')).toContain('only text-like fields can be searchable')
-
-    const grouped = changed((c) => {
-      c['objects'].people.views[2].groupBy = 'tags'
-    })
-
-    expect(problems(grouped).join('\n')).toContain('board views must group by a select field')
   })
 
   test('checks a view filter on a relations field like any other', () => {
@@ -209,7 +205,7 @@ describe('the config', () => {
 })
 
 describe('what is generated', () => {
-  const config = () => crmConfigSchema.parse(relationsConfig)
+  const config = () => spoolConfigSchema.parse(relationsConfig)
 
   test('a links table for each field that owns one, and none for an inverse', () => {
     const names = allTables(config()).map((t) => t.name)
@@ -268,7 +264,7 @@ describe('what is generated', () => {
 })
 
 describe('the links table, in a store', async () => {
-  const config = crmConfigSchema.parse(relationsConfig)
+  const config = spoolConfigSchema.parse(relationsConfig)
   const { people, tags } = objectTables(config)
   const side = linkSide(config, 'people', 'tags')
   const inverse = linkSide(config, 'tags', 'people')
@@ -399,7 +395,7 @@ describe('the links table, in a store', async () => {
 describe('filters', () => {
   useRelationsSpool()
 
-  const objects = () => crmConfigSchema.parse(relationsConfig).objects
+  const objects = () => spoolConfigSchema.parse(relationsConfig).objects
   const tags = () => objects()['people']!.fields['tags']!
 
   test('a relations field has its own operators, each with the values it takes', () => {
@@ -519,29 +515,8 @@ describe('filters', () => {
   })
 })
 
-describe('the filter box', () => {
-  test('a record found for a relations field is offered as "has any of"', () => {
-    const { objects } = crmConfigSchema.parse(relationsConfig)
-
-    const out = suggest('vip', {
-      objects,
-      objectKey: 'people',
-      users: [],
-      records: [
-        { field: 'tags', id: A, title: 'VIP' },
-        { field: 'company', id: B, title: 'Vipond Ltd' },
-      ],
-    })
-
-    expect(out.flatMap((s) => (s.kind === 'condition' ? [s.condition] : []))).toEqual([
-      { field: 'tags', op: 'anyOf', value: [A] },
-      { field: 'company', op: 'in', value: [B] },
-    ])
-  })
-})
-
 describe('CSV import', () => {
-  const people = () => toPublicConfig(crmConfigSchema.parse(relationsConfig)).objects['people']!
+  const people = () => toPublicConfig(spoolConfigSchema.parse(relationsConfig)).objects['people']!
 
   const table = [
     ['Name', 'Tags', 'Teams'],
@@ -587,22 +562,6 @@ describe('a relations field in a form', () => {
     expect(linksChange([A], [A, B])).toEqual({ add: [B], remove: [] })
     expect(linksChange([A, B], [B])).toEqual({ add: [], remove: [A] })
     expect(linksChange([A], [B, B])).toEqual({ add: [B], remove: [A] })
-  })
-
-  test('the change is read back from the form as it was written, and what is not one is not "no change"', () => {
-    const change = linksChange([A], [B])
-    expect(readLinksChange(writeLinksChange(change))).toEqual(change)
-
-    for (const written of [
-      null,
-      '',
-      '{"add":[',
-      'null',
-      '{"add":["x"]}',
-      '{"add":[1],"remove":[]}',
-    ]) {
-      expect(readLinksChange(written)).toBeUndefined()
-    }
   })
 
   test('a picker over a record with more links than the page shows waits to be told which are held', () => {

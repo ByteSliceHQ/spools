@@ -2,11 +2,12 @@
 /**
  * Makes a new Spool in a folder of its own:
  *
- *   bun create @swirls/spools my-crm
- *   bun create @swirls/spools my-crm --name "Acme" --domain acme.com --yes
+ *   bun create @swirls/spools my-app
+ *   bun create @swirls/spools my-app --name "Acme" --domain acme.com --yes
  *
- * Nothing it makes needs an account: the new CRM keeps its records in a Postgres
- * inside the server and signs you straight in until you choose real services.
+ * What it makes is the backend of a CRM: an API for a front end of your own. Nothing
+ * it makes needs an account: it keeps its records in a Postgres inside the server
+ * and takes every request as you until you choose real services.
  */
 import { existsSync, readdirSync, statSync } from 'node:fs'
 import { cp, readdir, rename } from 'node:fs/promises'
@@ -42,7 +43,7 @@ if (args.help || positionals.length > 1) {
 
 const folder =
   positionals[0] ??
-  (args.yes ? 'my-crm' : prompt('Folder for the new CRM (my-crm):')?.trim() || 'my-crm')
+  (args.yes ? 'my-app' : prompt('Folder for the new CRM (my-app):')?.trim() || 'my-app')
 
 const target = resolve(folder)
 
@@ -81,7 +82,7 @@ const slug =
   basename(target)
     .toLowerCase()
     .replace(/[^a-z0-9-]+/g, '-')
-    .replace(/^-+|-+$/g, '') || 'my-crm'
+    .replace(/^-+|-+$/g, '') || 'my-app'
 
 await Bun.write(
   manifest,
@@ -112,7 +113,7 @@ if (args['no-install']) {
 
 steps.push(
   'bun run db:seed   # demo companies, contacts and deals',
-  'bun run dev       # http://localhost:3000',
+  'bun run dev       # the API on http://localhost:3000/api/v1',
 )
 
 console.log(`\n${steps.map((s) => `  ${s}`).join('\n')}\n`)

@@ -1,14 +1,14 @@
 import { Clock, Context, Effect, Layer } from 'effect'
 
-import { accessFrom } from '../crm/scopes'
+import { accessFrom } from '../core/scopes'
 import { CurrentAccess } from './runtime/access'
 import { Auth, type AuthUser, type SignInAccount } from './runtime/auth'
 import type { AuthError, ExtensionError, Timeout } from './runtime/errors'
 import { Scopes } from './scopes'
-import { crmConfig } from './spool'
+import { spoolConfig } from './spool'
 
 /**
- * Who may use the CRM: people the auth provider knows whose verified primary
+ * Who may use the Spool: people the auth provider knows whose verified primary
  * email is on the config's access list (`access.allowedEmails`,
  * `access.allowedDomains`).
  *
@@ -17,7 +17,7 @@ import { crmConfig } from './spool'
  * effect quickly.
  */
 
-export type CrmUser = { id: string; email: string; name: string }
+export type StaffUser = { id: string; email: string; name: string }
 
 type Failure = AuthError | Timeout
 
@@ -33,7 +33,7 @@ const ASKED_AT_ONCE = 8
  */
 export function isAllowed(email: string): boolean {
   const lower = email.toLowerCase()
-  const { allowedEmails, allowedDomains } = crmConfig().access
+  const { allowedEmails, allowedDomains } = spoolConfig().access
 
   if (allowedEmails.some((e) => e.toLowerCase() === lower)) {
     return true
@@ -44,8 +44,8 @@ export function isAllowed(email: string): boolean {
   return lower.includes('@') && allowedDomains.some((d) => d.toLowerCase() === domain)
 }
 
-/** The CRM user a person is, or null when their account isn't allowed in. */
-export function toCrmUser(u: AuthUser): CrmUser | null {
+/** The Spool user a person is, or null when their account isn't allowed in. */
+export function toCrmUser(u: AuthUser): StaffUser | null {
   // `email` is set only when the provider has verified it (runtime/auth.ts).
   if (!u.email || !isAllowed(u.email)) {
     return null
@@ -57,34 +57,34 @@ export function toCrmUser(u: AuthUser): CrmUser | null {
 export class Users extends Context.Service<
   Users,
   {
-    /** The CRM user behind an auth provider's user id, or null when that account isn't allowed in. */
-    readonly crmUser: (userId: string) => Effect.Effect<CrmUser | null, Failure>
+    /** The Spool user behind an auth provider's user id, or null when that account isn't allowed in. */
+    readonly staffUser: (userId: string) => Effect.Effect<StaffUser | null, Failure>
     /**
-     * Everyone who may use the CRM, by name, for owner and assignee pickers. In a
+     * Everyone who may use the Spool, by name, for owner and assignee pickers. In a
      * Spool with record scopes: the people who share a scope with whoever is
      * asking, and those whose role reaches every scope. Nobody, when nobody said
      * who is asking.
      */
-    readonly team: Effect.Effect<CrmUser[], Failure | ExtensionError>
+    readonly team: Effect.Effect<StaffUser[], Failure | ExtensionError>
     /** One user's sign-in accounts. Read fresh, so a new grant shows at once. */
     readonly signInAccounts: (userId: string) => Effect.Effect<SignInAccount[], Failure>
-    /** Every CRM user with the accounts they sign in with, for the mailbox sync. */
+    /** Every Spool user with the accounts they sign in with, for the mailbox sync. */
     readonly everyoneWithAccounts: Effect.Effect<
-      { user: CrmUser; accounts: SignInAccount[] }[],
+      { user: StaffUser; accounts: SignInAccount[] }[],
       Failure
     >
   }
->()('crm/Users') {
+>()('spools/Users') {
   static readonly layer = Layer.effect(
     Users,
     Effect.gen(function* () {
       const auth = yield* Auth
       const scopes = yield* Scopes
-      const people = new Map<string, { user: CrmUser | null; expires: number }>()
+      const people = new Map<string, { user: StaffUser | null; expires: number }>()
       /** The scopes each person holds ('all' for a role that reaches every one), kept as long as the team is. */
       const holding = new Map<string, { held: 'all' | readonly string[]; expires: number }>()
 
-      const heldBy = Effect.fn('Users.heldBy')(function* (user: CrmUser) {
+      const heldBy = Effect.fn('Users.heldBy')(function* (user: StaffUser) {
         const now = yield* Clock.currentTimeMillis
         const hit = holding.get(user.id)
 
@@ -93,14 +93,14 @@ export class Users extends Context.Service<
         }
 
         const grants = yield* scopes.grants(user)
-        const held = accessFrom(crmConfig().scopes?.roles ?? {}, grants, null).read
+        const held = accessFrom(spoolConfig().scopes?.roles ?? {}, grants, null).read
         holding.set(user.id, { held, expires: now + TTL_MS })
         return held
       })
 
-      let everyone: { users: CrmUser[]; expires: number } | null = null
+      let everyone: { users: StaffUser[]; expires: number } | null = null
 
-      const crmUser = Effect.fn('Users.crmUser')(function* (userId: string) {
+      const staffUser = Effect.fn('Users.staffUser')(function* (userId: string) {
         const now = yield* Clock.currentTimeMillis
         const hit = people.get(userId)
 
@@ -131,7 +131,7 @@ export class Users extends Context.Service<
       const team = Effect.gen(function* () {
         const users = yield* allowed
 
-        if (!crmConfig().scopes) {
+        if (!spoolConfig().scopes) {
           return users
         }
 
@@ -173,7 +173,7 @@ export class Users extends Context.Service<
         Effect.withSpan('Users.everyoneWithAccounts'),
       )
 
-      return Users.of({ crmUser, team, signInAccounts, everyoneWithAccounts })
+      return Users.of({ staffUser, team, signInAccounts, everyoneWithAccounts })
     }),
   )
 }

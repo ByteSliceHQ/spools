@@ -1,36 +1,32 @@
 import { Effect } from 'effect'
 import { z } from 'zod'
 
-import { cleanFilters, cleanSort, type Filters, type Sort, SYSTEM_COLUMNS } from '../crm/filters'
+import { cleanFilters, cleanSort, type Filters, type Sort } from '../core/filters'
 import { canEdit, mustSee } from './object-access'
 import { countMatching, listRecords } from './records'
 import { CurrentAccess } from './runtime/access'
 import { Invalid, NotFound } from './runtime/errors'
 import { scopesOn } from './scopes'
-import { crmConfig, getObject } from './spool'
+import { spoolConfig, getObject } from './spool'
 import { asc } from './store/query'
 import { Store } from './store/store'
 import { SavedView } from './store/tables'
 
 /**
- * Views: how a list of records is shown. Views declared in crm.config.json are the
- * starting point; anything a user changes in the app (columns, sort, filters,
- * calculations) or creates from scratch is stored in the `saved_views` table.
+ * Views: named sets of an object's records, by the filters that pick them and
+ * the order they come in. Views declared in spool.config.json are the starting
+ * point; one a person changes or makes is stored in the `saved_views` table.
+ * How a view is drawn is the front end's: nothing here says.
  */
 
 export type { Sort }
 export type Calculation = 'sum' | 'avg' | 'min' | 'max' | 'filled' | 'empty'
 
 export type ViewSettings = {
-  columns: string[]
   /** Up to three levels; empty means newest first. */
   sort: Sort[]
-  /** Groups of conditions (src/crm/filters.ts): a record matches every condition of any one group. */
+  /** Groups of conditions (src/core/filters.ts): a record matches every condition of any one group. */
   filters: Filters
-  /** Board views: the select field whose options are the columns. */
-  groupBy?: string
-  cardFields: string[]
-  calculations: Record<string, Calculation>
   /** A view only the person who made it sees. */
   private?: boolean
 }
@@ -39,10 +35,7 @@ export type ViewSettings = {
 export type ViewPatch = Partial<ViewSettings> & { label?: string }
 
 /** A view's settings as stored or declared: older ones hold one sort and a map of exact values to filter by. */
-type RawSettings = Partial<Omit<ViewSettings, 'sort' | 'filters'>> & {
-  sort?: unknown
-  filters?: unknown
-}
+type RawSettings = { sort?: unknown; filters?: unknown; private?: boolean | undefined }
 
 /**
  * Stored settings as JSON holds them. A setting that isn't what it should be is
@@ -50,15 +43,8 @@ type RawSettings = Partial<Omit<ViewSettings, 'sort' | 'filters'>> & {
  * what is left against the config.
  */
 const storedSettings: z.ZodType<RawSettings> = z.object({
-  columns: z.array(z.string()).optional().catch(undefined),
   sort: z.unknown().optional(),
   filters: z.unknown().optional(),
-  groupBy: z.string().optional().catch(undefined),
-  cardFields: z.array(z.string()).optional().catch(undefined),
-  calculations: z
-    .record(z.string(), z.enum(['sum', 'avg', 'min', 'max', 'filled', 'empty']))
-    .optional()
-    .catch(undefined),
   private: z.boolean().optional().catch(undefined),
 })
 
@@ -66,7 +52,6 @@ export type ResolvedView = {
   /** A config view id, or the saved view's uuid. */
   id: string
   label: string
-  type: 'table' | 'board'
   /** `config` views can be customised and reset but not deleted. */
   source: 'config' | 'saved'
   customised: boolean
@@ -74,37 +59,10 @@ export type ResolvedView = {
 }
 
 /** Drop anything that no longer matches the config, so a config change can't break a saved view. */
-export function sanitise(
-  objectKey: string,
-  raw: RawSettings,
-  type: 'table' | 'board',
-): ViewSettings {
-  const obj = getObject(objectKey)
-  const isField = (k: string) => Object.hasOwn(obj.fields, k)
-  const isColumn = (k: string) => isField(k) || Object.hasOwn(SYSTEM_COLUMNS, k)
-  const selects = Object.keys(obj.fields).filter((k) => obj.fields[k]?.type === 'select')
-
-  const columns = (raw.columns ?? []).filter(isColumn)
-  const sort = cleanSort(crmConfig().objects, objectKey, raw.sort)
-  const filters = cleanFilters(crmConfig().objects, objectKey, raw.filters)
-  const groupBy = raw.groupBy && selects.includes(raw.groupBy) ? raw.groupBy : selects[0]
+export function sanitise(objectKey: string, raw: RawSettings): ViewSettings {
   return {
-    columns:
-      columns.length > 0
-        ? columns
-        : [
-            obj.titleField,
-            ...Object.keys(obj.fields)
-              .filter((k) => k !== obj.titleField)
-              .slice(0, 4),
-          ],
-    sort,
-    filters,
-    groupBy: type === 'board' ? groupBy : undefined,
-    cardFields: (raw.cardFields ?? []).filter(isField),
-    calculations: Object.fromEntries(
-      Object.entries(raw.calculations ?? {}).filter(([k]) => isColumn(k)),
-    ),
+    sort: cleanSort(spoolConfig().objects, objectKey, raw.sort),
+    filters: cleanFilters(spoolConfig().objects, objectKey, raw.filters),
     private: raw.private ? true : undefined,
   }
 }
@@ -130,40 +88,28 @@ export const resolveViews = Effect.fn('views.resolveViews')(function* (
   const overrides = new Map(saved.flatMap((s) => (s.key ? [[s.key, s] as const] : [])))
 
   const fromConfig: ResolvedView[] = obj.views.map((v) => {
-    const base: RawSettings =
-      v.type === 'table'
-        ? { columns: v.columns, sort: v.sort, filters: v.filters }
-        : { groupBy: v.groupBy, cardFields: v.cardFields, filters: v.filters }
-
+    const base: RawSettings = { sort: v.sort, filters: v.filters }
     const override = overrides.get(v.id)
+
     return {
       id: v.id,
       label: override?.label ?? v.label,
-      type: v.type,
       source: 'config',
       customised: !!override,
-      settings: sanitise(
-        objectKey,
-        override ? { ...base, ...parse(override.settings) } : base,
-        v.type,
-      ),
+      settings: sanitise(objectKey, override ? { ...base, ...parse(override.settings) } : base),
     }
   })
 
   const custom: ResolvedView[] = saved
     .filter((s) => !s.key)
-    .map((s) => {
-      const type: ResolvedView['type'] = s.type === 'board' ? 'board' : 'table'
-      return {
-        id: s.id,
-        label: s.label,
-        type,
-        source: 'saved' as const,
-        customised: true,
-        settings: sanitise(objectKey, parse(s.settings), type),
-        createdBy: s.createdBy,
-      }
-    })
+    .map((s) => ({
+      id: s.id,
+      label: s.label,
+      source: 'saved' as const,
+      customised: true,
+      settings: sanitise(objectKey, parse(s.settings)),
+      createdBy: s.createdBy,
+    }))
     .filter((v) => !v.settings.private || userId === undefined || v.createdBy === userId)
     .map(({ createdBy: _createdBy, ...view }) => view)
 
@@ -217,9 +163,7 @@ export const saveView = Effect.fn('views.saveView')(function* (
   // Whether a view is private is settled when it is made: a change never makes one everyone's.
   const { label, private: _private, ...settingsPatch } = patch
 
-  const settings = JSON.stringify(
-    sanitise(objectKey, { ...view.settings, ...settingsPatch }, view.type),
-  )
+  const settings = JSON.stringify(sanitise(objectKey, { ...view.settings, ...settingsPatch }))
 
   // A patch without a name keeps the one the view has.
   const changes = label ? { settings, label } : { settings }
@@ -238,7 +182,6 @@ export const saveView = Effect.fn('views.saveView')(function* (
         objectKey,
         key: viewId,
         label: label ?? view.label,
-        type: view.type,
         settings,
         createdBy: userId,
       })
@@ -250,9 +193,8 @@ export const createView = Effect.fn('views.createView')(function* (
   objectKey: string,
   input: {
     label: string
-    type: 'table' | 'board'
     copyFrom?: string
-    /** Laid over the copied view: the filters and sort on screen when "Save as new view" was chosen. */
+    /** Laid over the copied view. */
     settings?: Partial<Pick<ViewSettings, 'filters' | 'sort'>>
     private?: boolean
   },
@@ -267,11 +209,7 @@ export const createView = Effect.fn('views.createView')(function* (
     : undefined
 
   const settings = JSON.stringify(
-    sanitise(
-      objectKey,
-      { ...source?.settings, ...input.settings, private: input.private },
-      input.type,
-    ),
+    sanitise(objectKey, { ...source?.settings, ...input.settings, private: input.private }),
   )
 
   const store = yield* Store
@@ -280,7 +218,6 @@ export const createView = Effect.fn('views.createView')(function* (
     objectKey,
     key: null,
     label: input.label,
-    type: input.type,
     settings,
     createdBy: userId,
   })
@@ -315,31 +252,31 @@ export const deleteView = Effect.fn('views.deleteView')(function* (
 })
 
 /**
- * The filters and sort a list is shown with: the ones its page address carries
- * when it carries any, else the view's own. An empty list in the address means
+ * The filters and sort a list is read with: the ones the request carries when
+ * it carries any, else the view's own (none, with no view). An empty list means
  * "none", which is different from not saying: clearing a view's last filter
  * must show everything, not put the saved filters back.
  */
 export function activeSettings(
   objectKey: string,
-  view: ResolvedView,
+  view: ResolvedView | undefined,
   asked: { filters?: unknown; sort?: unknown },
 ): Pick<ViewSettings, 'filters' | 'sort'> {
   return {
     filters:
       asked.filters === undefined
-        ? view.settings.filters
-        : cleanFilters(crmConfig().objects, objectKey, asked.filters),
+        ? (view?.settings.filters ?? [])
+        : cleanFilters(spoolConfig().objects, objectKey, asked.filters),
     sort:
       asked.sort === undefined
-        ? view.settings.sort
-        : cleanSort(crmConfig().objects, objectKey, asked.sort),
+        ? (view?.settings.sort ?? [])
+        : cleanSort(spoolConfig().objects, objectKey, asked.sort),
   }
 }
 
 const CALCULATION_ROW_LIMIT = 5000
 
-/** Footer calculations over every record the view matches (up to 5,000). */
+/** Totals over every record that matches (up to 5,000): a sum, an average, how many hold something. */
 export const calculate = Effect.fn('views.calculate')(function* (
   objectKey: string,
   filter: { q?: string; filters?: Filters; viewerId?: string },

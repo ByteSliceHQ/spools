@@ -1,6 +1,6 @@
 #!/usr/bin/env bun
 /**
- * Lock the CRM tables away from Supabase's Data API (PostgREST).
+ * Lock the Spool tables away from Supabase's Data API (PostgREST).
  *
  * Supabase exposes the `public` schema over HTTP to anyone holding the project's
  * anon key, which is public by design. The app reaches Postgres directly as a
@@ -52,7 +52,7 @@ try {
 
   if (exposed.length > 0) {
     console.error(
-      `✘ Row-level security is OFF on: ${exposed.map((t) => t.tablename).join(', ')}. Run \`bun run crm:gen\` and push again.`,
+      `✘ Row-level security is OFF on: ${exposed.map((t) => t.tablename).join(', ')}. Run \`bun run gen\` and push again.`,
     )
 
     process.exit(1)

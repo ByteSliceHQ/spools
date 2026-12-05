@@ -3,7 +3,7 @@ import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
 import * as records from '../../src/server/records'
 import { asSystem } from '../../src/server/scopes'
 import * as service from '../../src/server/service'
-import { crmConfig } from '../../src/server/spool'
+import { spoolConfig } from '../../src/server/spool'
 import { Activity } from '../../src/server/store/tables'
 import { db, run } from '../../src/testing/run'
 import { useRulesSpool } from '../support/rules-spool'
@@ -19,7 +19,7 @@ const office = { id: 'user_pat', email: 'pat@example.com', name: 'Pat Office' }
 
 /** Messages are append-only in the fixture: here they change, so a change line is written. */
 beforeAll(() => {
-  const messages = crmConfig().objects['messages']
+  const messages = spoolConfig().objects['messages']
 
   if (messages) {
     messages.appendOnly = false
@@ -27,7 +27,7 @@ beforeAll(() => {
 })
 
 afterAll(() => {
-  const messages = crmConfig().objects['messages']
+  const messages = spoolConfig().objects['messages']
 
   if (messages) {
     messages.appendOnly = true

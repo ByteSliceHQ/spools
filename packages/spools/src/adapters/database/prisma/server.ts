@@ -183,7 +183,7 @@ function collection(client: Queries, table: AnyTable): Collection {
   const found = client.orm.public?.[table.model]
 
   if (!found) {
-    throw new Error(`No Prisma model "${table.model}". Run \`bun run crm:gen\`.`)
+    throw new Error(`No Prisma model "${table.model}". Run \`bun run gen\`.`)
   }
 
   return found
@@ -300,7 +300,7 @@ function compile(table: AnyTable, m: DynModel, p: Predicate, extra: Extra): Pris
 
 /**
  * What a raw expression gives back, by the kind of column it reads: the codec
- * the contract gives a column of that kind (src/crm/codegen.ts). Every kind has
+ * the contract gives a column of that kind (src/core/codegen.ts). Every kind has
  * one, since a record's title, which a list sorted by a relation sorts by, may
  * be a field of any type.
  */

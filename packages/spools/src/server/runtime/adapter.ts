@@ -5,7 +5,7 @@ import type { Store } from '../store/store'
 import type { AnyTable } from '../store/table'
 
 /**
- * An adapter puts one outside service behind one of the CRM's ports. A port is
+ * An adapter puts one outside service behind one of the Spool's ports. A port is
  * an Effect service the framework asks for (`Auth`, `Store`, `FileStore`,
  * `Email`, `Vault`, `Agents`); an adapter is a layer that provides it, and what
  * the server needs to know about it at start-up. A Spool chooses one adapter
@@ -27,7 +27,7 @@ export type Adapter<Service> = {
   readonly features?: readonly Feature[]
   /**
    * Tables the adapter keeps in the Spool's own database (store/table.ts). They
-   * are made with the rest: `bun run crm:gen` puts them in the schema. The
+   * are made with the rest: `bun run gen` puts them in the schema. The
    * adapter reaches them through the `Store`.
    */
   readonly tables?: readonly AnyTable[]

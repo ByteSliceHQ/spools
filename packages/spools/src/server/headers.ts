@@ -2,10 +2,10 @@
  * Headers every answer of a Spool carries, unless the answer set its own (a
  * download has a stricter policy: downloads.ts).
  *
- * - Nothing outside the CRM may put it in a frame, so a page elsewhere can't
+ * - Nothing outside the Spool may put it in a frame, so a page elsewhere can't
  *   have someone click a button here without seeing it.
  * - The browser takes each answer as the type it is sent as.
- * - A `<base>` or a plug-in is never part of a page of the CRM.
+ * - A `<base>` or a plug-in is never part of a page of the Spool.
  */
 const HEADERS: readonly (readonly [string, string])[] = [
   ['x-content-type-options', 'nosniff'],

@@ -1,10 +1,10 @@
 import { expect, test } from 'bun:test'
 
-import { crmConfigSchema } from '../../src/crm/config-schema'
-import { convertedValues } from '../../src/crm/conversions'
+import { spoolConfigSchema } from '../../src/core/config-schema'
+import { convertedValues } from '../../src/core/conversions'
 import example from '../fixtures/example.config.json' with { type: 'json' }
 
-// Conversions (`conversions` in crm.config.json): what the config's check
+// Conversions (`conversions` in spool.config.json): what the config's check
 // refuses, and the values of the record one makes.
 
 type Json = Record<string, any>
@@ -31,7 +31,7 @@ const withConversion = (change: (config: Json) => void = () => undefined) => {
 }
 
 const problems = (config: Json) =>
-  (crmConfigSchema.safeParse(config).error?.issues ?? []).map(
+  (spoolConfigSchema.safeParse(config).error?.issues ?? []).map(
     (issue) => `${issue.path.join('.')}: ${issue.message}`,
   )
 
@@ -91,7 +91,7 @@ test('an unknown object is said once, not once per field', () => {
 })
 
 test('values are copied, named, looked up and fall back, keyed as a record holds them', () => {
-  const config = crmConfigSchema.parse(withConversion())
+  const config = spoolConfigSchema.parse(withConversion())
   const conversion = config.conversions['dealFromContact']!
 
   const contact = { id: 'c1', name: 'Ada', companyId: 'co1', owner: null, status: 'customer' }

@@ -22,11 +22,11 @@ describe('the picker on the home page', () => {
       `import { defineSpool } from '@swirls/spools'
 import { clerk } from '@swirls/spools/auth/clerk'
 import { postgres } from '@swirls/spools/database/postgres'
-import crm from '../crm.config.json' with { type: 'json' }
+import config from '../spool.config.json' with { type: 'json' }
 import extensions from './app/extensions'
 
 export default defineSpool({
-  crm,
+  config,
   extensions,
   auth: clerk(),
   database: postgres(),

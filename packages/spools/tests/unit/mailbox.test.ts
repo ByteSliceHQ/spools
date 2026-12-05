@@ -7,7 +7,7 @@ import {
   providerOf,
   requestedScopes,
   splitScopes,
-} from '../../src/crm/mailbox'
+} from '../../src/core/mailbox'
 import { buildMime } from '../../src/server/mailbox'
 import { isCronAuthorized } from '../../src/server/runtime/bearer'
 
@@ -17,7 +17,7 @@ describe('what an account has granted', () => {
     expect(splitScopes(null)).toEqual([])
   })
 
-  test('sign-in accounts map to the mailboxes the CRM reads, and others are ignored', () => {
+  test('sign-in accounts map to the mailboxes the Spool reads, and others are ignored', () => {
     expect(providerOf('google')).toBe('google')
     expect(providerOf('microsoft')).toBe('microsoft')
     expect(providerOf('github')).toBeNull()
@@ -131,7 +131,7 @@ describe('the message Gmail is given', () => {
 
 describe('the cron entry point', () => {
   const request = (token?: string) =>
-    new Request('https://crm.example.com/api/cron/mail-sync', {
+    new Request('https://api.example.com/api/cron/mail-sync', {
       headers: token ? { authorization: `Bearer ${token}` } : {},
     })
 

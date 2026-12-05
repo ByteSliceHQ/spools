@@ -3,8 +3,8 @@ import { describe, expect, test } from 'bun:test'
 import { Effect } from 'effect'
 
 import { filesProblems } from '../../src/adapters/files/flashdrive/client'
-import { generatePrisma } from '../../src/crm/codegen'
-import { crmConfigSchema } from '../../src/crm/config-schema'
+import { generatePrisma } from '../../src/core/codegen'
+import { spoolConfigSchema } from '../../src/core/config-schema'
 import {
   formatBytes,
   isFolderName,
@@ -12,7 +12,7 @@ import {
   safeName,
   storeFormat,
   uploadProblem,
-} from '../../src/crm/files'
+} from '../../src/core/files'
 import { filesConfigured } from '../../src/server/extension-api'
 import { FileStore } from '../../src/server/runtime/files'
 import { installLiveServices, installStandIns, run } from '../../src/testing/run'
@@ -27,14 +27,14 @@ const config = (files: unknown) => ({
       labelPlural: 'Jobs',
       titleField: 'name',
       fields: { name: { type: 'text', required: true } },
-      views: [{ id: 'all', label: 'All', type: 'table', columns: ['name'] }],
+      views: [{ id: 'all', label: 'All' }],
       ...(files === undefined ? {} : { files }),
     },
   },
 })
 
 const issues = (cfg: unknown) => {
-  const r = crmConfigSchema.safeParse(cfg)
+  const r = spoolConfigSchema.safeParse(cfg)
   return r.success ? [] : r.error.issues.map((i) => i.message)
 }
 
@@ -98,8 +98,8 @@ describe('files in the config', () => {
     expect(issues(config(undefined))).toEqual([])
     expect(issues(config({}))).toEqual([])
     expect(issues(config({ folders: ['Drawings', 'Purchase Orders'] }))).toEqual([])
-    expect(crmConfigSchema.parse(config({})).objects['jobs']?.files).toEqual({ folders: [] })
-    expect(crmConfigSchema.parse(config(undefined)).objects['jobs']?.files).toBeUndefined()
+    expect(spoolConfigSchema.parse(config({})).objects['jobs']?.files).toEqual({ folders: [] })
+    expect(spoolConfigSchema.parse(config(undefined)).objects['jobs']?.files).toBeUndefined()
   })
 
   test('folder names that could not be folders are refused', () => {
@@ -113,20 +113,13 @@ describe('files in the config', () => {
   test('the shared library is named and given folders at the top level', () => {
     expect(issues({ ...config(undefined), files: { folders: ['Templates'] } })).toEqual([])
 
-    expect(crmConfigSchema.parse({ ...config(undefined), files: {} }).files).toEqual({
+    expect(spoolConfigSchema.parse({ ...config(undefined), files: {} }).files).toEqual({
       label: 'Company files',
       folders: [],
     })
 
     expect(issues({ ...config(undefined), files: { label: 'Shared/All' } })[0]).toContain(
       'use a plain name',
-    )
-
-    // An object can't be called `files`: that is the Files page's address.
-    const taken = config(undefined)
-
-    expect(issues({ ...taken, objects: { files: taken.objects.jobs } })).toContain(
-      '"files" is reserved by a built-in CRM route',
     )
   })
 
@@ -149,7 +142,7 @@ describe('files in the config', () => {
   })
 
   test('the folder and upload tables are generated whatever the objects are', () => {
-    const { schema } = generatePrisma(crmConfigSchema.parse(config(undefined)))
+    const { schema } = generatePrisma(spoolConfigSchema.parse(config(undefined)))
     expect(schema).toContain('model RecordFolder {')
     expect(schema).toContain('@@map("record_folders")')
     expect(schema).toContain('@@unique([objectKey, recordId])')
