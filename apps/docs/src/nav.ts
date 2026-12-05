@@ -47,6 +47,7 @@ export const docsNav = [
       { to: '/docs/database', label: 'Database' },
       { to: '/docs/files', label: 'Files' },
       { to: '/docs/swirls', label: 'Agents & workflows' },
+      { to: '/docs/eve', label: 'Agents on eve' },
     ],
   },
   {

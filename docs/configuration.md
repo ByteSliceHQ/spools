@@ -584,13 +584,14 @@ Things to run for one record, which a front end usually offers as buttons. The
 
 `run` targets (shared with automations):
 
-| Target              | What runs                                                                                                     |
-| ------------------- | ------------------------------------------------------------------------------------------------------------- |
-| `swirls:<workflow>` | A deployed Swirls workflow, by name. Input: `{ objectKey, record, actor, trigger }`. See [Swirls](swirls.md). |
-| `campaign:<key>`    | Enrolls the record in a campaign (once per record).                                                           |
-| `local:<handler>`   | A handler in [`src/app/extensions.ts`](../apps/starter/src/app/extensions.ts).                                |
-| `convert:<key>`     | Makes another record from this one, as [`conversions`](#conversions) says.                                    |
-| `<kind>:<name>`     | Any kind your extensions register. See [Extending](extending.md#run-targets-add-a-new-kind).                  |
+| Target              | What runs                                                                                                                                   |
+| ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
+| `workflow:<name>`   | A workflow of the Spool's agent engine, by name. Input: `{ objectKey, record, actor, trigger }`. See [Swirls](swirls.md) and [eve](eve.md). |
+| `swirls:<workflow>` | The same, as a Spool on Swirls writes it.                                                                                                   |
+| `campaign:<key>`    | Enrolls the record in a campaign (once per record).                                                                                         |
+| `local:<handler>`   | A handler in [`src/app/extensions.ts`](../apps/starter/src/app/extensions.ts).                                                              |
+| `convert:<key>`     | Makes another record from this one, as [`conversions`](#conversions) says.                                                                  |
+| `<kind>:<name>`     | Any kind your extensions register. See [Extending](extending.md#run-targets-add-a-new-kind).                                                |
 
 `gen` and server start-up check that every target resolves, so a misspelt
 campaign, handler or kind fails early instead of when someone runs the action.

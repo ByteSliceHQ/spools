@@ -42,7 +42,8 @@ const startWorkflow = Effect.fn('actions.startWorkflow')(function* (name: string
     recordId: ctx.record.id,
     kind: 'workflow',
     summary: res.skipped ? `skipped workflow ${name} (${res.reason})` : `started workflow ${name}`,
-    actor: 'Swirls',
+    // The engine's own name, as the Spool's adapter gives it.
+    actor: spool().agents?.label ?? 'The agent engine',
   })
 
   return { message } satisfies RunResult
@@ -55,6 +56,9 @@ const startWorkflow = Effect.fn('actions.startWorkflow')(function* (name: string
  * their Effect versions on the server's runtime.
  */
 const builtIn = {
+  /** A workflow of the Spool's agent engine, whichever that is. */
+  workflow: { run: (name, ctx) => runServer(startWorkflow(name, ctx)) },
+  /** The same, as a Spool on Swirls writes it. */
   swirls: { run: (name, ctx) => runServer(startWorkflow(name, ctx)) },
 
   /** Enroll the record in a campaign from `campaigns` in the config. */
