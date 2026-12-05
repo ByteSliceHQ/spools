@@ -131,6 +131,15 @@ is a failure of its own (`ScopeRefused`), with words for staff, and is never rep
 database failure: code that expects one (a unique index keeping one row) doesn't mistake a
 refusal for it.
 
+**How it is checked.** Beside the tests that name each case, the promise is checked as a law
+(`packages/spools/tests/laws/record-scopes.law.ts`, with
+[TanStack Oracles](https://tanstack.com/oracles)): hundreds of generated histories of people
+making, renaming, moving, deleting, listing and opening records, through the service and
+straight through the store, each compared with a small model written from this page alone. The
+same histories are run against guards broken on purpose, which the law must reject. Run it
+with `bun run test:laws`. It covers one scoped object on PGlite, one call at a time; relations,
+links, grants, files and races are the integration tests'.
+
 **What to know.**
 
 - **A scope counts only when it is one of this Spool's.** Whatever a sign-in provider or a

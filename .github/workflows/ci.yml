@@ -66,6 +66,9 @@ jobs:
         run: bun run lint
       - name: Test
         run: bun run test
+      # The laws run under Vitest on Node (TanStack Oracles is built on it), which the runner has.
+      - name: Laws
+        run: bun run test:laws
 
   integration:
     name: integration (${{ matrix.store }})

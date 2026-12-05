@@ -75,6 +75,7 @@
     "check-types": "tsc --noEmit",
     "test": "bun test tests/unit",
     "test:integration": "bun test tests/integration",
+    "test:laws": "vitest run",
     "test:scopes:gen": "bun tests/support/scoped-gen.ts",
     "db:push:relations": "bun tests/support/push-relations.ts"
   },
@@ -85,9 +86,12 @@
   "devDependencies": {
     "@clerk/tanstack-react-start": "^1.7.26",
     "@happy-dom/global-registrator": "^21.0.4",
+    "@tanstack/oracles": "0.0.1",
     "@tanstack/query-core": "^5.108.4",
     "ai": "^6.0.330",
-    "eve": "^1.9.0"
+    "eve": "^1.9.0",
+    "fast-check": "^4.10.2",
+    "vitest": "^4.1.12"
   },
   "peerDependencies": {
     "@cipherstash/stack": "1.2.1",
