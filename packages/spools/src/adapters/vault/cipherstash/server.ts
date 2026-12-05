@@ -3,18 +3,18 @@ import { Effect, Layer, Predicate } from 'effect'
 import type { Env } from '../../../server/runtime/adapter'
 import * as config from '../../../server/runtime/config'
 import { type Cipher, Vault, type VaultAdapter, VaultError } from '../../../server/runtime/vault'
-import { STAND_IN, standInCipher } from './stand-in'
+import { STAND_IN, standInCipher } from '../stand-in'
 
 /**
  * Secrets encrypted with CipherStash (https://cipherstash.com) in this process,
- * each under its own key from ZeroKMS. It is the vault Spools has: what a Spool
- * keeps that must stay secret (a teammate's tokens, an API key's seal, an
- * answer kept for a repeat) is sealed by it.
+ * each under its own key from ZeroKMS. It is the vault a new Spool starts with:
+ * what a Spool keeps that must stay secret (a teammate's tokens, an API key's
+ * seal, an answer kept for a repeat) is sealed by it.
  *
  *   CS_WORKSPACE_CRN, CS_CLIENT_ID, CS_CLIENT_KEY, CS_CLIENT_ACCESS_KEY
  *
  * A production server does not start without them. Anywhere else a stand-in
- * seals instead (stand-in.ts), with a key that is in the source, so a Spool can
+ * seals instead (../stand-in.ts), with a key that is in the source, so a Spool can
  * be worked on before it has a workspace. It protects nothing, and says so.
  */
 

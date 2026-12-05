@@ -103,14 +103,15 @@ What was removed, and what to use instead:
 - **From a module**: `routes`, `guides` and `sections`. `spools modules` no longer lists
   route files.
 - **`bun create @swirls/spools --headless`.** There is one template, and it is headless.
-- **`@swirls/spools/vault/aes`**, with `VAULT_KEY` and `VAULT_OLD_KEYS`. Use
-  `vault: cipherstash()` in `src/spool.server.ts` and set `CS_WORKSPACE_CRN`, `CS_CLIENT_ID`,
-  `CS_CLIENT_KEY` and `CS_CLIENT_ACCESS_KEY`: a production server no longer starts without
-  them. Nothing the AES vault sealed is opened by CipherStash, so teammates connect their
-  accounts again. On your own machine, with the variables unset, a stand-in seals with a key
-  that is in the framework's source: it lets you work, protects nothing, and what it sealed
-  is refused by a server with CipherStash
-  ([Adapters](adapters.md#the-vault-is-cipherstash)).
+
+**The vault.** Both vaults are still here: `cipherstash()`, which a new Spool starts with,
+and `aes()` with `VAULT_KEY` and `VAULT_OLD_KEYS`. What changed is what happens without
+their variables. A production server no longer starts without them (`CS_WORKSPACE_CRN`,
+`CS_CLIENT_ID`, `CS_CLIENT_KEY` and `CS_CLIENT_ACCESS_KEY`, or `VAULT_KEY`). On your own
+machine, with them unset, a stand-in seals with a key that is in the framework's source: it
+lets you work, protects nothing, and what it sealed is refused once the vault has its keys.
+One vault does not open what the other sealed, so after changing vaults teammates connect
+their accounts again ([Adapters](adapters.md#the-vault)).
 
 This version [changes the tables](#when-an-update-changes-the-tables):
 

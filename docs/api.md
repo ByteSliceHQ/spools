@@ -117,6 +117,7 @@ See [Extending](extending.md).
 | `@swirls/spools/files/flashdrive`   | `flashdrive`                                     |
 | `@swirls/spools/email/resend`       | `resend`                                         |
 | `@swirls/spools/vault/cipherstash`  | `cipherstash`                                    |
+| `@swirls/spools/vault/aes`          | `aes`                                            |
 | `@swirls/spools/agents/swirls`      | `swirls`                                         |
 | `@swirls/spools/rate-limits/memory` | `memoryRateLimits`                               |
 | `@swirls/spools/rate-limits/store`  | `storeRateLimits`                                |

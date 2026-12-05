@@ -129,6 +129,13 @@ export const ports = [
         packages: ['@cipherstash/stack'],
         variables: ['CS_WORKSPACE_CRN', 'CS_CLIENT_ID', 'CS_CLIENT_KEY', 'CS_CLIENT_ACCESS_KEY'],
       },
+      {
+        label: 'AES',
+        call: 'aes()',
+        module: '@swirls/spools/vault/aes',
+        names: ['aes'],
+        variables: ['VAULT_KEY'],
+      },
     ],
   },
   {

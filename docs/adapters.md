@@ -47,6 +47,7 @@ an adapter can't do without stops a production server from starting.
 |             | `@swirls/spools/files/flashdrive`   | `FLASHDRIVE_API_KEY`, `FLASHDRIVE_DRIVE_ID`                                  |
 | Email       | `@swirls/spools/email/resend`       | `RESEND_API_KEY`, `EMAIL_FROM`, `resend`                                     |
 | Vault       | `@swirls/spools/vault/cipherstash`  | The `CS_*` variables, `@cipherstash/stack`. See below                        |
+|             | `@swirls/spools/vault/aes`          | `VAULT_KEY` (`openssl rand -base64 32`). No outside service                  |
 | Agents      | `@swirls/spools/agents/swirls`      | `SWIRLS_PROJECT_ID`. See [Swirls](swirls.md)                                 |
 | Rate limits | `@swirls/spools/rate-limits/memory` | Nothing. The default: counts per server instance                             |
 |             | `@swirls/spools/rate-limits/store`  | The `rate_limit_slots` table. Counts the same on every instance              |
@@ -54,21 +55,34 @@ an adapter can't do without stops a production server from starting.
 The packages named here are optional peer dependencies: install the ones your
 adapters use.
 
-### The vault is CipherStash
+### The vault
 
 Everything a Spool keeps that must stay secret is sealed by the vault before it reaches
 the database: the tokens of accounts teammates connect, the seal of an
 [API key](front-ends.md#api-keys), an answer kept for a repeated request, and whatever your
-own code seals with `sealText`. There is one vault, [CipherStash](https://cipherstash.com),
-which gives each value a key of its own and keeps the root of them outside your database
-and your server's environment.
+own code seals with `sealText`. Two vaults ship, and you can write your own
+([Write your own](#write-your-own)):
 
-A production server does not start without the four `CS_*` variables. On your own machine
-and in tests, where they are not set, a stand-in seals instead, with a key that is in the
-framework's source. It protects nothing and the server says so when it starts
-(`[env] Encryption of stored secrets (CipherStash): ...`). What the stand-in sealed is
-not opened by a server with CipherStash, so nothing sealed on a laptop is trusted in
-production.
+- **[CipherStash](https://cipherstash.com)** (`cipherstash()`) is the one a new Spool starts
+  with and the one we recommend. It gives each value a key of its own and keeps the root of
+  them outside your database and your server's environment, so someone who takes both still
+  reads nothing.
+- **AES** (`aes()` from `@swirls/spools/vault/aes`) encrypts with AES-256-GCM under a key
+  you keep in `VAULT_KEY`, and needs no outside service. The key is worth as much as
+  everything it sealed: anyone with it and a copy of the database reads the stored tokens,
+  so keep it in your host's secret store and nowhere else. To change it, set the new key as
+  `VAULT_KEY` and list the old one in `VAULT_OLD_KEYS` (comma-separated), which still opens
+  what it sealed.
+
+A production server does not start without its vault's variables: the four `CS_*` for
+CipherStash, `VAULT_KEY` for AES. On your own machine and in tests, where they are not set,
+a stand-in seals instead, with a key that is in the framework's source. It protects nothing
+and the server says so when it starts (`[env] Encryption of stored secrets (...): ...`).
+What the stand-in sealed is not opened once the vault has its keys, so nothing sealed on a
+laptop is trusted in production.
+
+One vault does not open what another sealed. After changing vaults on a Spool with data,
+teammates connect their accounts again and you make new API keys.
 
 ### Changing one
 

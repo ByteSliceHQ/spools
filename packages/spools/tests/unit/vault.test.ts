@@ -4,7 +4,7 @@ import { Layer } from 'effect'
 import { z } from 'zod'
 
 import { cipherOver, cipherstash, vaultFor } from '../../src/adapters/vault/cipherstash/server'
-import { standInCipher } from '../../src/adapters/vault/cipherstash/stand-in'
+import { standInCipher } from '../../src/adapters/vault/stand-in'
 import { environmentProblems } from '../../src/server/env'
 import { httpLayer } from '../../src/server/runtime/http'
 import { Vault, VaultError } from '../../src/server/runtime/vault'

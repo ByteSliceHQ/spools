@@ -140,7 +140,7 @@ The sign-in mailbox needs none of this. To let teammates connect more accounts:
 
 ### 1. The vault
 
-The vault is [CipherStash](adapters.md#the-vault-is-cipherstash) (`vault: cipherstash()`).
+A new Spool's [vault](adapters.md#the-vault) is CipherStash (`vault: cipherstash()`).
 Create a workspace and an access key, then set:
 
 ```sh
@@ -150,7 +150,10 @@ CS_CLIENT_KEY=
 CS_CLIENT_ACCESS_KEY=
 ```
 
-A production server does not start without them. On your own machine a stand-in seals
+To keep the key yourself instead, use `vault: aes()` from `@swirls/spools/vault/aes` and
+set `VAULT_KEY` (`openssl rand -base64 32`).
+
+A production server does not start without its vault's variables. On your own machine a stand-in seals
 until they are set, which is enough to try connecting an account and protects nothing.
 
 `APP_URL` (the public address of the app) and `APP_SECRET` (32+ characters; signs

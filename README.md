@@ -112,7 +112,7 @@ await spool.records('deals').update(rows[0].id, { stage: 'won' })
 | `database`   | Any Postgres through Effect SQL, PGlite in the server, Prisma 8 (release candidate) | Required                                                    |
 | `files`      | Your database with a local disk or any S3 bucket, FlashDrive                        | File operations say files aren't set up                     |
 | `email`      | Resend, or your own function                                                        | Emails are logged                                           |
-| `vault`      | CipherStash. Production needs its keys                                              | No secrets are stored, so no connected accounts or API keys |
+| `vault`      | CipherStash, or AES under a key you keep. Production needs its keys                 | No secrets are stored, so no connected accounts or API keys |
 | `agents`     | Swirls                                                                              | Workflows are skipped, the assistant is off                 |
 | `rateLimits` | Counts in the server's memory, or in your database                                  | Counted in memory, per instance                             |
 

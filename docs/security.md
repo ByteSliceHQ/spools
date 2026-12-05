@@ -515,9 +515,9 @@ code passes) and that it was a system removal.
 - **Connected accounts.** Tokens for accounts teammates connect are sealed by the vault in the app before they are stored; the database
   holds only ciphertext and there is no plaintext fallback. Each is sealed for the row it is
   stored on, and is refused anywhere else, so someone who can write to the database can't
-  move one teammate's tokens onto a connection of their own. The vault is CipherStash: its
-  credentials (`CS_*`) together with the database are access to those accounts, and a
-  production server does not start without them.
+  move one teammate's tokens onto a connection of their own. The vault's keys (CipherStash's `CS_*`
+  credentials, or `VAULT_KEY` for the AES vault) together with the database are access to
+  those accounts, and a production server does not start without them.
   The OAuth flow uses PKCE and a `state` signed with `APP_SECRET` that names the
   teammate and is tied to their browser by a cookie. A teammate removed from
   `access` keeps their stored tokens until they are deleted, but their mailboxes

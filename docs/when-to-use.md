@@ -60,7 +60,7 @@ anything else built on records, and who build it with coding agents or TypeScrip
 | Runtime  | [Bun](https://bun.sh) 1.4 or newer, in a container or on a VM |
 | Database | Postgres 15 or newer (tested on 17)                           |
 | Sign-in  | Clerk, or Better Auth in your own database                    |
-| Vault    | A CipherStash workspace, in production                        |
+| Vault    | A CipherStash workspace or a key of your own, in production   |
 | Optional | A mail provider, a place for files, a Swirls project          |
 
 Spools is written with [Effect](https://effect.website) and imports no web framework. You can

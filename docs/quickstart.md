@@ -141,8 +141,7 @@ sign-in and Postgres for records, and uses them once their variables are set. Co
 need from `.env.example` into `.env`: `DATABASE_URL` for your Postgres, and Clerk's keys.
 
 The server says at startup which services are on and what the others still need. Create the
-tables with `bun run db:push`. In production it also needs the vault's keys
-([CipherStash](adapters.md#the-vault-is-cipherstash)), which seal every secret the Spool keeps.
+tables with `bun run db:push`. In production it also needs the [vault](adapters.md#the-vault)'s keys, which seal every secret the Spool keeps.
 
 ## Next
 

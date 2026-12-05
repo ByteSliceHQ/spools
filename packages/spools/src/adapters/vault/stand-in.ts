@@ -1,13 +1,13 @@
-import { type Cipher, VaultError } from '../../../server/runtime/vault'
+import { type Cipher, VaultError } from '../../server/runtime/vault'
 
 /**
- * What stands in for CipherStash on a developer's machine and in tests, so a
- * Spool can be worked on before it has a workspace. It encrypts with a key that
- * is written here, in the source, so it protects nothing: anyone can open what
- * it sealed. A production server never uses it (server.ts).
+ * What stands in for a vault on a developer's machine and in tests, so a Spool
+ * can be worked on before its vault has keys. It encrypts with a key that is
+ * written here, in the source, so it protects nothing: anyone can open what it
+ * sealed. A production server never uses it (each adapter's server.ts).
  *
  * Sealed values are `dev.<nonce>.<ciphertext>`, base64url, which is how a
- * server with CipherStash knows one and says so rather than failing to read it.
+ * server with a real vault knows one and says so rather than failing to read it.
  */
 
 /** How a value sealed here begins. */
@@ -45,7 +45,7 @@ export const standInCipher: Cipher = {
     if (version !== 'dev' || !iv || !sealed || rest.length > 0) {
       throw new VaultError({
         message:
-          'Stored secret was not sealed on this machine: it needs the CipherStash workspace that sealed it (CS_* variables)',
+          'Stored secret was not sealed on this machine: it needs the keys of the vault that sealed it',
       })
     }
 

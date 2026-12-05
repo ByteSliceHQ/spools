@@ -532,8 +532,7 @@ of `search.index` ([Search and filters](search-and-filters.md)), and `checkPost`
 ## In production
 
 `bun run start` runs the server with `NODE_ENV=production`. It refuses to start with the
-development sign-in or without the vault's `CS_*` variables
-([CipherStash](adapters.md#the-vault-is-cipherstash)), which seal API keys, connected
+development sign-in or without the [vault](adapters.md#the-vault)'s keys, which seal API keys, connected
 accounts and kept answers. [Deployment](deployment.md) has what a Spool needs set, and
 [Security](security.md) what the API promises.
 

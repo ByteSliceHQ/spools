@@ -21,9 +21,9 @@ describe it:
   `home.create`, `home.counts` and `home.links`; `assistant.greeting` and
   `assistant.suggestions`.
 - `bun create @swirls/spools --headless`: there is one template, and it is headless.
-- `@swirls/spools/vault/aes`, `VAULT_KEY` and `VAULT_OLD_KEYS`. `vault: cipherstash()` seals
-  everything a Spool keeps secret, and a production server does not start without the
-  `CS_*` variables.
+- Starting without a vault's keys. A production server does not start without the `CS_*`
+  variables (`vault: cipherstash()`) or `VAULT_KEY` (`vault: aes()`), and on your own
+  machine a stand-in seals until they are set.
 
 **What a Spool is now.**
 
