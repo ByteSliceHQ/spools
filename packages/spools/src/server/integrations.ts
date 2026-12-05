@@ -1291,6 +1291,16 @@ const tokenOnce = Effect.fn('integrations.tokenOnce')(function* (
   const done = yield* Deferred.make<string | null, StaffError>()
 
   const refresh = Effect.gen(function* () {
+    // The row is read again here, inside the claim: this caller's read was taken before a renewal
+    // that has finished since could write, so it holds tokens that renewal already spent. Nothing
+    // else renews this connection now, so a row that still holds those tokens is renewed, and one
+    // that was renewed, connected again or handed over is left as it is.
+    const held = yield* store.first(Integration, { where: { id: row.id } })
+
+    if (!held || held.credentials !== row.credentials) {
+      return null
+    }
+
     const token = yield* tokenRequest(row.provider, {
       grant_type: 'refresh_token',
       refresh_token: refreshToken,

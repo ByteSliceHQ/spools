@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
 import { createHmac } from 'node:crypto'
 
-import { Effect, Option } from 'effect'
+import { Effect, Layer, Option } from 'effect'
 
 import extensions from '../../../../apps/starter/src/app/extensions'
 import * as api from '../../src/server/extension-api'
@@ -18,7 +18,10 @@ import {
   ownerOf,
 } from '../../src/server/integrations'
 import { Auth } from '../../src/server/runtime/auth'
+import { type Fetch, httpLayer } from '../../src/server/runtime/http'
 import { Vault } from '../../src/server/runtime/vault'
+import { spool } from '../../src/server/spool'
+import { Store } from '../../src/server/store/store'
 import { Integration } from '../../src/server/store/tables'
 import type { StaffUser } from '../../src/server/users'
 import { bodyText, db, installLiveServices, installStandIns, run } from '../../src/testing/run'
@@ -154,46 +157,93 @@ const vault = Vault.layerTest({
 
 const person = (u: StaffUser) => ({ id: u.id, name: u.name, email: u.email, accounts: [] })
 
-const standIns = (directory: StaffUser[]) =>
+/** The provider's API and its ledger: a refresh waits while `heldRefresh` holds it. */
+const fetching: Fetch = async (url, init) => {
+  const body = bodyText(init)
+  calls.push({ url, body })
+
+  if (url.startsWith(COMPANIES)) {
+    // The ledger answers for the company the token was issued for, and no other.
+    const token = new Headers(init?.headers).get('authorization')?.replace('Bearer ', '') ?? ''
+    const asked = decodeURIComponent(url.slice(COMPANIES.length))
+    return grants.get(token) === asked ? json({ id: asked }) : json({ error: 'forbidden' }, 403)
+  }
+
+  if (!url.endsWith('/token')) {
+    return json({})
+  }
+
+  const form = new URLSearchParams(body)
+
+  if (form.get('grant_type') === 'refresh_token') {
+    await heldRefresh?.()
+
+    return refresh === 'refused'
+      ? json({ error: 'invalid_grant' }, 400)
+      : json({ access_token: 'access-refreshed', expires_in: 3600 })
+  }
+
+  exchanges += 1
+  // The code stands for what was authorized at the ledger: `auth-code:<company>`.
+  grants.set(`access-${exchanges}`, form.get('code')?.split(':')[1] ?? '')
+
+  return json({
+    access_token: `access-${exchanges}`,
+    refresh_token: `refresh-${exchanges}`,
+    expires_in: 3600,
+  })
+}
+
+const standIns = (directory: StaffUser[], swap: { store?: Layer.Layer<Store> } = {}) =>
   installStandIns({
     vault,
     auth: Auth.layerTest(directory.map(person)),
-    fetch: async (url, init) => {
-      const body = bodyText(init)
-      calls.push({ url, body })
-
-      if (url.startsWith(COMPANIES)) {
-        // The ledger answers for the company the token was issued for, and no other.
-        const token = new Headers(init?.headers).get('authorization')?.replace('Bearer ', '') ?? ''
-        const asked = decodeURIComponent(url.slice(COMPANIES.length))
-        return grants.get(token) === asked ? json({ id: asked }) : json({ error: 'forbidden' }, 403)
-      }
-
-      if (!url.endsWith('/token')) {
-        return json({})
-      }
-
-      const form = new URLSearchParams(body)
-
-      if (form.get('grant_type') === 'refresh_token') {
-        await heldRefresh?.()
-
-        return refresh === 'refused'
-          ? json({ error: 'invalid_grant' }, 400)
-          : json({ access_token: 'access-refreshed', expires_in: 3600 })
-      }
-
-      exchanges += 1
-      // The code stands for what was authorized at the ledger: `auth-code:<company>`.
-      grants.set(`access-${exchanges}`, form.get('code')?.split(':')[1] ?? '')
-
-      return json({
-        access_token: `access-${exchanges}`,
-        refresh_token: `refresh-${exchanges}`,
-        expires_in: 3600,
-      })
-    },
+    fetch: fetching,
+    ...swap,
   })
+
+/**
+ * The world's store with each read of a connection answered late, and with the row as it was when
+ * the test armed it: a database answers a read with what was committed before it started, so a
+ * renewal that writes while a read is in flight leaves that read without its tokens.
+ */
+const staleRead = () => {
+  let resolveRead = () => {}
+  let resolveAnswer = () => {}
+  const read = new Promise<void>((resolve) => (resolveRead = resolve))
+  const answer = new Promise<void>((resolve) => (resolveAnswer = resolve))
+  let armed: { credentials: string } | null = null
+
+  const layer = Layer.effect(
+    Store,
+    Effect.gen(function* () {
+      const real = yield* Store
+
+      // Every read while armed answers with the row the test kept, not the one the store has.
+      const first = ((table, query) => {
+        if (!armed || table.name !== Integration.name) {
+          return real.first(table, query)
+        }
+
+        const stale = armed
+        return Effect.sync(() => resolveRead()).pipe(
+          Effect.tap(() => Effect.promise(() => answer)),
+          Effect.as(stale),
+        )
+      }) as Store['Service']['first']
+
+      return Store.of({ ...real, first })
+    }),
+  ).pipe(Layer.provide(spool().database.layer), Layer.provide(httpLayer(fetching)))
+
+  return {
+    layer,
+    arm: (row: { credentials: string }) => (armed = row),
+    disarm: () => (armed = null),
+    read,
+    answer: resolveAnswer,
+  }
+}
 
 beforeAll(async () => {
   process.env['APP_URL'] = 'https://api.example.com'
@@ -1116,6 +1166,56 @@ describe('a renewal whose caller goes away', () => {
       ])
 
       expect(next).toBe('access-refreshed')
+      expect(renewals()).toHaveLength(before + 1)
+      expect(await run(disconnect(ada, team.id))).toBe(true)
+    } finally {
+      heldRefresh = null
+      release()
+    }
+  })
+
+  test('is not renewed twice by a caller whose own read came back older than the renewal', async () => {
+    const behind = staleRead()
+    await standIns([ada, bob, mallory], { store: behind.layer })
+    const team = await connect(ada, open, { company: 'Behind-Co' })
+    // By then its token has run out, so using the connection renews it.
+    const later = Date.now() + 2 * 3_600_000
+    const renewals = () => calls.filter((call) => call.body.includes('grant_type=refresh_token'))
+    const before = renewals().length
+
+    let release = () => {}
+    let arrived = () => {}
+    const atProvider = new Promise<void>((resolve) => (arrived = resolve))
+    const held = new Promise<void>((resolve) => (release = resolve))
+
+    heldRefresh = () => {
+      arrived()
+      return held
+    }
+
+    try {
+      // Bob's request finds the token run out and renews it, and waits at the provider.
+      const renewing = run(getAccessToken(team.id, later, bob.id))
+      await atProvider
+      heldRefresh = null
+
+      // Ada's request reads the row as it was before that renewal writes, and holds the answer.
+      const stale = (await db.first(Integration, { where: { id: team.id } })) as {
+        credentials: string
+      }
+
+      behind.arm(stale)
+      const next = run(getAccessToken(team.id, later, ada.id))
+      await behind.read
+
+      // The renewal lands, and lets its ledger entry go, before Ada's read comes back.
+      release()
+      await renewing
+      behind.disarm()
+      behind.answer()
+
+      // She takes the token the renewal wrote: the refresh token in her read is spent.
+      expect(await next).toBe('access-refreshed')
       expect(renewals()).toHaveLength(before + 1)
       expect(await run(disconnect(ada, team.id))).toBe(true)
     } finally {
