@@ -27,7 +27,8 @@ const encode = (value: Record<string, unknown>) =>
 /** A session token as Clerk issues one, signed with the key given. */
 const sessionToken = (claims: Record<string, unknown>, key = pair.privateKey) => {
   const now = Math.floor(Date.now() / 1000)
-  const head = encode({ alg: 'RS256', typ: 'JWT', kid: 'ins_test' })
+  // `cat` is the category Clerk puts in a session token's header: its SDK takes no other as a session.
+  const head = encode({ alg: 'RS256', typ: 'JWT', kid: 'ins_test', cat: 'cl_B7d4PD111AAA' })
 
   const body = encode({
     iss: 'https://clerk.spools.test',
