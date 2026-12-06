@@ -121,6 +121,73 @@ hooks: {
   Decide what a hand-off should do with no actor; bulk imports that call `records.createRecord` directly skip hooks.
 - To give the new record the old one's folder, see `shareRecordFolder` in [Files](files.md).
 
+### Several writes as one
+
+"Make the records match this job" is a job, its client and its lines. Written one at a time,
+a save that fails half way leaves lines of a job that isn't there. `writeTogether` makes
+several writes as one: every one of them is kept, or none is.
+
+```ts
+import { writeTogether } from '@swirls/spools/extensions'
+
+const [job, client, ...lines] = await writeTogether(
+  [
+    {
+      upsert: 'clients',
+      by: ['accountNumber'],
+      as: 'client',
+      values: { accountNumber: 'A-104', name: 'Acme' },
+    },
+    { create: 'jobs', as: 'job', values: { title: 'Roof', clientId: { ref: 'client' } } },
+    { create: 'lines', values: { jobId: { ref: 'job' }, description: 'Labour', amount: 1200 } },
+    { update: 'lines', id: existing.id, values: { amount: 300 } },
+    { delete: 'lines', id: dropped.id },
+  ],
+  actor,
+)
+```
+
+Each write is a `create`, an `update`, an `upsert` or a `delete`, and does everything the
+function of that name does: role access, record scopes, record rules, your hooks, the line on
+the timeline and automations. The answer is the record each write left, in the list's order,
+and `null` for a delete.
+
+- **Pointing at a record the list makes.** Name a `create` or an `upsert` with `as`, and a
+  later write points at it with `{ ref: "<name>" }` in a relation (`<field>Id`) or a relations
+  field (`<field>Ids`). An `update` or a `delete` names a record that was there before the
+  list began.
+- **The order things happen in.** Every write's checks and `before` hook run first, in the
+  list's order, with nothing written yet. Then every write is made in one transaction. Then,
+  with all of it kept, every `after` hook and automation runs. So a `before` hook does not
+  find a record an earlier write of the same list makes: it is given the values, with the id
+  that record will have.
+- **A write the Spool refuses** (a value, a rule, a record that went meanwhile) ends the list
+  with nothing kept, and its message starts with which write it was: `Write 3 (lines): …`. A
+  uniqueness rule is a `Conflict`, as for one write.
+- **An `after` hook that throws** leaves the writes kept, as it does for one write. The rest
+  still run, and the first failure is the one you get.
+- A list holds 500 writes at most.
+
+`upsertRecord` is the one-record form: "the client with this account number is now this".
+
+```ts
+import { upsertRecord } from '@swirls/spools/extensions'
+
+const { record, created } = await upsertRecord(
+  'clients',
+  ['accountNumber'],
+  { accountNumber: 'A-104', name: 'Acme' },
+  actor,
+)
+```
+
+`by` is the fields of one of the object's [`unique` rules](configuration.md#record-rules),
+one with no `where`. The rule is what says there is one such record at most, and what settles
+two callers who both found none: the database keeps the first, and the second changes that
+record instead. Fields no such rule covers are refused, with the rule to add. The record is
+looked for as whoever the work is for, so with record scopes a record out of their reach is
+not found, and the write that follows is refused by the rule.
+
 ### Hooks and record scopes
 
 In a Spool with [record scopes](security.md#record-scopes), what a hook, a handler or a run

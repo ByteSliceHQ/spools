@@ -140,6 +140,62 @@ exampleTest('a teammate creates, reads, changes and lists records on a plain ser
   expect(listed.data.rows.map((row: { name: string }) => row.name)).toEqual([`Co ${tag} Ltd`])
 })
 
+exampleTest('a list that names no view is read through none', async () => {
+  await create(`Kept view${tag}`)
+  await create(`Left view${tag}`)
+
+  const made = await post(
+    'views.create',
+    json({
+      objectKey: 'companies',
+      label: `Kept ${tag}`,
+      filters: [[{ field: 'name', op: 'contains', value: 'Kept' }]],
+    }),
+  )
+
+  const viewId = (await made.json()).data.id
+
+  const list = async (input: { viewId?: string; filters?: { field: string; op: string }[][] }) =>
+    await post('records.list', json({ objectKey: 'companies', q: `view${tag}`, ...input }))
+
+  // No view is chosen for it, whatever views the object has: every record that matches.
+  const whole = (await (await list({})).json()).data
+  expect(whole.view).toBeNull()
+  expect(whole.total).toBe(2)
+
+  const through = (await (await list({ viewId })).json()).data
+  expect(through.view.id).toBe(viewId)
+  expect(through.rows.map((row: { name: string }) => row.name)).toEqual([`Kept view${tag}`])
+
+  // A filter is never refused, and one that did nothing is said: a boolean is asked "yes" or "no".
+  const sent = [
+    [
+      { field: 'name', op: 'is false' },
+      { field: 'name', op: 'contains', value: 'Kept' },
+    ],
+  ]
+
+  const filtered = (await (await list({ filters: sent })).json()).data
+  expect(filtered.total).toBe(1)
+
+  expect(filtered.dropped).toEqual([
+    {
+      field: 'name',
+      op: 'is false',
+      reason: expect.stringContaining('a text field takes "contains"'),
+    },
+  ])
+
+  expect(whole.dropped).toEqual([])
+
+  // A view that isn't there is said, not swapped for another or for none.
+  const unknown = await list({ viewId: 'no-such-view' })
+  expect(unknown.status).toBe(404)
+  expect((await unknown.json()).error.code).toBe('not_found')
+
+  await post('views.delete', json({ objectKey: 'companies', viewId }))
+})
+
 exampleTest('refuses what it cannot answer, with a code and the status that fits', async () => {
   const missing = await post('records.nope', json({}))
   expect(missing.status).toBe(404)

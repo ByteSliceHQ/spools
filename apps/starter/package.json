@@ -18,7 +18,7 @@
     "db:push": "bun --bun x prisma db update && spools harden",
     "db:reset": "supabase db reset && bun --bun x prisma db init && spools harden && bun run db:seed",
     "db:seed": "bun scripts/seed.ts",
-    "db:plan": "bun --bun x prisma migration plan",
+    "db:plan": "spools plan",
     "db:migrate": "bun --bun x prisma db migrate && spools harden",
     "db:studio": "open http://127.0.0.1:54323",
     "db:harden": "spools harden",

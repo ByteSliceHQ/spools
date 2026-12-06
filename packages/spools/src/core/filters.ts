@@ -910,6 +910,76 @@ export function cleanFilters(objects: Objects, objectKey: string, raw: unknown):
   return out
 }
 
+/** A condition that was sent and is not applied, with why. */
+export type DroppedFilter = { field: string; op: string; reason: string }
+
+/** How many dropped conditions are said. */
+const MAX_DROPPED = 20
+
+/**
+ * The conditions `cleanFilters` drops from what was sent, each with why: a
+ * field the object doesn't have, an operator its field doesn't take (a boolean
+ * is asked `yes` or `no`, not `is`), a value of the wrong shape. A list never
+ * refuses its filters, so that a link someone edited still shows a list; this
+ * is how whoever sent them learns that one did nothing. Conditions cut off by
+ * the size limits are not listed.
+ */
+export function droppedFilters(objects: Objects, objectKey: string, raw: unknown): DroppedFilter[] {
+  const dropped: DroppedFilter[] = []
+
+  const why = (given: RawCondition): string | undefined => {
+    const target = resolveTarget(objects, objectKey, given.field)
+
+    if (!target) {
+      return 'there is no such field'
+    }
+
+    if (target.kind === 'back') {
+      return given.op === 'has' || given.op === 'hasNone'
+        ? undefined
+        : 'records that point here are asked with "has" or "hasNone"'
+    }
+
+    const ops = operatorsFor(target.field)
+
+    if (!isOp(given.op) || !ops.includes(given.op)) {
+      const kind = target.field.encrypted
+        ? `${target.field.type} field encrypted for "${target.field.encrypted}"`
+        : `${target.field.type} field`
+
+      return `a ${kind} takes ${ops.map((op) => `"${op}"`).join(', ')}`
+    }
+
+    return cleanValue(target.field, given.op, given.value) === null
+      ? `"${given.op}" needs a value it can use`
+      : undefined
+  }
+
+  for (const group of groupsInput.parse(raw)) {
+    for (const given of group.slice(0, MAX_CONDITIONS * 4)) {
+      if (dropped.length >= MAX_DROPPED) {
+        return dropped
+      }
+
+      const parsed = conditionInput.safeParse(given)
+
+      const reason = parsed.success
+        ? why(parsed.data)
+        : 'it is not a condition ({ field, op, value })'
+
+      if (reason !== undefined) {
+        dropped.push({
+          field: parsed.success ? parsed.data.field : '',
+          op: parsed.success ? parsed.data.op : '',
+          reason,
+        })
+      }
+    }
+  }
+
+  return dropped
+}
+
 /** Sort levels that name a column of the object; relations sort by the related record's title. */
 export function cleanSort(objects: Objects, objectKey: string, raw: unknown): Sort[] {
   const obj = objects[objectKey]

@@ -910,16 +910,9 @@ const holdLinks = Effect.fn('records.holdLinks')(function* (wanted: readonly Lin
   )
 })
 
-/**
- * Remove every link to or from a record, on each links table it has an end in.
- * Call it with the record held (`deleteRecord`). The records at the other ends
- * are not held, so the links are (`holdLinks`), all of them before the first is
- * removed.
- */
-const removeLinks = Effect.fn('records.removeLinks')(function* (objectKey: string, id: string) {
-  const store = yield* Store
-
-  const mine = linkTables(spoolConfig()).flatMap((link): LinkRows[] => {
+/** Every link to or from a record: its rows of each links table it has an end in. */
+const linksOf = (objectKey: string, id: string): LinkRows[] =>
+  linkTables(spoolConfig()).flatMap((link): LinkRows[] => {
     const ends = [
       ...(link.source.objectKey === objectKey ? [eq('sourceId', id)] : []),
       ...(link.target.objectKey === objectKey ? [eq('targetId', id)] : []),
@@ -928,6 +921,15 @@ const removeLinks = Effect.fn('records.removeLinks')(function* (objectKey: strin
     return ends.length > 0 ? [{ table: link.table, rows: or(...ends) }] : []
   })
 
+/**
+ * Remove every link to or from a record, on each links table it has an end in.
+ * Call it with the record held (`deleteRecord`). The records at the other ends
+ * are not held, so the links are (`holdLinks`), all of them before the first is
+ * removed.
+ */
+const removeLinks = Effect.fn('records.removeLinks')(function* (objectKey: string, id: string) {
+  const store = yield* Store
+  const mine = linksOf(objectKey, id)
   yield* holdLinks(mine)
 
   for (const { table, rows } of mine) {
@@ -969,16 +971,22 @@ export const createRecord = Effect.fn('records.createRecord')(function* (
   objectKey: string,
   data: RecordInput,
   actorId: string,
+  /**
+   * The id it is made with, for a record that others written with it point at
+   * before it exists (`service.writeTogether`). Without one the store makes it.
+   */
+  id?: string,
 ) {
   // A teammate's role access (object-access.ts).
   yield* mustEdit(objectKey)
-  return yield* createChecked(objectKey, data, actorId)
+  return yield* createChecked(objectKey, data, actorId, id)
 })
 
 const createChecked = Effect.fn('records.createChecked')(function* (
   objectKey: string,
   data: RecordInput,
   actorId: string,
+  id?: string,
 ) {
   const obj = getObject(objectKey)
   const input = yield* parseInput(objectKey, data)
@@ -1007,8 +1015,11 @@ const createChecked = Effect.fn('records.createChecked')(function* (
   // race past this are told apart by the database's unique index, and said the same way.
   yield* mustBeUnique(objectKey, rowOf(values))
 
+  const row = { ...values, createdBy: actorId }
+
+  // Made with the id it was promised under (`service.writeTogether`); otherwise the store makes one.
   const insert = store
-    .insert(objectTable(objectKey), { ...values, createdBy: actorId })
+    .insert(objectTable(objectKey), id === undefined ? row : { ...row, id })
     .pipe(Effect.catchTag('DatabaseError', clashOr(objectKey, Effect.succeed(rowOf(values)))))
 
   const linked = changes.filter(({ change }) => !('set' in change) || change.set.length > 0)
@@ -1291,6 +1302,72 @@ export const holdRecord = Effect.fn('records.holdRecord')(function* (
 
   // Held already, if it is there: this only asks whether it is.
   return (yield* store.lock(own, { where: { id } })) > 0
+})
+
+/** One write of several made together (`service.writeTogether`), for saying what it will hold. */
+export type HeldWrite =
+  | { readonly create: string; readonly values: RecordInput }
+  | { readonly change: string; readonly id: string; readonly values: RecordInput }
+  | { readonly delete: string; readonly id: string }
+
+/**
+ * The rows a write holds while it is made, as far as its values say them: the
+ * record itself (a change, a delete), the records its values name (`namedBy`),
+ * the links a set that replaces may let go of, and every link of a record that
+ * is deleted. Each write holds these itself, in the one order (`holdRecord`,
+ * `holdLinks`). Several writes in one transaction would each hold in that order
+ * and still take them out of it between them (the first's links before the
+ * second's records), so whoever makes several together holds all of theirs
+ * first, in one go (`holdRows`): what each write then holds is held already.
+ *
+ * Not said here, because only a read finds them: the parent a `parentLock`
+ * asks, and the records a locked parent's delete takes with it. Those are held
+ * when their write reaches them, as they are for a write on its own.
+ */
+export function heldBy(write: HeldWrite): Wanted[] {
+  if ('delete' in write) {
+    return [
+      { table: objectTable(write.delete), id: write.id },
+      ...linksOf(write.delete, write.id).map(({ table, rows }) => ({ links: table, rows })),
+    ]
+  }
+
+  if ('create' in write) {
+    return namedBy(write.create, write.values)
+  }
+
+  const obj = getObject(write.change)
+
+  // As `changeChecked` finds them: a field sent a list that replaces what it holds.
+  const replaced = linkFields(write.change).flatMap(({ key, side }): Wanted[] => {
+    const field = obj.fields[key]
+    const sent = write.values[idsKey(key)]
+
+    const change =
+      field && sent !== undefined
+        ? linksChangeSchema.safeParse(fieldInputSchema(field).safeParse(sent).data).data
+        : undefined
+
+    return change && 'set' in change
+      ? [{ links: side.link.table, rows: eq(side.near, write.id) }]
+      : []
+  })
+
+  return [
+    { table: objectTable(write.change), id: write.id },
+    ...namedBy(write.change, write.values),
+    ...replaced,
+  ]
+}
+
+/**
+ * Holds rows until the transaction this is called in ends, in the one order
+ * everything holds rows in (`inHoldOrder` in store/hold.ts): for several writes
+ * made together, given what each will hold (`heldBy`).
+ */
+export const holdRows = Effect.fn('records.holdRows')(function* (wanted: readonly Wanted[]) {
+  const store = yield* Store
+  yield* holdAll(store.lock, wanted)
 })
 
 /**

@@ -283,6 +283,20 @@ lists matches when any one list does.
 | `empty`, `notEmpty`                                                | any                              | none                                                                                                                                          |
 | `has`, `hasNone`                                                   | `~object.field`                  | none; optional `where`: conditions on those records                                                                                           |
 
+A boolean is asked `yes` or `no` and carries no value: `{ "field": "reviewed", "op": "no" }`,
+not `is` with `false`.
+
+A list never refuses its filters: a condition it can't use is left out, so a link someone
+edited by hand still shows a list. The answer of `records.list` says which were left out, and
+why, under `dropped`:
+
+```json
+"dropped": [{ "field": "reviewed", "op": "is", "reason": "a boolean field takes \"yes\", \"no\"" }]
+```
+
+It is empty when every condition was applied. Check it when a list holds more than its
+filters should have left.
+
 `field` is a field key, a system column (`createdAt`, `updatedAt`, `createdBy`,
 `lastActivityAt`, `lastContactedAt`, `nextTaskDue`), `relation.field` for a
 field of a related record, or `~object.field` for the records of `object` whose

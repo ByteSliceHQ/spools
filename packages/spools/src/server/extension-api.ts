@@ -248,6 +248,35 @@ export const deleteRecord = promised(
   (objectKey, recordId) => ({ objectKey, recordId }),
 )
 
+/**
+ * Change the record that holds these values of the fields `by`, or make it when
+ * there is none. `by` is the fields of one of the object's `unique` rules (one
+ * with no `where`), which is what says there is one such record at most. Says
+ * the record, and whether it was made.
+ */
+export const upsertRecord = promised(
+  'upsertRecord',
+  () => service.upsertRecord,
+  () => 'others',
+)
+
+/**
+ * Several record writes as one: all of them are kept, or none. Each is a
+ * `create`, an `update`, an `upsert` or a `delete`, with its hooks, timeline
+ * lines and automations. A new record can be named (`as`) and pointed at by a
+ * later write: `{ create: 'lines', values: { jobId: { ref: 'job' } } }`. Every
+ * `before` hook runs first, then every write in one transaction, then every
+ * `after` hook and automation. Says the record each write left, in order, and
+ * null for a delete. docs/extending.md#several-writes-as-one
+ */
+export const writeTogether = promised(
+  'writeTogether',
+  () => service.writeTogether,
+  () => 'others',
+)
+
+export type { Write } from './service'
+
 /** One record with its related records, or null. */
 export const getRecord = promised(
   'getRecord',

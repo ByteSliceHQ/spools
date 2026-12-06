@@ -12,6 +12,36 @@ bun run check
 Read the [changelog](../packages/spools/CHANGELOG.md) first. Breaking changes are listed with what to do
 about them. Your own files (`spool.config.json`, `src/`, `swirls/`) never change under you.
 
+## A list with no view, writes as one (0.14)
+
+One change to what an operation answers, and the rest is new.
+
+- **`records.list` and `records.exportCsv` with no `viewId` are read through no view.** They
+  answered through the object's first view, so a count taken without a view was that view's
+  count and nothing said so. Now a request that names no view gets every record, newest
+  first, unless it carries `filters` or a `sort` of its own. A list page that should open on a
+  view names it: ask once, and pass the `id` of the first of `views` in the answer. With
+  `useListState`, start the state with that view. A `viewId` that is no view of the object's
+  (one deleted since) is refused with `not_found`, where it used to fall back to the first
+  view: catch it and open the list with no view.
+- **`records.list` answers `dropped`**: the conditions of the request's filters it did not
+  apply, each with why. Nothing to change. Read it when a filter seems to do nothing.
+- **`bun run db:plan` is `spools plan`** in a new Spool. Change the script in your
+  `package.json` from `bun --bun x prisma migration plan` to `spools plan` to have a plan
+  refused when the `db` ref is not where your migrations end
+  ([When an update changes the tables](#when-an-update-changes-the-tables)).
+- **`spools gen` lists the keys of `spool.config.json` nothing reads**, and `bun run gen --
+  --prune` takes them out. Run it once after this update: the keys 0.13 removed (a view's
+  `type`, `columns` and `groupBy`, an object's `icon` and `sections`, `ui`, `guides`) are
+  listed with what became of each, and so is any key that was misspelled all along. `--prune`
+  writes the file as plain JSON, so run your formatter after it. What 0.13 removed from
+  TypeScript (a module's `routes`, the server functions) still shows as type errors, which
+  `bun run check-types` lists.
+- **New for your own code**: `writeTogether` and `upsertRecord` from
+  `@swirls/spools/extensions` ([Several writes as one](extending.md#several-writes-as-one)).
+
+No table changes.
+
 ## Spools is headless only (0.13)
 
 Spools is now a backend and nothing else. The interface it came with has been
@@ -153,9 +183,10 @@ depends on how each of your databases is kept up:
 
 If you push to a local database and migrate production, plan the migration before you push.
 `db:plan` starts from the `db` ref (`migrations/app/refs/db.json`), and `db:push` moves that
-ref on to the new tables, which leaves the plan nothing to start from. `db:plan` then stops
-with `MIGRATION.HASH_NOT_IN_GRAPH`. It stops with `MIGRATION.PLAN_ORIGIN_UNKNOWN` when there
-is no ref at all, because you have only ever migrated. Either way, say where to start:
+ref on to the new tables, which leaves the plan nothing to start from. There is no ref at all
+when you have only ever migrated, and a ref that is behind when the last migration was
+applied with `db:migrate`. In each case `db:plan` plans nothing and prints the command to
+run, which says where to start:
 
 ```sh
 bun run db:plan -- --name <update> --from <the last migration's folder name>
