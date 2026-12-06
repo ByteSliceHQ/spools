@@ -70,10 +70,17 @@ export const answers = {
     views: z.array(view),
     view: view
       .nullable()
-      .describe('The view the page was read through, or null for an object with none.'),
+      .describe(
+        'The view the page was read through: the one the request named, or null when it named none.',
+      ),
     active: z
       .looseObject({})
       .describe("The filters and sort in force: the view's, or the ones the request carried."),
+    dropped: z
+      .array(z.object({ field: z.string(), op: z.string(), reason: z.string() }))
+      .describe(
+        "The conditions of the request's filters that were not applied, each with why: an unknown field, an operator its field doesn't take, a value of the wrong shape. Empty when all of them were.",
+      ),
     titles: z
       .record(z.string(), z.array(titleOption))
       .describe('By object, the titles of the records the filters name.'),

@@ -496,9 +496,12 @@ reach through relations: see [Search and filters](search-and-filters.md#in-the-c
 `gen` refuses a view that sorts by an unknown field or by the same column twice, and a
 filter the list itself would drop.
 
-The `records.list` operation reads a page of an object's records through a view (`viewId`;
-the first view when none is named, and every record, newest first, for an object with no
-views). What a list looks like is asked for in the request: `pageSize` (50 unless it says,
+The `records.list` operation reads a page of an object's records through the view a request
+names (`viewId`). A request that names no view is read through none: every record, newest
+first, unless it carries `filters` or a `sort` of its own. No view is ever chosen for a
+request, so a list page that should open on a view names it (the first of `views` in the
+answer, say), and the answer's `view` says which one the page was read through, or `null`. A
+`viewId` that is no view of the object's is refused with `not_found`. What a list looks like is asked for in the request: `pageSize` (50 unless it says,
 500 at most), `fields` (the fields each record comes back with) and `calculations` (totals
 over every record that matches, by field: `sum`, `avg`, `min`, `max`, `filled` or `empty`).
 `filters`, `sort` and `q` in the request stand in for the view's own.

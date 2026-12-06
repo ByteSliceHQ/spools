@@ -576,6 +576,40 @@ describe('kept answers', () => {
   })
 })
 
+describe('a kept answer changed in the database', () => {
+  test('is not given, and the work is not run again', async () => {
+    answer = () => Response.json({ secret: 'kept' }, { status: 201 })
+    const key = freshKey()
+    await send(key)
+    const before = runs
+
+    // By someone who can write to the database: another answer's text, or anything at all.
+    for (const tampered of ['sealed:not-what-was-sealed', '{"secret":"forged"}', '']) {
+      await db.update(IdempotentRequest, { where: { key } }, { answer: tampered })
+
+      const again = await send(key)
+      expect(again.status).toBe(201)
+      expect(again.headers.get('idempotent-replayed')).toBe('true')
+      expect(again.headers.get('idempotent-body')).toBe('withheld')
+      expect(await again.text()).not.toContain('forged')
+    }
+
+    // An answer marked as kept in the clear is not given either.
+    await db.update(
+      IdempotentRequest,
+      { where: { key } },
+      { answer: '{"secret":"forged"}', sealed: false },
+    )
+
+    const clear = await send(key)
+    expect(clear.status).toBe(201)
+    expect(clear.headers.get('idempotent-body')).toBe('withheld')
+    expect(await clear.text()).not.toContain('forged')
+
+    expect(runs).toBe(before)
+  })
+})
+
 describe('without a vault', () => {
   test('no body is kept: a repeat is the status, a fixed body that says so and what the body was', async () => {
     await installWorld()

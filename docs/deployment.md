@@ -26,9 +26,11 @@ works (Fly.io, Railway, Render, a VM). Your front end deploys however its framew
    `db:plan` starts from the `db` ref (`migrations/app/refs/db.json`), which
    `bun run db:push` moves forward. If you applied the last migration to your
    local database with `db:migrate` instead, the ref is still one migration
-   behind, and the new plan branches off the old one; `db:migrate` then refuses
-   it with `MIGRATION.PATH_UNREACHABLE`. Plan from the last migration and move
-   the ref yourself:
+   behind. A plan from there would make again every table the later migrations
+   made, and branch off them. `db:plan` (`spools plan`) checks the ref against
+   the migrations on disk first: when the ref is not where they end it plans
+   nothing, and prints the command to run. Plan from the last migration and
+   move the ref yourself:
 
    ```sh
    bun run db:plan -- --name <change> --from <last migration's folder name>

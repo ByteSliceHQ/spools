@@ -71,7 +71,9 @@ There are two imports of the same adapter:
 | `@swirls/spools/auth/clerk`         | A Spool inside an app on TanStack Start. Clerk's middleware reads the session, and the app installs `@clerk/tanstack-react-start`  |
 
 Your front end signs people in with Clerk's components for its framework, and Clerk keeps the
-session cookie fresh in the browser.
+session cookie fresh in the browser. For an app on TanStack Start, the provider, the sign-in
+page and the route that lets people in are written out in
+[Signing in with Clerk](front-ends.md#signing-in-with-clerk).
 
 Both take a session only from your own front end. The backend adapter takes a session cookie
 only when Clerk issued it to the origin of `APP_URL`, or to the origins you name with

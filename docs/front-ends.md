@@ -174,11 +174,30 @@ const { record } = await deals.get(id) // record.stage is 'discovery' | 'proposa
 const { rows } = await deals.list({ q: 'renewal' })
 ```
 
-A select is one of its options, money is a decimal in text when read (`"12000.00"`) and may
-be written as a number, and a relation is the related record's id under `<field>Id` with the
-record beside it under `<field>`. A list brings back the fields it asked for, so a row's
-fields are all optional but its `id`. Rename a field in the config and the front end stops
-compiling where it used the old name. The file is generated: never edit it.
+What a field is read as, and what a write takes, by its type:
+
+| Field type                               | Read as                                                                                              | Written as                                               |
+| ---------------------------------------- | ---------------------------------------------------------------------------------------------------- | -------------------------------------------------------- |
+| text, long text, email, phone, url       | text under the field's key                                                                           | the same                                                 |
+| `number`                                 | a number                                                                                             | a number                                                 |
+| `currency`                               | a decimal in text: `"12000.00"`                                                                      | a number or that text                                    |
+| `boolean`                                | `true` or `false`                                                                                    | the same                                                 |
+| `date`                                   | `"YYYY-MM-DD"`                                                                                       | the same                                                 |
+| `datetime`, and `createdAt`, `updatedAt` | an ISO time in text                                                                                  | the same                                                 |
+| `select`                                 | one of its option values                                                                             | the same                                                 |
+| `user`                                   | the teammate's id, under the field's own key (`owner`)                                               | the same                                                 |
+| `relation`                               | the related record's id under `<field>Id`, and the record beside it under `<field>`                  | `<field>Id`                                              |
+| `relations`                              | the related records under `<field>`, their ids under `<field>Ids`, and how many under `<field>Count` | `<field>Ids`: a list that replaces, or `{ add, remove }` |
+
+An empty field is `null`. A teammate is not a record, which is why a `user` field has no
+`Id` after its key and a relation does. Money is text so that no cent is lost to a float:
+compare two amounts as numbers (`Number(a) === Number(b)`), or as the text the server sends,
+and never a number you hold with the text you read. A list brings back the fields it asked
+for, so a row's fields are all optional but its `id`. Rename a field in the config and the
+front end stops compiling where it used the old name. The file is generated: never edit it.
+
+Server code of your own reads the same shapes from `getRecord` and `listRecords`, except
+that a time is a `Date` there, since nothing has turned it into JSON.
 
 ## Who is asking
 
@@ -368,6 +387,101 @@ export const whoAmI = createServerFn({ method: 'GET' }).handler(
   staffHandler('whoAmI', ({ user }) => ({ email: user.email })),
 )
 ```
+
+### Signing in with Clerk
+
+The Spool's side is the adapter and the middleware. Clerk's kit for TanStack Start,
+`@clerk/tanstack-react-start`, draws the form and keeps the session, and the Spool reads the
+session that kit sets. Three pieces of your own join them.
+
+The adapter, from the import made for TanStack Start, and the middleware you already have in
+`src/start.ts`. `authMiddleware` runs Clerk's own middleware, so you add none of Clerk's:
+
+```ts
+// src/spool.server.ts
+import { clerk } from '@swirls/spools/auth/clerk'
+
+export default defineSpool({
+  // ...
+  auth: clerk(),
+})
+```
+
+Clerk's provider around the app, in the root route:
+
+```tsx
+// src/routes/__root.tsx
+import { ClerkProvider } from '@clerk/tanstack-react-start'
+
+function RootDocument({ children }: { children: React.ReactNode }) {
+  return (
+    <ClerkProvider>
+      <html lang="en">
+        <body>{children}</body>
+      </html>
+    </ClerkProvider>
+  )
+}
+```
+
+The sign-in page, at the address the server sends a signed-out browser to (`/sign-in`,
+unless `frontEnd.signIn` in `defineSpool` says another):
+
+```tsx
+// src/routes/sign-in.$.tsx
+import { SignIn } from '@clerk/tanstack-react-start'
+import { createFileRoute } from '@tanstack/react-router'
+
+export const Route = createFileRoute('/sign-in/$')({
+  component: () => <SignIn />,
+})
+```
+
+And the door: a layout route every page of the app sits under, which asks the Spool who is
+there. `session.get` is the one operation a signed-out caller may ask, and it has three
+answers:
+
+```tsx
+// src/routes/_app.tsx
+import { createFileRoute, Outlet, redirect } from '@tanstack/react-router'
+
+import { spool } from '../core'
+
+export const Route = createFileRoute('/_app')({
+  beforeLoad: async ({ location }) => {
+    const session = await spool.call('session.get', {})
+
+    // Nobody is signed in: to the sign-in page, and back here after.
+    if (!session.signedIn) {
+      throw redirect({ href: `/sign-in?redirect_url=${encodeURIComponent(location.href)}` })
+    }
+
+    // Signed in with Clerk, and not on the access list: a page that says so, not the form again.
+    if (!session.user) {
+      throw redirect({ to: '/no-access' })
+    }
+
+    return { session }
+  },
+  component: Outlet,
+})
+```
+
+| `signedIn` | `user`     | Who it is                                                            | What the door does             |
+| ---------- | ---------- | -------------------------------------------------------------------- | ------------------------------ |
+| `false`    | `null`     | Nobody                                                               | Sends them to `/sign-in`       |
+| `true`     | `null`     | Someone Clerk knows whose email is not on the [access list](auth.md) | Shows a page that says so      |
+| `true`     | a teammate | A teammate, with the config, their roles and what they may reach     | Lets them in, with the session |
+
+The door is for the look of the thing: it decides which page someone sees. What keeps
+records from someone is the API, which refuses every other operation with a 401 or a 403
+whatever the pages do. `brand.get` answers signed out too, with the business's name and
+which provider signs people in, for a sign-in page that shows either.
+
+Set `CLERK_PUBLISHABLE_KEY` and `CLERK_SECRET_KEY`, and on a production server `APP_URL` to
+the address people use the app at: Clerk's middleware takes a session only when it was issued
+to that origin ([Signing in](auth.md#clerk)). Signing out and the account button are Clerk's
+components too.
 
 ### The client, on the server and in the browser
 

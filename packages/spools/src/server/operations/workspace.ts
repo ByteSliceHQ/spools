@@ -2,7 +2,7 @@ import { Effect } from 'effect'
 import { z } from 'zod'
 
 import { LOGGABLE, loggableKinds } from '../../core/activity'
-import { cleanFilters, relationIds, SYSTEM_COLUMNS } from '../../core/filters'
+import { cleanFilters, droppedFilters, relationIds, SYSTEM_COLUMNS } from '../../core/filters'
 import { activeRuns, sequencesTick } from '../campaigns'
 import { hasFeature } from '../features'
 import * as records from '../records'
@@ -52,14 +52,31 @@ const sortInput = z.array(z.object({ field: z.string(), dir: z.enum(['asc', 'des
 const searchText = z.string().transform((q) => q.slice(0, 200))
 
 /**
- * A page of an object's records: through one of its views, or with the filters
- * and sort the request carries, which stand in for the view's own. With no
- * view and none given, every record, newest first.
+ * The view a request names, or none when it names none. A name that is no view
+ * of the object's (one deleted since, one only its maker sees, a typing
+ * mistake) is refused: read through no view instead, the page would hold
+ * records the view was made to leave out, and nothing would say so.
+ */
+const namedView = (all: readonly views.ResolvedView[], viewId: string | undefined) => {
+  if (viewId === undefined) {
+    return Effect.succeed(null)
+  }
+
+  const view = all.find((v) => v.id === viewId)
+  return view ? Effect.succeed(view) : Effect.fail(new NotFound({ what: 'View' }))
+}
+
+/**
+ * A page of an object's records: through the view the request names, or with
+ * the filters and sort it carries, which stand in for the view's own. A request
+ * that names no view is read through none: every record, newest first, unless
+ * it carries filters or a sort of its own. A view is never chosen for it, so a
+ * count taken without one is the object's whole count.
  */
 export const getList = staff('records.list', {
   kind: 'read',
   summary:
-    "A page of an object's records through one of its views, with the views, the total, any totals asked for and the titles its filters name.",
+    "A page of an object's records, through the view named by viewId or through none (every record) when it names none, with the views, the total, any totals asked for and the titles its filters name.",
   input: z.object({
     objectKey,
     viewId: z.string().optional(),
@@ -81,8 +98,7 @@ export const getList = staff('records.list', {
   run: ({ data, user }) =>
     Effect.gen(function* () {
       const all = yield* views.resolveViews(data.objectKey, user.id)
-      // An object with no views is listed whole.
-      const view = all.find((v) => v.id === data.viewId) ?? all[0] ?? null
+      const view = yield* namedView(all, data.viewId)
       const { page, pageSize } = data
       const { filters, sort } = views.activeSettings(data.objectKey, view ?? undefined, data)
       const query = { objectKey: data.objectKey, q: data.q, filters, viewerId: user.id }
@@ -136,6 +152,11 @@ export const getList = staff('records.list', {
         view,
         /** The filters and sort in force: the view's, or the ones the request carried. */
         active: { filters, sort },
+        // A filter is never refused, so one that did nothing is said here: which, and why.
+        dropped:
+          data.filters === undefined
+            ? []
+            : droppedFilters(spoolConfig().objects, data.objectKey, data.filters),
         rows,
         total,
         hasMore: page * pageSize < total,
@@ -219,7 +240,7 @@ export const deleteView = staff('views.delete', {
 export const exportCsv = staff('records.exportCsv', {
   kind: 'read',
   summary:
-    "An object's records through one of its views, with the search, filters and sort given, as CSV.",
+    "An object's records, through the view named by viewId or through none (every record) when it names none, with the search, filters and sort given, as CSV.",
   input: z.object({
     objectKey,
     viewId: z.string().optional(),
@@ -230,9 +251,15 @@ export const exportCsv = staff('records.exportCsv', {
   run: ({ data, user }) =>
     Effect.gen(function* () {
       const all = yield* views.resolveViews(data.objectKey, user.id)
-      const view = all.find((v) => v.id === data.viewId) ?? all[0]
+      const view = yield* namedView(all, data.viewId)
+
       // The filters and sort the request carries, else the view's.
-      const { filters, sort: sorted } = views.activeSettings(data.objectKey, view, data)
+      const { filters, sort: sorted } = views.activeSettings(
+        data.objectKey,
+        view ?? undefined,
+        data,
+      )
+
       return {
         csv: yield* workspace.exportCsv(data.objectKey, {
           q: data.q,
