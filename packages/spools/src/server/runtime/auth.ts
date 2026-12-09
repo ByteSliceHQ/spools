@@ -58,6 +58,10 @@ export type Session = {
    * it is checked against what the person holds. Undefined when it doesn't say.
    */
   readonly scope?: string | null | undefined
+  /** Verified email address when the auth adapter carries it on the session (for audit attribution). */
+  readonly email?: string | null | undefined
+  /** Display name when the auth adapter carries it on the session (for audit attribution). */
+  readonly name?: string | null | undefined
 }
 
 /** The auth provider's directory: its people, and tokens for the accounts they sign in with. */

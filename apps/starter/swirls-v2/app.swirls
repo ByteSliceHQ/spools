@@ -1,0 +1,26 @@
+// Swirls v2 App Blueprint for the starter Spool CRM.
+//
+// Declares how this Spool wires into Swirls v2:
+// - privateDatabase: true provisions an app-private Prisma Postgres DB unreachable
+//   by workflow `database` nodes (workflows always call /api/swirls/tools/*).
+// - access: staff provisions a Fabric SSO OIDC client automatically.
+// - workflows & agents attenuate the injected SWIRLS_APP_TOKEN macaroon.
+// - Reverse callbacks resolve via `context.apps.crm.url` and `context.apps.crm.token`
+//   across dev, staging, production, and PR previews.
+
+app crm {
+  label: "Spool CRM"
+  description: "Internal pipeline, accounts, marketing, and assistant"
+  path: "."
+  framework: tanstack_start
+  access: staff
+
+  privateDatabase: true
+
+  workflows: [new_contact, enrich_contact, site_profile]
+  agents: [spool_assistant]
+  secrets: [vendor_keys.OPENROUTER_API_KEY, vendor_keys.RESEND_API_KEY, vendor_keys.FIRECRAWL_API_KEY]
+
+  migrate: "bun run db:migrate"
+  healthPath: "/healthz"
+}

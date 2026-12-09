@@ -37,16 +37,33 @@ const startWorkflow = Effect.fn('actions.startWorkflow')(function* (name: string
     ? `Workflow "${name}" skipped (${res.reason})`
     : `Started workflow "${name}"`
 
+  const runUrl = res.skipped ? undefined : res.url
+
   yield* addActivity({
     objectKey: ctx.objectKey,
     recordId: ctx.record.id,
     kind: 'workflow',
     summary: res.skipped ? `skipped workflow ${name} (${res.reason})` : `started workflow ${name}`,
+    body: runUrl,
     // The engine's own name, as the Spool's adapter gives it.
     actor: spool().agents?.label ?? 'The agent engine',
   })
 
-  return { message } satisfies RunResult
+  if (res.skipped) {
+    return { message } satisfies RunResult
+  }
+
+  const result: RunResult = { message }
+
+  if (res.runId) {
+    result.runId = res.runId
+  }
+
+  if (runUrl) {
+    result.url = runUrl
+  }
+
+  return result
 })
 
 /**
