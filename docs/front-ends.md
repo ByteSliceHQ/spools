@@ -503,6 +503,30 @@ export const spool = startClient<SpoolObjects>()
 Either way it is the API that answers, with the checks it always makes: the access list,
 roles, record scopes and record rules.
 
+When a tab wakes up, the first request can race the sign-in SDK's cookie refresh.
+Use `beforeRequest` to wait for the SDK in the browser. For example, in an app
+that uses Clerk:
+
+```ts
+import { getToken } from '@clerk/tanstack-react-start'
+
+import { startClient, withBeforeRequest } from '@swirls/spools/start/client'
+
+async function beforeRequest() {
+  await getToken()
+}
+
+export const spool = startClient<SpoolObjects>({ beforeRequest })
+
+// For apps that also call TanStack server functions, pass this to createStart.
+export const serverFns = { fetch: withBeforeRequest(beforeRequest) }
+```
+
+The client waits for each check and sends the usual
+same-origin cookie. A rejected check stops the request. A signed-out result
+such as `null` still allows public operations like `session.get`. The server
+decides access. Server-side calls skip the hook and no request is replayed.
+
 ### Queries and mutations
 
 `createQueries` turns the client into options for [TanStack Query](https://tanstack.com/query):
