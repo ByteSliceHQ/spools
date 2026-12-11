@@ -59,7 +59,26 @@ const domain = (
 
 const email = (args.email ?? (domain ? '' : ask('Or a single allowed email address'))).toLowerCase()
 
+const previous = z.string().safeParse(config.app?.name).data ?? ''
+
 config.app = { ...config.app, name: name.replace(/\s+CRM$/i, '') }
+
+// The emails a new Spool starts with are written in the starter's name. Put this business's
+// name where they say it, so the first sequence sent isn't signed by someone else. Only on
+// the first run, which is the one that writes .env: after that the emails are the business's
+// own words, and a run that renames the Spool leaves them as they are.
+const firstRun = !(await Bun.file(`${root}.env`).exists())
+
+if (firstRun && previous && previous !== config.app.name && config.campaigns) {
+  for (const campaign of Object.values<{ steps?: { subject?: string; body?: string }[] }>(
+    config.campaigns,
+  )) {
+    for (const step of campaign.steps ?? []) {
+      step.subject = step.subject?.replaceAll(previous, config.app.name)
+      step.body = step.body?.replaceAll(previous, config.app.name)
+    }
+  }
+}
 
 // The question is about the first domain. Run again, the other domains and the
 // addresses already let in stay as they are: nobody is locked out by a second run.

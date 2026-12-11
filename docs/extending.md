@@ -480,7 +480,10 @@ const spools = headlessServer({
 ```
 
 A handler that no route adapter made would answer anyone, so `headlessServer` refuses to
-start with one and names its address.
+start with one and names its address. `bun run check` refuses it before that: the
+`spools/route-adapters` lint rule, which a new Spool's `.oxlintrc.json` turns on, reads the
+`routes` given to `headlessServer` and any object whose names are all HTTP methods. Handlers
+a function builds are past what lint can follow, and are caught when the server starts.
 
 `:sku` in the address is the handler's `params.sku`. The Spool's own addresses (`/api/v1`,
 `/api/auth`, `/api/files` and the rest, listed in

@@ -354,7 +354,7 @@
       }
     },
     {
-      "files": ["packages/spools/src/api/**"],
+      "files": ["packages/spools/src/api/**", "apps/starter/**", "examples/**"],
       "rules": {
         "spools/route-adapters": "error"
       }

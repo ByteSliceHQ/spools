@@ -11,8 +11,11 @@ import type { ESTree } from '@oxlint/plugins'
 const HANDLERS = '@swirls/spools/handlers'
 const SERVER_FUNCTION_HANDLERS = new Set(['staffHandler', 'publicHandler'])
 const ROUTE_ADAPTERS = new Set(['apiRoute', 'cronRoute', 'publicRoute', 'toolRoute'])
+const HEADLESS_SERVERS = new Set(['headlessServer'])
 
 const API = '@swirls/spools/api/'
+
+const METHODS = new Set(['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'])
 
 /** What a file's top level brings in and declares, by the name it has in the file. */
 type Scope = {
@@ -76,6 +79,65 @@ function calls(
 
   const imported = scope.imports.get(node.callee.name)
   return imported !== undefined && names.has(imported.name)
+}
+
+/** A property's name, written as an identifier or as a string. */
+function keyOf(property: Pick<ESTree.ObjectProperty, 'key' | 'computed'>): string | undefined {
+  if (property.key.type === 'Identifier' && !property.computed) {
+    return property.key.name
+  }
+
+  return property.key.type === 'Literal' ? String(property.key.value) : undefined
+}
+
+/** The value an object literal gives one of its own properties. */
+function valueOf(object: ESTree.Node | null | undefined, name: string): ESTree.Node | undefined {
+  if (object?.type !== 'ObjectExpression') {
+    return undefined
+  }
+
+  for (const property of object.properties) {
+    if (property.type === 'Property' && keyOf(property) === name) {
+      return property.value
+    }
+  }
+
+  return undefined
+}
+
+/**
+ * Whether an object literal is a route's handlers by its shape: every name in it is an
+ * HTTP method, and at least one of them is given something that could answer a request.
+ * A table of method names (`{ GET: 'read' }`) is not one.
+ */
+function namesOnlyMethods(node: ESTree.Node): boolean {
+  if (node.type !== 'ObjectExpression' || node.properties.length === 0) {
+    return false
+  }
+
+  let answers = false
+
+  for (const property of node.properties) {
+    if (property.type !== 'Property') {
+      return false
+    }
+
+    const name = keyOf(property)
+
+    if (name === undefined || !METHODS.has(name)) {
+      return false
+    }
+
+    const { type } = property.value
+
+    answers ||=
+      type === 'ArrowFunctionExpression' ||
+      type === 'FunctionExpression' ||
+      type === 'CallExpression' ||
+      type === 'Identifier'
+  }
+
+  return answers
 }
 
 /**
@@ -219,24 +281,31 @@ const routeAdapters = defineRule({
   },
   create(context) {
     let scope = NOTHING
+    // A `const` of handlers is reached by its own declaration and again where a route names it.
+    let told = new Set<ESTree.Node>()
 
     /** One method's handler: a route adapter's call, or a `const` in this file set to one. */
     function method(handler: ESTree.Node) {
       const made = handler.type === 'Identifier' ? scope.declared.get(handler.name) : handler
 
-      if (!calls(made, ROUTE_ADAPTERS, scope)) {
+      if (!calls(made, ROUTE_ADAPTERS, scope) && !told.has(handler)) {
+        told.add(handler)
         context.report({ node: handler, messageId: 'adapter' })
       }
     }
 
-    /** A whole set of handlers: written out here, the framework's own, or the two spread together. */
-    function check(handlers: ESTree.Node, depth = 0) {
+    /**
+     * A whole set of handlers: written out here, the framework's own, or the two spread together.
+     * `borrowed` lets in handlers imported from a module of the app's own, which is how a
+     * headless server's `routes` are written. That module is linted where it is.
+     */
+    function check(handlers: ESTree.Node, depth = 0, borrowed = false) {
       if (handlers.type === 'ObjectExpression') {
         for (const property of handlers.properties) {
           if (property.type === 'Property') {
             method(property.value)
           } else {
-            check(property.argument, depth + 1)
+            check(property.argument, depth + 1, borrowed)
           }
         }
 
@@ -247,11 +316,13 @@ const routeAdapters = defineRule({
         const here = scope.declared.get(handlers.name)
 
         if (here) {
-          check(here, depth + 1)
+          check(here, depth + 1, borrowed)
           return
         }
 
-        if (scope.imports.get(handlers.name)?.source.startsWith(API)) {
+        const from = scope.imports.get(handlers.name)?.source
+
+        if (from?.startsWith(API) || (borrowed && from !== undefined)) {
           return
         }
       }
@@ -266,23 +337,68 @@ const routeAdapters = defineRule({
         return
       }
 
-      context.report({ node: handlers, messageId: 'elsewhere' })
+      // A headless server looks at every handler itself when it starts, and refuses one no
+      // adapter made. What lint can't follow there (handlers a function builds) is left to it.
+      if (borrowed) {
+        return
+      }
+
+      if (!told.has(handlers)) {
+        told.add(handlers)
+        context.report({ node: handlers, messageId: 'elsewhere' })
+      }
     }
 
     return {
       Program(node) {
         scope = scopeOf(node)
+        told = new Set()
       },
       // The framework's: export const fileHandlers = { GET: ... }
+      // An app's, for a headless server's `routes`: export const stock = { GET: ... }
       VariableDeclarator(node) {
-        if (node.id.type === 'Identifier' && node.id.name.endsWith('Handlers') && node.init) {
+        if (node.id.type !== 'Identifier' || !node.init) {
+          return
+        }
+
+        if (node.id.name.endsWith('Handlers') || namesOnlyMethods(node.init)) {
           check(node.init)
         }
       },
-      // An app's route: createFileRoute(...)({ server: { handlers: { GET: ... } } })
+      // An app's route: createFileRoute(...)({ server: { handlers: { GET: ... } } }). Only
+      // under `server`: `handlers` in defineExtensions or a module are an action's, not a route's.
       Property(node) {
-        if (node.key.type === 'Identifier' && node.key.name === 'handlers') {
-          check(node.value)
+        if (keyOf(node) !== 'server') {
+          return
+        }
+
+        // Written out, or a `const` of this file: const server = { handlers }; ...({ server })
+        const server =
+          node.value.type === 'Identifier' ? scope.declared.get(node.value.name) : node.value
+
+        const handlers = valueOf(server, 'handlers')
+
+        if (handlers) {
+          check(handlers)
+        }
+      },
+      // A headless server's own endpoints: headlessServer({ routes: { '/api/stock': stock } })
+      CallExpression(node) {
+        if (!calls(node, HEADLESS_SERVERS, scope)) {
+          return
+        }
+
+        const given = valueOf(node.arguments[0], 'routes')
+        const routes = given?.type === 'Identifier' ? scope.declared.get(given.name) : given
+
+        if (routes?.type !== 'ObjectExpression') {
+          return
+        }
+
+        for (const route of routes.properties) {
+          if (route.type === 'Property') {
+            check(route.value, 0, true)
+          }
         }
       },
     }
