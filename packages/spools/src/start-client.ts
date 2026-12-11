@@ -4,6 +4,24 @@ import { getRequest } from '@tanstack/react-start/server'
 import { type AnyObjects, createClient, type Objects } from './client'
 import { httpApi } from './server/http'
 
+type BeforeRequest = () => void | Promise<void>
+type Send = (...args: Parameters<typeof fetch>) => Promise<Response>
+
+/**
+ * Wait for the browser's sign-in SDK before sending a request. A failed check
+ * stops the request. Never forward the result as a header or replay a write.
+ * Use the same hook for TanStack Start's serverFns.fetch and the typed client.
+ */
+export const withBeforeRequest =
+  (beforeRequest: BeforeRequest, send: Send = fetch): Send =>
+  async (input, init) => {
+    const signal = init?.signal ?? (input instanceof Request ? input.signal : undefined)
+    signal?.throwIfAborted()
+    await beforeRequest()
+    signal?.throwIfAborted()
+    return send(input, init)
+  }
+
 /**
  * The typed client (src/client.ts) for an app on TanStack Start that has a
  * Spool in it and its API mounted (src/api/http.ts). The same client works in
@@ -24,7 +42,9 @@ import { httpApi } from './server/http'
 // This file is loaded in the browser too, so the server's half is said in a way
 // the compiler takes out of the browser's copy, imports and all (as src/start.ts).
 const sender = createIsomorphicFn()
-  .client((_basePath: string) => (input: string, init: RequestInit) => fetch(input, init))
+  .client((_basePath: string, beforeRequest?: BeforeRequest) =>
+    beforeRequest ? withBeforeRequest(beforeRequest) : fetch,
+  )
   .server((basePath: string) => {
     const api = httpApi({ basePath })
 
@@ -57,6 +77,8 @@ const sender = createIsomorphicFn()
 export type StartClientOptions = {
   /** Where the API is mounted in this app. `/api/v1` unless it says. */
   readonly basePath?: string
+  /** Awaited before each browser request only. A rejection prevents the request. */
+  readonly beforeRequest?: BeforeRequest
   /** The record scope to work in, in a Spool that has them: a scope's key, or `*` for all of theirs. */
   readonly scope?: () => string | null
 }
@@ -67,7 +89,7 @@ export const startClient = <C extends Objects = AnyObjects>(options: StartClient
 
   return createClient<C>({
     baseUrl: basePath,
-    fetch: sender(basePath),
+    fetch: sender(basePath, options.beforeRequest),
     scope: options.scope ?? (() => null),
   })
 }
