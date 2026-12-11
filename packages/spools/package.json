@@ -80,7 +80,7 @@
     "db:push:relations": "bun tests/support/push-relations.ts"
   },
   "dependencies": {
-    "@swirls/sdk": "^2.2.0",
+    "@swirls/sdk": "^2.3.0",
     "zod": "^4.6.7"
   },
   "devDependencies": {

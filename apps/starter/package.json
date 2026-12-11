@@ -33,7 +33,7 @@
     "@effect/sql-pg": "4.1.5",
     "@effect/sql-pglite": "4.1.5",
     "@prisma/orm-postgres": "8.0.0-rc.23",
-    "@swirls/sdk": "^2.2.0",
+    "@swirls/sdk": "^2.3.0",
     "@swirls/spools": "workspace:*",
     "better-auth": "1.7.27",
     "effect": "4.1.5",
