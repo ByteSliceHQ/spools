@@ -1,6 +1,6 @@
 {
   "name": "@swirls/create-spools",
-  "version": "0.15.0",
+  "version": "0.16.0",
   "description": "Make a new Spool, the backend for business software your coding agents build on @swirls/spools",
   "homepage": "https://spools.codes",
   "bugs": {
