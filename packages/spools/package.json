@@ -1,6 +1,6 @@
 {
   "name": "@swirls/spools",
-  "version": "0.15.0",
+  "version": "0.16.0",
   "description": "Open source backend for custom business software your coding agents build on: data, access rules, search, email, files and a typed API, with no interface of its own",
   "keywords": [
     "agents",

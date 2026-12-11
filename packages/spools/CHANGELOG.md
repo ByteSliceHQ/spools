@@ -1,5 +1,11 @@
 # @swirls/spools
 
+## 0.16.0
+
+### Minor Changes
+
+- 9ae6ca3: Add an optional `beforeRequest` hook to `startClient` for browser requests. Use `withBeforeRequest` from `@swirls/spools/start/client` to apply the same check to TanStack Start's `serverFns.fetch`. Server rendering continues to use the incoming request's session.
+
 ## 0.15.0
 
 ### Minor Changes
