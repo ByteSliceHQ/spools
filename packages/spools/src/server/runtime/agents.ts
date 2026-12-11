@@ -17,7 +17,9 @@ import type { AgentsError } from './errors'
  */
 
 /** A workflow that was started, or why it wasn't. */
-export type Run = { skipped: true; reason: string } | { skipped: false; executionId: string }
+export type Run =
+  | { skipped: true; reason: string }
+  | { skipped: false; executionId: string; runId?: string; url?: string }
 
 /** The assistant's conversations, as a front end's chat needs them. The engine keeps them: the Spool has no table for chats. */
 export type AssistantChat = {
@@ -34,6 +36,8 @@ export type AssistantChat = {
   ): Promise<Response>
   /** Rejoins a reply still being written. */
   forwardResumeStream(sessionId: string): Promise<Response>
+  /** Rename a conversation. False when the conversation was not found. */
+  renameSession?(sessionId: string, title: string): Promise<boolean>
   /** Delete a conversation and its messages. False when there was nothing to delete. */
   deleteSession(sessionId: string): Promise<boolean>
   /** Whether a reply can be asked for again (the AI SDK's `regenerate()`). The page offers it only where this is true. */

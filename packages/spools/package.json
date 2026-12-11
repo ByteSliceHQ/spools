@@ -64,6 +64,7 @@
     "./vault/*": "./src/adapters/vault/*/server.ts",
     "./agents/*": "./src/adapters/agents/*/server.ts",
     "./rate-limits/*": "./src/adapters/rate-limits/*/server.ts",
+    "./platform/*": "./src/platform/*.ts",
     "./package.json": "./package.json"
   },
   "publishConfig": {

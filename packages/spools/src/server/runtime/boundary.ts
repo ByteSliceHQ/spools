@@ -269,12 +269,15 @@ export const signedInUser = Effect.gen(function* () {
   return yield* (yield* Users).staffUser(request.session.userId)
 })
 
-/** Whether a request is from the scheduler: `CRON_SECRET` set (16+ characters) and sent as a bearer token. */
+/** Whether a request is from the scheduler: `SWIRLS_CRON_SECRET` or `CRON_SECRET` set (16+ characters) and sent as a bearer token. */
 export const cronAuthorized = (headers: Headers) =>
-  Effect.map(Effect.orDie(cronSecret), (secret) => {
-    const expected = reveal(secret)
-    return !!expected && expected.length >= 16 && bearerMatches(headers, expected)
-  })
+  Effect.map(
+    Effect.all([Effect.orDie(cronSecret), config.variable('SWIRLS_CRON_SECRET')]),
+    ([secret, swirlsSecret]) => {
+      const expected = swirlsSecret ?? reveal(secret)
+      return !!expected && expected.length >= 16 && bearerMatches(headers, expected)
+    },
+  )
 
 /**
  * An API route for signed-in staff (/api/files/*, ...). The program gets the
@@ -546,11 +549,18 @@ export const idempotent = <E, R>(
     )
   })
 
-/** Whether a request is from Swirls: `SWIRLS_APP_TOKEN` set (32+ characters) and sent as a bearer token. */
+/** Whether a request is from Swirls: `SWIRLS_APP_CALLBACK_SECRET` (v2) or `SWIRLS_APP_TOKEN` (v1) set (32+ characters) and sent as a bearer token. */
 export const toolAuthorized = (headers: Headers) =>
-  Effect.map(config.variable('SWIRLS_APP_TOKEN'), (expected) => {
-    return !!expected && expected.length >= 32 && bearerMatches(headers, expected)
-  })
+  Effect.map(
+    Effect.all([
+      config.variable('SWIRLS_APP_CALLBACK_SECRET'),
+      config.variable('SWIRLS_APP_TOKEN'),
+    ]),
+    ([callbackSecret, appToken]) => {
+      const expected = callbackSecret ?? appToken
+      return !!expected && expected.length >= 32 && bearerMatches(headers, expected)
+    },
+  )
 
 /**
  * A grant as it stands when it is used, or null when it no longer does. A grant
