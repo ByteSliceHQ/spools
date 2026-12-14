@@ -174,8 +174,13 @@ describe('spools init', () => {
     expect(after.access.allowedDomains[0]).toBe('birch.test')
     expect(after.access.allowedDomains).not.toContain(before.access.allowedDomains[0])
     expect(after.access.allowedEmails).toEqual(before.access.allowedEmails)
-    // Nothing else in the config changes.
+    // The objects are as they were.
     expect(after.objects).toEqual(before.objects)
+
+    // The emails a new Spool starts with say this business's name, not the starter's.
+    const written = await readFile(join(folder, 'spool.config.json'), 'utf8')
+    expect(written).not.toContain(before.app.name)
+    expect(written).toContain('Thanks for your interest in Birch & Co.')
 
     const env = await readEnv(folder)
     const example = await readEnv(folder, '.env.example')
@@ -195,6 +200,19 @@ describe('spools init', () => {
     const toml = await readFile(join(folder, 'supabase/config.toml'), 'utf8')
     expect(toml).toContain('project_id = "birch-co-spool"')
     expect(result.stdout).toContain('✓ spool.config.json: "Birch & Co", access for birch.test')
+  })
+
+  test("a later run that renames the Spool leaves its emails as they are: they're the business's own by then", async () => {
+    const folder = await initFolder()
+    await spools(folder, ['init', '--name', 'Birch & Co', '--domain', 'birch.test', '--yes'])
+
+    const again = await spools(folder, ['init', '--name', 'Alder Ltd', '--yes'])
+    expect(again.stderr).toBe('')
+    expect(again.exitCode).toBe(0)
+
+    const written = await readFile(join(folder, 'spool.config.json'), 'utf8')
+    expect((await readConfig(folder)).app.name).toBe('Alder Ltd')
+    expect(written).toContain('Thanks for your interest in Birch & Co.')
   })
 
   test('a name ending in "CRM" loses it, and a domain typed as @Acme.Test is tidied', async () => {

@@ -80,6 +80,10 @@ const probes: Record<string, string> = {
     import { createFileRoute } from '@tanstack/react-router'
     const open = { GET: async () => new Response('ok') }
     export const Route = createFileRoute('/api/sly')({ server: { handlers: open } })`,
+  'packages/spools/src/api/routes/kept.ts': `
+    import { createFileRoute } from '@tanstack/react-router'
+    const server = { handlers: { GET: async () => new Response('ok') } }
+    export const Route = createFileRoute('/api/kept')({ server })`,
   'packages/spools/src/api/routes/borrowed.ts': `
     import { createFileRoute } from '@tanstack/react-router'
     import { openHandlers } from '../../app/open'
@@ -113,6 +117,42 @@ const probes: Record<string, string> = {
     import { createFileRoute } from '@tanstack/react-router'
     import { unsubscribeHandlers } from '@swirls/spools/api/unsubscribe'
     export const Route = createFileRoute('/fine')({ server: { handlers: unsubscribeHandlers } })`,
+  // A headless server's own endpoints (`routes`): handlers no route adapter made, written in a
+  // module of the app's own, written out where they are mounted, and kept in a const there.
+  'apps/starter/src/app/bare.ts': `
+    import { listRecords } from '@swirls/spools/extensions'
+    export const bare = { GET: async () => Response.json(await listRecords({ objectKey: 'deals' })) }`,
+  'apps/starter/src/bare-server.ts': `
+    import { headlessServer } from '@swirls/spools/headless'
+    import { bare } from './app/bare'
+    const local = { POST: async () => new Response('ok') }
+    export const spools = headlessServer({
+      routes: {
+        '/api/bare': bare,
+        '/api/local': local,
+        '/api/inline': { GET: async () => new Response('ok') },
+      },
+    })`,
+  // The ways a headless server's endpoints are meant to be written, beside things that only
+  // look like handlers: an action's handlers and a table of method names.
+  'apps/starter/src/app/door.ts': `
+    import { defineExtensions } from '@swirls/spools/extensions'
+    import { apiRoute, publicRoute as open } from '@swirls/spools/handlers'
+    export const stock = { GET: apiRoute('stock', () => program), POST: open('hook', () => program) }
+    export const METHOD_LABELS = { GET: 'read', POST: 'write' }
+    export default defineExtensions({ handlers: { async logTouch() { return { message: 'ok' } } } })`,
+  'apps/starter/src/door-server.ts': `
+    import { headlessServer } from '@swirls/spools/headless'
+    import { cronRoute } from '@swirls/spools/handlers'
+    import { stock } from './app/door'
+    const made = (name) => ({ GET: cronRoute(name, () => program) })
+    const routes = {
+      '/api/stock/:sku': stock,
+      '/api/nightly': { POST: cronRoute('nightly', () => program) },
+      '/api/both': { ...stock, DELETE: cronRoute('sweep', () => program) },
+      '/api/made': made('made'),
+    }
+    export const spools = headlessServer({ routes })`,
   // An app's hook importing a framework module (Effects) instead of the promise API.
   'apps/starter/src/app/new-hook.ts': `
     import { listRecords } from '@swirls/spools/extensions'
@@ -237,9 +277,15 @@ describe('server code written the old way fails the lint', () => {
 
   test("route handlers that can't be shown to check who is calling", () => {
     saysAll('packages/spools/src/api/routes/sly.ts', 'route adapters')
+    saysAll('packages/spools/src/api/routes/kept.ts', 'route adapters')
     saysAll('packages/spools/src/api/routes/borrowed.ts', "in the route's own file")
     saysAll('packages/spools/src/api/routes/made.ts', "in the route's own file")
     saysAll('packages/spools/src/api/routes/export.csv.ts', 'route adapters')
+  })
+
+  test("a headless server's endpoint without an adapter, wherever it is written", () => {
+    saysAll('apps/starter/src/app/bare.ts', 'route adapters')
+    saysAll('apps/starter/src/bare-server.ts', 'route adapters', 'route adapters')
   })
 
   test("an app's code importing a framework module instead of the promise API", () => {
@@ -268,6 +314,11 @@ describe('what passes', () => {
     saysAll('packages/spools/src/api/routes/fine.ts')
     saysAll('packages/spools/src/api/routes/fine.tsx')
     saysAll('packages/spools/src/api/routes/fine-api.ts')
+  })
+
+  test("a headless server's endpoints behind adapters, an action's handlers and a table of method names", () => {
+    saysAll('apps/starter/src/app/door.ts')
+    saysAll('apps/starter/src/door-server.ts')
   })
 
   test('a .handler(...) that is not a server function', () => {

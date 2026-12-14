@@ -9,7 +9,8 @@
     "correctness": "error"
   },
   "rules": {
-    "spools/server-function-handlers": "error"
+    "spools/server-function-handlers": "error",
+    "spools/route-adapters": "error"
   },
   "ignorePatterns": ["dist/**", "migrations/**", "prisma/schema.d.ts", "src/spool.types.ts"],
   "overrides": [

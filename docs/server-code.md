@@ -277,7 +277,8 @@ leaves out. The rules of the framework's own are in `packages/spools/src/oxlint`
 
 - a server function handler that isn't `staffHandler(...)` or `publicHandler(...)`
   (`spools/server-function-handlers`);
-- an API handler exported from `src/api` that isn't a route adapter
+- an API handler exported from `src/api` that isn't a route adapter, and in an app a
+  handler in a headless server's `routes` or a route file's `server.handlers` that isn't one
   (`spools/route-adapters`);
 - `throw` or an exported `async function` in `packages/spools/src/server/**`
   (`spools/effect-modules`);

@@ -16,6 +16,9 @@ own. A front end of any design, on any framework, talks to it over HTTP. The fra
 - **What a role may reach goes in the config too**: `access: { deny, readOnly }` on a role,
   `access.default` for someone with no role, `assistant.deny` for the assistant. The server
   enforces it for every caller of the API, so a front end never decides who may see what.
+  Roles are given to people with the `roles.assign` operation, by the people `access.admins`
+  names (`"admins": ["pat@example.com"]`). Everyone else is refused, so name one before you
+  try a role out.
 - **Never hand-edit** `prisma/schema.*`, `spool.config.schema.json` or `src/spool.types.ts`:
   they're generated.
 - **The API is every operation by name**: `POST /api/v1/<name>` with its input as JSON
@@ -44,7 +47,10 @@ own. A front end of any design, on any framework, talks to it over HTTP. The fra
   (`campaigns`, `marketing`) and run `bun run gen`. A module of the business's own goes in the
   same list.
 - **An endpoint of your own** is added under `routes` in `src/server.ts`, behind a handler from `@swirls/spools/handlers` (`apiRoute`, `cronRoute`,
-  `publicRoute`), which checks who is asking before your code runs.
+  `publicRoute`), which checks who is asking before your code runs. `bun run check` refuses
+  a handler none of them made, and so does the server when it starts. Behind `publicRoute`
+  nobody is signed in, so nothing is kept from your code: what it reads and answers is yours
+  to check (docs: Extending, "Building your own door").
 - **Reach for config first**, then a hook or handler, then an endpoint, then an adapter.
   Never edit anything in `node_modules`, and never query the database directly.
 - **Swirls never touches the database.** Workflows and the assistant in `swirls/` call the
