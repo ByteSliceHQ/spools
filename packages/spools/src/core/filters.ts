@@ -910,6 +910,35 @@ export function cleanFilters(objects: Objects, objectKey: string, raw: unknown):
   return out
 }
 
+/** A cleaned interactive filter may retain a removed choice. A strict exclusion
+ * with a misspelled option could include every record, so refuse those too. */
+export function validStrictValues(
+  objects: Objects,
+  objectKey: string,
+  condition: Condition,
+): boolean {
+  const target = resolveTarget(objects, objectKey, condition.field)
+
+  if (!target) {
+    return false
+  }
+
+  if (target.kind === 'back') {
+    return (condition.where ?? []).every((inner) =>
+      validStrictValues(objects, target.objectKey, inner),
+    )
+  }
+
+  const field = target.field
+  const values = Array.isArray(condition.value) ? condition.value : []
+
+  if (field.type === 'select') {
+    return values.every((value) => field.options.some((option) => option.value === value))
+  }
+
+  return values.every((value) => isNumber(value) || value.trim() !== '')
+}
+
 /** A condition that was sent and is not applied, with why. */
 export type DroppedFilter = { field: string; op: string; reason: string }
 

@@ -187,6 +187,17 @@ exampleTest('a list that names no view is read through none', async () => {
     expect((await list({ strict: true, filters: [[item]] })).status).toBe(400)
   }
 
+  for (const input of [
+    { filter: [[{ field: 'name', op: 'is', value: 'Ada' }]] },
+    { filters: [[{ field: 'status', op: 'notIn', value: ['removed'] }]] },
+    { filters: [[{ field: 'status', op: 'notIn', value: [''] }]] },
+    { filters: [[{ field: 'name', op: 'is', value: 'Ada', wher: [] }]] },
+  ]) {
+    expect(
+      (await post('records.list', json({ objectKey: 'contacts', strict: true, ...input }))).status,
+    ).toBe(400)
+  }
+
   const valid = { field: 'name', op: 'contains', value: 'Kept' }
   expect((await (await list({ strict: true, filters: [[valid]] })).json()).data.total).toBe(1)
   const filtered = (await (await list({ filters: sent })).json()).data
