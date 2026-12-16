@@ -33,6 +33,9 @@ const Attempts = moduleTable('durable', {
     actor: table.text(),
     operation: table.optional(table.text()),
     key: table.optional(table.text()),
+    // Retained until delivery is known. A different request id cannot start
+    // overlapping work for the same source while this one is unresolved.
+    exclusive: table.optional(table.text()),
     state: table.text(),
     expires: table.optional(table.timestamp()),
     reference: table.optional(table.text()),
@@ -41,7 +44,10 @@ const Attempts = moduleTable('durable', {
     refundFailure: table.boolean(),
     refundUnknown: table.boolean(),
   },
-  unique: [['actor', 'operation', 'key']],
+  unique: [
+    ['actor', 'operation', 'key'],
+    ['actor', 'operation', 'exclusive'],
+  ],
   indexes: [
     ['bucketId', 'charged'],
     ['state', 'expires'],
@@ -155,7 +161,7 @@ const errorFor = (correlationId: string, reason: OperationError['reason']) =>
 const claim = Effect.fn('durable.claim')(function* (
   actor: string,
   quota?: Quota,
-  work?: Identity & { timeoutMs: number },
+  work?: Identity & { timeoutMs: number; exclusive?: string },
 ) {
   yield* writable
   const db = yield* Store
@@ -165,6 +171,7 @@ const claim = Effect.fn('durable.claim')(function* (
     (!valid(actor) ||
       !valid(work.operation) ||
       !valid(work.key) ||
+      (work.exclusive !== undefined && !valid(work.exclusive)) ||
       !isCount(work.timeoutMs) ||
       work.timeoutMs > 86_400_000)
   ) {
@@ -201,6 +208,7 @@ const claim = Effect.fn('durable.claim')(function* (
           actor,
           operation: work?.operation ?? null,
           key: work?.key ?? null,
+          exclusive: work?.exclusive ?? null,
           state: work ? 'running' : 'reserved',
           expires: work ? new Date(now + work.timeoutMs + 60_000) : null,
           bucketId: bucket?.id ?? null,
@@ -214,7 +222,13 @@ const claim = Effect.fn('durable.claim')(function* (
       Effect.catchTag('DatabaseError', (failure) =>
         Effect.gen(function* () {
           if (work) {
-            const winner = yield* db.first(Attempts, { where: identityOf(work) })
+            const winner =
+              (yield* db.first(Attempts, { where: identityOf(work) })) ??
+              (work.exclusive
+                ? yield* db.first(Attempts, {
+                    where: { actor, operation: work.operation, exclusive: work.exclusive },
+                  })
+                : null)
 
             if (winner) {
               return yield* errorFor(winner.id, 'duplicate')
@@ -281,6 +295,7 @@ const finish = Effect.fn('durable.finish')(function* (
     { where },
     {
       state: outcome.state,
+      exclusive: outcome.state === 'uncertain' ? row.exclusive : null,
       reference: outcome.state === 'succeeded' ? (outcome.reference ?? null) : null,
       charged: row.charged && !refund,
     },
@@ -339,6 +354,7 @@ export const reconcile = Effect.fn('durable.reconcile')(function* (
 
 type Work<A, E, R> = Identity & {
   timeoutMs: number
+  exclusive?: string
   quota?: Quota
   /** Only explicit evidence of non-delivery makes a failure definitive. */
   rejected?: (error: E) => boolean

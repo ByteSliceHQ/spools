@@ -158,3 +158,25 @@ test('a full window leaves the operation unclaimed and subject windows independe
   expect(await run(operations.run(job))).toBe(1)
   expect((await failure(operations.status({ ...job, key: '' })))._tag).toBe('Invalid')
 })
+
+test('distinct request keys cannot overlap an unresolved operation for the same source', async () => {
+  const first = { ...work, exclusive: 'document-one', key: 'tab-one' }
+  const second = { ...first, key: 'tab-two', execute: () => Effect.succeed({ value: 'saved' }) }
+
+  const outcome = await failure(
+    operations.run({
+      ...first,
+      execute: () =>
+        operations.run(second).pipe(
+          Effect.flip,
+          Effect.flatMap((error) => Effect.fail(error._tag)),
+        ),
+    }),
+  )
+
+  expect(outcome).toMatchObject({ reason: 'uncertain' })
+  expect(await run(operations.status(second))).toBeNull()
+  expect(await failure(operations.run(second))).toMatchObject({ reason: 'duplicate' })
+  await run(operations.reconcile(first, { state: 'failed' }))
+  expect(await run(operations.run(second))).toBe('saved')
+})
