@@ -12,7 +12,7 @@ import { mustEdit } from './object-access'
 import { auditTrail, clashOr, readonlyRefusal } from './record-rules'
 import type { SpoolRecord, SpoolValue, RecordInput } from './records'
 import * as records from './records'
-import { type DatabaseError, fromHook, Invalid } from './runtime/errors'
+import { Conflict, type DatabaseError, fromHook, Invalid } from './runtime/errors'
 import { mustBeScope, mustWrite } from './scopes'
 import { spoolConfig, getObject, objectTable, spool } from './spool'
 import { startsWith } from './store/query'
@@ -368,11 +368,69 @@ export const importRecords = Effect.fn('service.importRecords')(function* (
 })
 
 /** Runs the checks and the `before` hook of a change. Null when there is no such record. */
+export type Expected = Readonly<Record<string, string | number | boolean | null | Date>>
+const instant = z.iso.datetime({ offset: true })
+
+const comparable = (value: SpoolValue, kind: string) => {
+  if (kind === 'timestamp') {
+    if (value instanceof Date) {
+      return value.getTime()
+    }
+
+    const parsed = instant.safeParse(value)
+
+    if (parsed.success) {
+      return Date.parse(parsed.data)
+    }
+  }
+
+  if (kind === 'decimal' && Is.isString(value) && /^-?\d+(\.\d{1,2})?$/.test(value)) {
+    return Number(value)
+  }
+
+  return value
+}
+
+const checkExpected = Effect.fn('service.checkExpected')(function* (
+  objectKey: string,
+  record: SpoolRecord,
+  expected: Expected,
+) {
+  const columns = objectTable(objectKey).columns
+
+  if (!expected || Array.isArray(expected) || !Object.keys(expected).length) {
+    return yield* new Invalid({ message: 'Supply at least one expected field.' })
+  }
+
+  for (const [key, value] of Object.entries(expected)) {
+    const column = Object.hasOwn(columns, key) ? columns[key] : undefined
+
+    if (
+      !column ||
+      value === undefined ||
+      (value !== null && Is.isObject(value) && !(value instanceof Date))
+    ) {
+      return yield* new Invalid({ message: 'Expected a stored scalar field and value for ' + key })
+    }
+
+    if (comparable(record[key], column.kind) !== comparable(value, column.kind)) {
+      return yield* new Conflict({
+        objectKey,
+        rule: 'expected',
+        message: 'This record changed. Refresh and check your edits.',
+      })
+    }
+  }
+
+  return undefined
+})
+
 const readyUpdate = Effect.fn('service.readyUpdate')(function* (
   objectKey: string,
   id: string,
   values: RecordInput,
   actor: Actor,
+  expected?: Expected,
 ) {
   const before = yield* records.getRecord(objectKey, id)
 
@@ -420,6 +478,10 @@ const readyUpdate = Effect.fn('service.readyUpdate')(function* (
 
       const previous = yield* records.getRecord(objectKey, id)
 
+      if (previous && expected !== undefined) {
+        yield* checkExpected(objectKey, previous, expected)
+      }
+
       // A person's change to an audited field adds a line to its trail (src/core/rules.ts), in the
       // same write. Checked values only: values that don't check are refused by the change itself.
       const checked = previous
@@ -437,7 +499,9 @@ const readyUpdate = Effect.fn('service.readyUpdate')(function* (
             )
           : {}
 
-      const made = previous && (yield* records.changeRecord(objectKey, id, { ...next, ...trail }))
+      const made =
+        previous &&
+        (yield* records.changeRecord(objectKey, id, { ...next, ...trail }, previous.updatedAt))
 
       if (!previous || !made) {
         return null
@@ -473,8 +537,9 @@ export const updateRecord = Effect.fn('service.updateRecord')(function* (
   id: string,
   values: RecordInput,
   actor: Actor,
+  expected?: Expected,
 ) {
-  const ready = yield* readyUpdate(objectKey, id, values, actor)
+  const ready = yield* readyUpdate(objectKey, id, values, actor, expected)
 
   if (!ready) {
     return null
@@ -628,7 +693,12 @@ export const upsertRecord = Effect.fn('service.upsertRecord')(function* (
 export type Write =
   /** A new record. `as` names it, so a later write can point at it: `{ jobId: { ref: 'job' } }`. */
   | { readonly create: string; readonly values: RecordInput; readonly as?: string }
-  | { readonly update: string; readonly id: string; readonly values: RecordInput }
+  | {
+      readonly update: string
+      readonly expected?: Expected
+      readonly id: string
+      readonly values: RecordInput
+    }
   /** The record that holds these values of `by` (a `unique` rule's fields), changed or made. */
   | {
       readonly upsert: string
@@ -824,9 +894,13 @@ export const writeTogether = Effect.fn('service.writeTogether')(function* (
     const id = 'update' in write ? write.id : found?.id
 
     if (id !== undefined) {
-      const ready = yield* readyUpdate(objectKey, id, values, actor).pipe(
-        Effect.catchTag('Invalid', said(i, objectKey)),
-      )
+      const ready = yield* readyUpdate(
+        objectKey,
+        id,
+        values,
+        actor,
+        'update' in write ? write.expected : undefined,
+      ).pipe(Effect.catchTag('Invalid', said(i, objectKey)))
 
       if (!ready) {
         return yield* gone(i, objectKey)

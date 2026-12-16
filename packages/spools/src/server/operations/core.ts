@@ -266,11 +266,22 @@ export const updateRecord = staff('records.update', {
   kind: 'write',
   summary:
     'Changes the fields given of a record: runs hooks, writes the timeline and fires automations.',
-  input: recordRef.extend({ values: z.record(z.string(), z.unknown()) }),
+  input: recordRef.extend({
+    values: z.record(z.string(), z.unknown()),
+    expected: z
+      .record(z.string(), z.union([z.string(), z.number(), z.boolean(), z.null()]))
+      .optional(),
+  }),
   answer: answers.made,
   run: ({ data, user }) =>
     Effect.gen(function* () {
-      const record = yield* service.updateRecord(data.objectKey, data.id, data.values, user)
+      const record = yield* service.updateRecord(
+        data.objectKey,
+        data.id,
+        data.values,
+        user,
+        data.expected,
+      )
 
       if (!record) {
         return yield* new NotFound({ what: 'Record' })

@@ -69,6 +69,15 @@ export type LinksChange = { add?: string[]; remove?: string[] }
  */
 export type Objects = Record<string, { record: RecordBase; values: Values }>
 
+type ListInput = Omit<InputOf<'records.list'>, 'objectKey'>
+type ListFor<O> =
+  | (ListInput & { strict?: false })
+  | (Omit<ListInput, 'filters'> & {
+      strict: true
+      filters?: (NonNullable<ListInput['filters']>[number][number] &
+        (O extends { condition: infer F } ? F : unknown))[][]
+    })
+
 /** Any Spool's objects, for a client not told which: records are loosely typed. */
 export type AnyObjects = Record<string, { record: RecordBase & Values; values: Values }>
 
@@ -210,7 +219,7 @@ export const createClient = <C extends Objects = AnyObjects>(options: ClientOpti
       return answer
     },
     /** A page of records: searched, filtered and sorted as `query` says. */
-    list: async (query: Omit<InputOf<'records.list'>, 'objectKey'> = {}, more?: CallOptions) => {
+    list: async (query: ListFor<C[K]> = {}, more?: CallOptions) => {
       const answer: ListAnswer<C[K]['record']> = await call(
         'records.list',
         { ...query, objectKey },
@@ -221,8 +230,13 @@ export const createClient = <C extends Objects = AnyObjects>(options: ClientOpti
     },
     create: (values: C[K]['values'], more?: CallOptions) =>
       call('records.create', { objectKey, values }, more),
-    update: (id: string, values: Partial<C[K]['values']>, more?: CallOptions) =>
-      call('records.update', { objectKey, id, values }, more),
+    update: (
+      id: string,
+      values: Partial<C[K]['values']>,
+      more?: CallOptions & {
+        expected?: Partial<C[K]['record']> & InputOf<'records.update'>['expected']
+      },
+    ) => call('records.update', { objectKey, id, values, expected: more?.expected }, more),
     delete: (id: string, more?: CallOptions) => call('records.delete', { objectKey, id }, more),
   })
 

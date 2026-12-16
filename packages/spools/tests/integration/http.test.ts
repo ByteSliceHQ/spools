@@ -155,8 +155,11 @@ exampleTest('a list that names no view is read through none', async () => {
 
   const viewId = (await made.json()).data.id
 
-  const list = async (input: { viewId?: string; filters?: { field: string; op: string }[][] }) =>
-    await post('records.list', json({ objectKey: 'companies', q: `view${tag}`, ...input }))
+  const list = async (input: {
+    strict?: boolean
+    viewId?: string
+    filters?: { field: string; op: string }[][]
+  }) => await post('records.list', json({ objectKey: 'companies', q: `view${tag}`, ...input }))
 
   // No view is chosen for it, whatever views the object has: every record that matches.
   const whole = (await (await list({})).json()).data
@@ -175,6 +178,17 @@ exampleTest('a list that names no view is read through none', async () => {
     ],
   ]
 
+  for (const item of [
+    { field: 'id', op: 'is', value: 'test' },
+    { field: 'name', op: 'gt', value: 3 },
+    { field: 'name', op: 'is', value: 'x'.repeat(501) },
+    { field: 'name', op: 'is' },
+  ]) {
+    expect((await list({ strict: true, filters: [[item]] })).status).toBe(400)
+  }
+
+  const valid = { field: 'name', op: 'contains', value: 'Kept' }
+  expect((await (await list({ strict: true, filters: [[valid]] })).json()).data.total).toBe(1)
   const filtered = (await (await list({ filters: sent })).json()).data
   expect(filtered.total).toBe(1)
 

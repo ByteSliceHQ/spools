@@ -1,4 +1,4 @@
-import { Effect, Predicate as Is } from 'effect'
+import { Clock, Effect, Predicate as Is } from 'effect'
 import { z } from 'zod'
 
 import type { SpoolObject } from '../core/config-schema'
@@ -1078,15 +1078,17 @@ export const changeRecord = Effect.fn('records.changeRecord')(function* (
   objectKey: string,
   id: string,
   data: RecordInput,
+  heldTimestamp?: Date,
 ) {
   yield* mustEdit(objectKey)
-  return yield* changeChecked(objectKey, id, data)
+  return yield* changeChecked(objectKey, id, data, heldTimestamp)
 })
 
 const changeChecked = Effect.fn('records.changeChecked')(function* (
   objectKey: string,
   id: string,
   data: RecordInput,
+  heldTimestamp?: Date,
 ) {
   const obj = getObject(objectKey)
   const table = objectTable(objectKey)
@@ -1145,8 +1147,18 @@ const changeChecked = Effect.fn('records.changeChecked')(function* (
     )
 
     // A change to its links is a change to the record: `updatedAt` moves either way.
+    // Two writes under the service lock can share a millisecond, even across hosts.
+    const changes = heldTimestamp
+      ? {
+          ...input,
+          updatedAt: new Date(
+            Math.max(heldTimestamp.getTime() + 1, yield* Clock.currentTimeMillis),
+          ),
+        }
+      : input
+
     const updated = yield* store
-      .update(table, { where: { id } }, input)
+      .update(table, { where: { id } }, changes)
       .pipe(Effect.catchTag('DatabaseError', clashOr(objectKey, now, id)))
 
     if (updated === 0) {

@@ -1,3 +1,5 @@
+import { isDeepStrictEqual } from 'node:util'
+
 import { Effect } from 'effect'
 import { z } from 'zod'
 
@@ -7,7 +9,7 @@ import { activeRuns, sequencesTick } from '../campaigns'
 import { hasFeature } from '../features'
 import * as records from '../records'
 import * as config from '../runtime/config'
-import { NotFound } from '../runtime/errors'
+import { Invalid, NotFound } from '../runtime/errors'
 import * as service from '../service'
 import { spoolConfig, getObject } from '../spool'
 import { Users } from '../users'
@@ -85,6 +87,7 @@ export const getList = staff('records.list', {
     page: z.number().int().positive().max(10_000).catch(1).default(1),
     /** How many records a page holds: 50 unless it says, 500 at most (a board's worth). */
     pageSize: z.number().int().positive().max(500).catch(50).default(50),
+    strict: z.boolean().optional(),
     filters: filtersInput.optional(),
     sort: sortInput.optional(),
     /** The fields each record comes back with. Without it, all of them. */
@@ -106,6 +109,49 @@ export const getList = staff('records.list', {
 
       const isColumn = (k: string) =>
         Object.hasOwn(obj.fields, k) || Object.hasOwn(SYSTEM_COLUMNS, k)
+
+      if (data.strict) {
+        if (view && data.filters === undefined) {
+          return yield* new Invalid({
+            message: 'Pass explicit filters. Saved views can discard obsolete conditions.',
+          })
+        }
+
+        // A count alone misses truncated values and conditions inside a reverse relation.
+        for (const [i, group] of (data.filters ?? []).entries()) {
+          if (!group.length) {
+            return yield* new Invalid({ message: 'Empty filter group ' + (i + 1) })
+          }
+
+          for (const [j, item] of group.entries()) {
+            if (!isDeepStrictEqual(item, filters[i]?.[j])) {
+              return yield* new Invalid({
+                message:
+                  'Invalid or truncated filter ' +
+                  (i + 1) +
+                  '.' +
+                  (j + 1) +
+                  ' (' +
+                  item.field +
+                  ' ' +
+                  item.op +
+                  '). Check field, operator, value and limits. Use records.get for id.',
+              })
+            }
+          }
+        }
+
+        const unknown = [...(data.fields ?? []), ...Object.keys(data.calculations ?? {})].find(
+          (k) => !isColumn(k),
+        )
+
+        if (unknown !== undefined || (data.sort && !isDeepStrictEqual(data.sort, sort))) {
+          return yield* new Invalid({
+            message:
+              unknown === undefined ? 'Invalid or truncated sort' : 'Unknown field ' + unknown,
+          })
+        }
+      }
 
       const fields = data.fields?.filter(isColumn)
 
