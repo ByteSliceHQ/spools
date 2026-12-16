@@ -1,6 +1,12 @@
 import { Effect } from 'effect'
 
-import { CurrentStaff, mustEdit } from './object-access'
+import {
+  accessOfPerson,
+  CurrentObjectAccess,
+  CurrentStaff,
+  mustEdit,
+  withObjectAccess,
+} from './object-access'
 import { getRecord } from './records'
 import { rolesOf } from './roles'
 import { ReadOnlyCaller, SystemWork } from './runtime/access'
@@ -38,13 +44,23 @@ export const requireAccessible = Effect.fn('access.requireAccessible')(function*
   id,
   action,
 }: Parent) {
-  yield* actor
+  const user = yield* actor
 
   if (!Object.hasOwn(spoolConfig().objects, objectKey)) {
     return yield* new NotFound({ what: 'Record' })
   }
 
-  const record = yield* getRecord(objectKey, id)
+  // A provider role may have been revoked since the boundary cached it.
+  // Retain the request's restrictions too, including on related records.
+  const current = yield* CurrentObjectAccess
+  const fresh = yield* accessOfPerson(user, { fresh: true })
+
+  const restricted = withObjectAccess({
+    hidden: [...(current?.hidden ?? []), ...(fresh?.hidden ?? [])],
+    readOnly: [...(current?.readOnly ?? []), ...(fresh?.readOnly ?? [])],
+  })
+
+  const record = yield* restricted(getRecord(objectKey, id))
 
   if (!record) {
     return yield* new NotFound({ what: 'Record' })
@@ -55,7 +71,7 @@ export const requireAccessible = Effect.fn('access.requireAccessible')(function*
       return yield* new Unauthorized({ reason: 'not-allowed' })
     }
 
-    yield* mustEdit(objectKey)
+    yield* restricted(mustEdit(objectKey))
     yield* mustWrite(objectKey, record)
   }
 

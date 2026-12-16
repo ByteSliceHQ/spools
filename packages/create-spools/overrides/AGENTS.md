@@ -16,6 +16,10 @@ own. A front end of any design, on any framework, talks to it over HTTP. The fra
 - **What a role may reach goes in the config too**: `access: { deny, readOnly }` on a role,
   `access.default` for someone with no role, `assistant.deny` for the assistant. The server
   enforces it for every caller of the API, so a front end never decides who may see what.
+- **Staff pickers and custom modules** run inside the Effect `staffHandler` from
+  `@swirls/spools/server/runtime/boundary`. Use `server/team` to list candidates and
+  validate a changed owner. Use `server/access` to check business roles, the parent
+  record and its child's stored parent id. An admin flag alone grants no business role.
 - **Never hand-edit** `prisma/schema.*`, `spool.config.schema.json` or `src/spool.types.ts`:
   they're generated.
 - **The API is every operation by name**: `POST /api/v1/<name>` with its input as JSON

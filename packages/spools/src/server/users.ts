@@ -65,9 +65,9 @@ export class Users extends Context.Service<
      * asking, and those whose role reaches every scope. Nobody, when nobody said
      * who is asking.
      */
+    readonly team: Effect.Effect<StaffUser[], Failure | ExtensionError>
     /** One proposed owner with the same scope visibility as the picker. */
     readonly member?: (id: string) => Effect.Effect<StaffUser | null, Failure | ExtensionError>
-    readonly team: Effect.Effect<StaffUser[], Failure | ExtensionError>
     /** One user's sign-in accounts. Read fresh, so a new grant shows at once. */
     readonly signInAccounts: (userId: string) => Effect.Effect<SignInAccount[], Failure>
     /** Every Spool user with the accounts they sign in with, for the mailbox sync. */
@@ -86,11 +86,11 @@ export class Users extends Context.Service<
       /** The scopes each person holds ('all' for a role that reaches every one), kept as long as the team is. */
       const holding = new Map<string, { held: 'all' | readonly string[]; expires: number }>()
 
-      const heldBy = Effect.fn('Users.heldBy')(function* (user: StaffUser) {
+      const heldBy = Effect.fn('Users.heldBy')(function* (user: StaffUser, fresh: boolean) {
         const now = yield* Clock.currentTimeMillis
         const hit = holding.get(user.id)
 
-        if (hit && hit.expires > now) {
+        if (!fresh && hit && hit.expires > now) {
           return hit.held
         }
 
@@ -130,7 +130,7 @@ export class Users extends Context.Service<
         return users
       })
 
-      const visible = Effect.fn('Users.visible')(function* (users: StaffUser[]) {
+      const visible = Effect.fn('Users.visible')(function* (users: StaffUser[], fresh = false) {
         if (!spoolConfig().scopes) {
           return users
         }
@@ -151,7 +151,9 @@ export class Users extends Context.Service<
         // What each person holds is kept for a minute (`heldBy`), so the provider is asked once
         // a minute per person at most; when it is asked, it is asked about several people at a
         // time, not one after another: a team's first page doesn't wait for each in turn.
-        const held = yield* Effect.forEach(users, heldBy, { concurrency: ASKED_AT_ONCE })
+        const held = yield* Effect.forEach(users, (user) => heldBy(user, fresh), {
+          concurrency: ASKED_AT_ONCE,
+        })
 
         return users.filter((_, i) => {
           const theirs = held[i] ?? []
@@ -176,7 +178,7 @@ export class Users extends Context.Service<
           return null
         }
 
-        const [match] = yield* visible([person])
+        const [match] = yield* visible([person], true)
         return match ?? null
       })
 

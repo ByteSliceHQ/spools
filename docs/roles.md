@@ -222,31 +222,35 @@ lets `roles.assign` write to it. Leave `set` out and roles are only read.
 
 ## Assignment pickers
 
-In a staffHandler import * as team from '@swirls/spools/server/team'. Use these Effects inside the authenticated program.
+Import `* as team` from `@swirls/spools/server/team`. Run these Effects inside an authenticated `staffHandler` from `@swirls/spools/server/runtime/boundary`.
 
 ```ts
-const people = yield * team.list({ roles: ['sales', 'support'] })
-if (next !== previous && !(yield * team.isEligible({ userId: next, role: 'sales' }))) {
-  return yield * new Invalid({ message: 'Choose a current sales representative.' })
-}
+const candidates = team.list({ roles: ['sales', 'support'] })
+
+const checkOwner = (previous: string, next: string) =>
+  Effect.gen(function* () {
+    if (next !== previous && !(yield* team.isEligible({ userId: next, role: 'sales' }))) {
+      return yield* new Invalid({ message: 'Choose a current sales representative.' })
+    }
+  })
 ```
 
-The list selects any matching role and returns id, name and configured roles. Optionally restrict work with userIds. Project only what the picker needs before returning it. Directory and scope grants keep their existing one-minute cache. Provider role writes invalidate the local role cache. rolesFor(id) and isEligible read the proposed account and roles directly. An unavailable provider fails the check. Keep old owner ids on unrelated edits. Apply combinations and exclusions in app code. Only roles.list and roles.assign manage assignments as an administrator.
+The list filters the provider's staff directory (up to 200 people) by any matching role and returns id, name and configured roles. Optionally restrict work with userIds. Project only what the picker needs before returning it. Directory and scope grants keep their existing one-minute cache. Provider role writes invalidate the local role cache. rolesFor(id) and isEligible read the proposed account and roles directly. An unavailable provider fails the check. Keep old owner ids on unrelated edits. Apply combinations and exclusions in app code. Only roles.list and roles.assign manage assignments as an administrator.
 
 ## Authorize a module through a record
 
 Use @swirls/spools/server/access inside the Effect a staffHandler runs. actor reads the staff identity established at the boundary. An administrator needs the same business role as anyone else.
 
 ```ts
-const { user, roles } = yield * access.requireAnyRole(['reviewer'])
-const db = yield * Store
-const revision =
-  yield *
-  access.requireChild(
+const revision = Effect.gen(function* () {
+  yield* access.requireAnyRole(['reviewer'])
+  const db = yield* Store
+  return yield* access.requireChild(
     { objectKey: 'deals', id: data.dealId, action: 'edit' },
     (dealId) => db.first(Revisions, { where: { dealId, id: data.id } }),
     (row) => row.dealId,
   )
+})
 ```
 
-Use requireAccessible(parent) for the parent alone. Read checks visibility, edit also checks object and scope writes. Keep the parent predicate on subsequent writes. When a concurrent scope transfer matters, hold the parent and repeat the check inside the short database transaction. Never carry a successful check into another request. These helpers do not grant permission for a module action with additional business rules.
+Use requireAccessible(parent) for the parent alone. Read checks visibility. Edit also checks object and scope writes. Both retain the request's restrictions and check fresh object roles. Scope grants follow the configured resolver's cache. Keep the parent predicate on subsequent writes. When a concurrent scope transfer matters, hold the parent and repeat the check inside the short database transaction. Never carry a successful check into another request. These helpers do not grant permission for a module action with additional business rules.

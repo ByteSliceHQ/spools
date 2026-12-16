@@ -46,6 +46,7 @@ export const unrestricted = withObjectAccess(null)
 /** What a person may reach, from the roles they hold. Null when the config keeps nothing from anyone. */
 export const accessOfPerson = Effect.fn('objectAccess.accessOfPerson')(function* (
   user: Pick<StaffUser, 'id' | 'email'>,
+  options: { fresh?: boolean } = {},
 ) {
   const cfg = spoolConfig()
 
@@ -53,8 +54,13 @@ export const accessOfPerson = Effect.fn('objectAccess.accessOfPerson')(function*
     return null
   }
 
-  return objectAccess(cfg, yield* rolesOf(user), Object.keys(cfg.objects))
+  return objectAccess(cfg, yield* rolesOf(user, options), Object.keys(cfg.objects))
 })
+
+export const CurrentStaff = Context.Reference<Pick<StaffUser, 'id' | 'email'> | null>(
+  'spools/staff',
+  { defaultValue: () => null },
+)
 
 /**
  * Runs a program as a person, with what their roles let them reach. The
@@ -62,11 +68,6 @@ export const accessOfPerson = Effect.fn('objectAccess.accessOfPerson')(function*
  * In a Spool whose config gives no role `access` (and no `access.default`)
  * nobody is asked anything.
  */
-export const CurrentStaff = Context.Reference<Pick<StaffUser, 'id' | 'email'> | null>(
-  'spools/staff',
-  { defaultValue: () => null },
-)
-
 export const asPerson =
   (user: Pick<StaffUser, 'id' | 'email'>) =>
   <A, E, R>(program: Effect.Effect<A, E, R>) =>

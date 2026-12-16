@@ -181,6 +181,17 @@ export const rolesOf = Effect.fn('roles.rolesOf')(function* (
   )
 })
 
+/** Resolve a bounded batch for either directory. The caller chooses what to reveal. */
+export const resolveTeam = <A>(
+  people: readonly StaffUser[],
+  project: (user: StaffUser, roles: string[]) => A,
+) =>
+  Effect.forEach(
+    people,
+    (person) => Effect.map(rolesOf(person), (roles) => project(person, roles)),
+    { concurrency: 8 },
+  )
+
 /** Whether this person sets roles, and so sees a front end's team page. */
 export const adminOf = (user: Pick<StaffUser, 'email'>): boolean =>
   isAdmin(spoolConfig().access.admins, user.email)
@@ -213,18 +224,13 @@ export const listTeam = Effect.fn('roles.listTeam')(function* (
 
   const source = yield* Roles
 
-  const people = yield* Effect.forEach(
-    known,
-    (person) =>
-      Effect.map(rolesOf(person), (roles) => ({
-        email: address(person.email),
-        name: person.name,
-        signedIn: true,
-        admin: adminOf(person),
-        roles,
-      })),
-    { concurrency: 8 },
-  )
+  const people = yield* resolveTeam(known, (person, roles) => ({
+    email: address(person.email),
+    name: person.name,
+    signedIn: true,
+    admin: adminOf(person),
+    roles,
+  }))
 
   if (source.managedIn !== null) {
     return {

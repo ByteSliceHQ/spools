@@ -1,23 +1,26 @@
 import { Effect } from 'effect'
 
-import { rolesOf } from './roles'
+import { actor } from './access'
+import { resolveTeam, rolesOf } from './roles'
 import { spoolConfig } from './spool'
 import { Users } from './users'
 
 export const list = Effect.fn('team.list')(function* (
   options: { roles?: readonly string[]; userIds?: readonly string[] } = {},
 ) {
+  yield* actor
   const visible = yield* (yield* Users).team
 
-  const members = yield* Effect.forEach(
+  const members = yield* resolveTeam(
     visible.filter((person) => !options.userIds || options.userIds.includes(person.id)),
-    (person) =>
-      Effect.map(rolesOf(person), (roles) => ({
-        id: person.id,
-        name: person.name === person.email ? 'Staff member' : person.name,
-        roles,
-      })),
-    { concurrency: 8 },
+    (person, roles) => ({
+      id: person.id,
+      name:
+        person.name.trim().toLowerCase() === person.email.toLowerCase()
+          ? 'Staff member'
+          : person.name,
+      roles,
+    }),
   )
 
   return members.filter(
@@ -26,6 +29,7 @@ export const list = Effect.fn('team.list')(function* (
 })
 
 export const rolesFor = Effect.fn('team.rolesFor')(function* (userId: string) {
+  yield* actor
   const users = yield* Users
 
   const person = users.member

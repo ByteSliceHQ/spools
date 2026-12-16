@@ -131,14 +131,23 @@ test('scoped pickers and fresh assignment checks', async () => {
     as('hana', roles.setRoles(hana, { email: nora.email, roles: rolesWanted }), null)
 
   await give(['sales', 'designer'])
-  const picker = await as('ned', team.list({ roles: ['designer'], userIds: [nora.id] }))
+  expect((await as('ned', Effect.flip(team.list())))._tag).toBe('Unauthorized')
+
+  const picker = await as(
+    'ned',
+    asPerson(ned)(team.list({ roles: ['designer'], userIds: [nora.id] })),
+  )
+
   expect(picker).toEqual([{ id: nora.id, name: nora.name, roles: ['sales', 'designer'] }])
-  const eligible = team.isEligible({ userId: nora.id, role: 'designer' })
-  expect(await as('ned', eligible)).toBe(true)
-  expect(await as('sam', eligible)).toBe(false)
-  expect(await as('ned', team.rolesFor('missing'))).toEqual([])
+
+  const eligible = (who: 'ned' | 'sam') =>
+    as(who, asPerson(people[who])(team.isEligible({ userId: nora.id, role: 'designer' })))
+
+  expect(await eligible('ned')).toBe(true)
+  expect(await eligible('sam')).toBe(false)
+  expect(await as('ned', asPerson(ned)(team.rolesFor('missing')))).toEqual([])
   await give([])
-  expect(await as('ned', eligible)).toBe(false)
+  expect(await eligible('ned')).toBe(false)
 })
 
 test('module actions need staff, business roles and the actual visible parent', async () => {
