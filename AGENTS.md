@@ -38,7 +38,8 @@ In the rest of this file `P` is `packages/spools/src`, and a path that starts wi
 - **The Spool is defined by `spool.config.json`.** Objects, fields, views (a named filter and
   sort), actions, automations and campaigns live there (contract:
   `P/core/config-schema.ts`, docs: `docs/configuration.md`). After editing it, run
-  `bun run gen` then, if `DATABASE_URL` is set, `bun run db:push`. Never hand-edit
+  `bun run gen`. Plan migrations before pushing to a verified disposable local database.
+  Use the database release gate in docs/deployment.md for deployments. Never hand-edit
   `prisma/schema.prisma`, `prisma/schema.json`, `prisma/schema.d.ts`,
   `spool.config.schema.json` or `src/spool.types.ts`: they're generated, and CI fails if they drift.
 - **A Spool chooses its services in `src/spool.server.ts`** (`defineSpool`). The framework asks for **ports** (`Store`, `Auth`,
@@ -152,7 +153,7 @@ In the rest of this file `P` is `packages/spools/src`, and a path that starts wi
 
 ## Where things go
 
-- **Spool object, field, view, action, automation, campaign.** `spool.config.json` → `bun run gen` → `bun run db:push`
+- **Spool object, field, view, action, automation, campaign.** `spool.config.json` → `bun run gen` → review the schema and plan migrations
 - **App-side action handler (`"run": "local:<name>"`).** `handlers` in `src/app/extensions.ts`
 - **Record lifecycle logic (validate, react to changes).** `hooks` in `src/app/extensions.ts`
 - **New run-target kind (`"run": "<kind>:<name>"`).** `runTargets` in `src/app/extensions.ts`

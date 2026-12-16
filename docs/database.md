@@ -57,10 +57,13 @@ key on each that deletes the row with either record. Prisma's CLI migrates a Pos
 from it, whichever adapter the server uses:
 
 ```sh
-bun run db:push                       # development: make the database match
-bun run db:plan -- --name add-tier    # production: write a migration
-bun run db:migrate                    # and apply it
+bun run db:plan -- --name add-tier    # plan before moving the local database ref
+bun run db:push                       # only for a disposable development database
 ```
+
+Commit the plan and use the [database release gate](deployment.md#database-release-gate)
+to review, approve, apply and verify each deployment. The legacy `db:migrate` script
+does not validate the target or require approval.
 
 Every table has row-level security on with no policies, and `spools harden` (which
 `db:push` and `db:migrate` run) takes Supabase's Data API roles off them. The app
@@ -97,8 +100,8 @@ index over rows that already share values, so check first:
 bun run gen
 bunx spools rules             # lists each group of records that breaks a rule, by id
 # put them right: change or delete all but one of each, then run it again
-bun run db:push               # development
-bun run db:plan -- --name unique-visits && bun run db:migrate   # production
+bun run db:plan -- --name unique-visits  # commit and review before deployment
+bun run db:push                         # disposable local database only
 ```
 
 `spools rules` reads the config on disk, so run it after the edit and before the migration. It
@@ -128,7 +131,7 @@ the scope of the record each row hangs off. It is empty and unused unless `spool
 has [`scopes`](configuration.md#scopes), and an object named there gets an index on its scope
 field. Upgrading to the version that added them is one schema change and no data change:
 `bun run gen`, then `bun run db:push` in development, or `bun run db:plan -- --name
-record-scopes` and `bun run db:migrate` for a production database. When you turn scopes on,
+record-scopes` and the [release gate](deployment.md#database-release-gate) for production. When you turn scopes on,
 `bun run db:scopes` fills the column in for rows that were already there, and puts it right
 again after any change to which objects are scoped.
 

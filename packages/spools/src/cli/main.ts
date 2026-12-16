@@ -5,6 +5,7 @@
  *   spools gen           check spool.config.json and regenerate what is made from it
  *   spools init          first run: name, access list, secrets in .env
  *   spools stats         refill last activity / last contacted / next task due
+ *   spools db            inspect, migrate or verify a trusted deployment target
  *   spools harden        lock the tables away from Supabase's Data API roles
  *   spools scopes        `spools scopes backfill`: give rows on records their record's scope
  *   spools modules       what each module adds

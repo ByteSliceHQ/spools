@@ -77,7 +77,12 @@ export function target(env: Env, preview: boolean) {
       return undefined
     }
 
-    const candidates = [env['DATABASE_URL'], env['POSTGRES_URL'], env['POSTGRES_URL_NON_POOLING']]
+    const candidates = [
+      env['SPOOLS_MIGRATION_URL'],
+      env['DATABASE_URL'],
+      env['POSTGRES_URL'],
+      env['POSTGRES_URL_NON_POOLING'],
+    ]
       .filter((item): item is string => !!item)
       .map(connection)
 

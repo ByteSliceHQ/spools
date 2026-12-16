@@ -31,6 +31,7 @@ test('preview verifies every URL, requires distinct trusted identities and selec
     { SPOOLS_PREVIEW_REF: '' },
     { SPOOLS_PRODUCTION_REF: ref },
     { DATABASE_URL: preview.POSTGRES_URL.replace(ref, prod) },
+    { SPOOLS_MIGRATION_URL: preview.POSTGRES_URL.replace(ref, prod) },
     { POSTGRES_URL: preview.POSTGRES_URL + '&host=other' },
     { POSTGRES_URL: preview.POSTGRES_URL + '.wrong&user=bad' },
     { POSTGRES_URL_NON_POOLING: 'invalid' },

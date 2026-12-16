@@ -65,11 +65,20 @@ test.if(process.env['TEST_STORE'] === 'postgres')(
       const digest = result.out.match(/Plan ([a-f0-9]{64})/)?.[1] ?? ''
       expect(digest.length).toBe(64)
       expect((await cli('verify')).code).toBe(1)
+      expect((await cli('verify', '--dry-run')).code).toBe(1)
       expect((await cli('migrate', '--approve', 'stale')).code).toBe(1)
       const deploy = () => cli('migrate', '--approve', digest)
       expect((await Promise.all([deploy(), deploy()])).map((r) => r.code).sort()).toEqual([0, 1])
       expect((await cli('verify')).code).toBe(0)
       expect((await cli('status')).out).toContain('0 pending')
+      const changed = new SQL(base.href)
+
+      try {
+        await changed.unsafe('create table unprotected (id integer)')
+        expect((await cli('verify')).code).toBe(1)
+      } finally {
+        await changed.close()
+      }
     } finally {
       await admin.unsafe('drop database if exists ' + name)
       await admin.close()

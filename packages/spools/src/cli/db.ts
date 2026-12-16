@@ -42,6 +42,14 @@ async function main() {
     return 'Use spools db status, verify or migrate [--preview] [--dir app] [--dry-run] [--approve digest].'
   }
 
+  if (action !== 'migrate' && (values['dry-run'] || values.approve !== undefined)) {
+    return '--dry-run and --approve are only valid for migrate.'
+  }
+
+  if (values['dry-run'] && values.approve !== undefined) {
+    return 'Choose either --dry-run or --approve.'
+  }
+
   const preview = values.preview ?? false
   const url = target(process.env, preview)
 
@@ -104,6 +112,7 @@ async function main() {
 
     return await sql.begin(async (tx) => {
       // This connection stays pinned while Prisma uses its own session.
+      await tx`set local idle_in_transaction_session_timeout = 0`
       const [lock] = await tx`select pg_try_advisory_xact_lock(1651469411,1936748403) as acquired`
 
       if (!lock?.acquired) {
@@ -116,7 +125,10 @@ async function main() {
         return 'Preflight failed. Check the database marker, migration graph and installed Prisma version.'
       }
 
-      const hash = createHash('sha256').update(url.host + url.pathname + url.username)
+      const hash = createHash('sha256').update(
+        JSON.stringify([url.host, url.pathname, url.username]),
+      )
+
       let review = false
 
       for (const step of pending) {
@@ -127,10 +139,14 @@ async function main() {
           review = true
         }
 
-        hash
-          .update(JSON.stringify(step))
-          .update(ops)
-          .update(await Bun.file(path + '/migration.ts').text())
+        hash.update(
+          JSON.stringify([
+            step,
+            ops,
+            await Bun.file(path + '/migration.json').text(),
+            await Bun.file(path + '/migration.ts').text(),
+          ]),
+        )
 
         console.log('Pending', step.spaceId, step.dirName)
       }
@@ -173,8 +189,17 @@ async function main() {
         }
       }
 
-      const exposed =
-        await tx`select 1 from pg_tables t where schemaname='public' and (not rowsecurity or exists(select 1 from pg_roles r where rolname in ('anon','authenticated') and has_table_privilege(r.oid,format('%I.%I',schemaname,tablename),'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER'))) limit 1`
+      const exposed = await tx`
+        select 1 from pg_tables t
+        where schemaname = 'public' and (not rowsecurity or exists (
+          select 1 from pg_roles r
+          where rolname in ('anon','authenticated') and (
+            has_table_privilege(r.oid,format('%I.%I',schemaname,tablename),
+              'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER')
+            or has_any_column_privilege(r.oid,format('%I.%I',schemaname,tablename),
+              'SELECT,INSERT,UPDATE,REFERENCES')
+          )
+        )) limit 1`
 
       if (exposed.length) {
         return 'Verification failed. Check RLS and API grants.'

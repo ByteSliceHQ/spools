@@ -633,3 +633,17 @@ test('spools db refuses unverified previews before invoking Prisma or printing s
   expect(result.stderr).toContain('Refused database target')
   expect(result.stderr).not.toContain('secret')
 })
+
+test('a database gate refuses flags that could skip its checks', async () => {
+  const folder = await emptyFolder()
+
+  for (const args of [
+    ['verify', '--dry-run'],
+    ['status', '--approve', 'x'],
+    ['migrate', '--approve', 'x', '--dry-run'],
+  ]) {
+    const result = await spools(folder, ['db', ...args])
+    expect(result.exitCode).toBe(1)
+    expect(result.stderr).toContain('--dry-run')
+  }
+})
