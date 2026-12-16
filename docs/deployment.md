@@ -195,3 +195,27 @@ Deploy `swirls/` and set its secrets (see [Swirls](swirls.md)), with
 - [ ] On a serverless host: `CRON_SECRET` set and cron jobs for `/api/cron/sequences`, `/api/cron/mail-sync` and, if you schedule posts, `/api/cron/marketing`
 - [ ] Email domain verified and the delivery webhook (`/api/webhooks/email`) configured
 - [ ] Supabase backups enabled
+
+## Database release gate
+
+Run from a trusted checkout with the locked Prisma CLI installed. Keep migration credentials and approval in a protected CI environment. Use one job per database, separate from startup. Promote only after both migrate and verify exit successfully. The legacy db:migrate script has no target or approval checks.
+
+For production set SPOOLS_DB_ENV=production, SPOOLS_MIGRATION_URL (a direct or session PostgreSQL URL, otherwise DATABASE_URL), and separately configure SPOOLS_DB_TARGET as user@host:port/database. Use a dedicated database. Remote hosts require verified TLS. Keep credentials out of shell arguments and logs. The CLI passes the target through a private environment variable and pins it inside the Prisma process.
+
+```sh
+bun x spools db status --dir apps/server
+# Review pending migration code, ops.json, backups and the printed plan digest.
+bun x spools db migrate --dir apps/server --approve "$APPROVED_PLAN"
+bun x spools db verify --dir apps/server
+```
+
+Status and migrate --dry-run use Prisma db migrate --show. They read the marker and check for a route to the current contract. A missing path stops deployment. They cannot simulate data conversions or detect every manual SQL change. Review the actual committed migration code, including custom SQL. The digest binds the target and pending files. Never automatically feed status output into production approval.
+
+For Vercel previews put the following before the application build, only in preview jobs. Other CI hosts set SPOOLS_DB_ENV=preview. Provide SPOOLS_PRODUCTION_REF and the expected isolated SPOOLS_PREVIEW_REF from trusted provisioning metadata independently of the URLs. Never give previews production credentials. All supplied DATABASE_URL, POSTGRES_URL and POSTGRES_URL_NON_POOLING values must identify that same Supabase branch. Use a standard postgres account, postgres database and session port 5432. The pooler takes precedence over IPv6 direct hosts. Missing or conflicting values stop promotion. Configure the trusted CA when necessary.
+
+```sh
+bun x spools db migrate --preview --dir apps/server &&
+bun x spools db verify --preview --dir apps/server
+```
+
+Only additive preview plans run unattended. Other operation classes need the reviewed digest. The CLI retries connection readiness up to six times and takes a transaction advisory lock shared by cooperating deploy jobs. Prisma applies the graph once from the database marker. No migration command is automatically retried. After interruption, ensure the old worker has stopped, inspect status and the database, and reconcile any partially applied changes with your backup and reviewed repair plan before resuming. Reapprove the remaining plan, even an empty one, to rerun hardening. Verification checks pending migrations, RLS and table privileges. An approval for an old plan cannot authorize a changed plan.

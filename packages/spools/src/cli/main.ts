@@ -18,6 +18,7 @@ const commands = {
   gen: () => import('./gen'),
   init: () => import('./init'),
   stats: () => import('./stats'),
+  db: () => import('./db'),
   harden: () => import('./harden'),
   scopes: () => import('./scopes'),
   modules: () => import('./modules'),

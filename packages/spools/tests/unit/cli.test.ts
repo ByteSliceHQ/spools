@@ -143,7 +143,7 @@ describe('spools', () => {
       expect(result.exitCode).toBe(1)
 
       expect(result.stderr).toContain(
-        'Usage: spools <gen | init | stats | harden | scopes | modules | rules | timeline | keys | plan | check-client>',
+        'Usage: spools <gen | init | stats | db | harden | scopes | modules | rules | timeline | keys | plan | check-client>',
       )
 
       expect(result.stdout).toBe('')
@@ -619,4 +619,17 @@ describe('spools stats', () => {
     expect(result.stderr).toContain(`${keys.length} object(s) were not refreshed`)
     expect(existsSync(join(folder, '.data'))).toBe(false)
   })
+})
+
+test('spools db refuses unverified previews before invoking Prisma or printing secrets', async () => {
+  const folder = await emptyFolder()
+
+  const result = await spools(folder, ['db', 'migrate', '--preview'], {
+    VERCEL_ENV: 'preview',
+    DATABASE_URL: 'postgres://postgres:secret@127.0.0.1/live',
+  })
+
+  expect(result.exitCode).toBe(1)
+  expect(result.stderr).toContain('Refused database target')
+  expect(result.stderr).not.toContain('secret')
 })
