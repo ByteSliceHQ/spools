@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, expect, test } from 'bun:test'
 
-import { Effect, Exit, Layer } from 'effect'
+import { Cause, Effect, Exit, Layer } from 'effect'
 
 import starter from '../../../../apps/starter/spool.config.json'
 import extensions from '../../../../apps/starter/src/app/extensions'
@@ -135,7 +135,18 @@ test('only expired work becomes uncertain, an explicit policy can return its slo
   )
 
   expect(await run(operations.recover('other'))).toEqual([])
-  expect(await run(operations.recover(work.actor))).toHaveLength(1)
+
+  const sweeps = await Promise.all([
+    run(operations.recover(work.actor)),
+    run(operations.recover(work.actor)),
+  ])
+
+  const attempt = await run(operations.status(job))
+
+  expect(sweeps.flat()).toEqual([
+    { id: attempt?.id ?? '', actor: job.actor, operation: job.operation, key: job.key },
+  ])
+
   expect(await run(operations.status(job))).toMatchObject({ state: 'uncertain', charged: false })
   expect(await failure(operations.run(job))).toMatchObject({ reason: 'duplicate' })
 })
@@ -179,4 +190,23 @@ test('distinct request keys cannot overlap an unresolved operation for the same 
   expect(await failure(operations.run(second))).toMatchObject({ reason: 'duplicate' })
   await run(operations.reconcile(first, { state: 'failed' }))
   expect(await run(operations.run(second))).toBe('saved')
+})
+
+test('a rejection mixed with an unknown outcome keeps the charge and source claim', async () => {
+  const job = {
+    ...work,
+    key: 'mixed',
+    exclusive: 'report',
+    quota: { ...quota, subject: 'mixed', onFailure: 'release' as const },
+    rejected: (error: string) => error === 'rejected',
+    execute: () =>
+      Effect.failCause(Cause.combine(Cause.fail('rejected'), Cause.fail('lost response'))),
+  }
+
+  expect(await failure(operations.run(job))).toMatchObject({ reason: 'uncertain' })
+  expect(await run(operations.status(job))).toMatchObject({ state: 'uncertain', charged: true })
+
+  expect(await failure(operations.run({ ...job, key: 'retry' }))).toMatchObject({
+    reason: 'duplicate',
+  })
 })

@@ -1,4 +1,4 @@
-import { createHash, randomUUID } from 'node:crypto'
+import { randomUUID } from 'node:crypto'
 
 import { Cause, Clock, Effect, Exit, Option } from 'effect'
 import { z } from 'zod'
@@ -323,13 +323,20 @@ export const recover = Effect.fn('durable.recover')(function* (actor: string) {
     limit: 100,
   })
 
+  const recovered = []
+
   for (const row of stale) {
-    yield* finish(row.id, 'running', { state: 'uncertain' }).pipe(
-      Effect.catchTag('OperationError', () => Effect.void),
+    const changed = yield* finish(row.id, 'running', { state: 'uncertain' }).pipe(
+      Effect.as(true),
+      Effect.catchTag('OperationError', () => Effect.succeed(false)),
     )
+
+    if (changed && row.operation && row.key) {
+      recovered.push({ id: row.id, actor, operation: row.operation, key: row.key })
+    }
   }
 
-  return stale.map(({ id, operation, key }) => ({ id, actor, operation, key }))
+  return recovered
 })
 
 export const reconcile = Effect.fn('durable.reconcile')(function* (
@@ -365,17 +372,27 @@ type Work<A, E, R> = Identity & {
 }
 
 export const run = Effect.fn('durable.run')(function* <A, E, R>(work: Work<A, E, R>) {
-  const idempotencyKey = createHash('sha256')
-    .update(JSON.stringify(identityOf(work)))
-    .digest('hex')
-
   return yield* Effect.acquireUseRelease(
     claim(work.actor, work.quota, work),
     (row) =>
-      Effect.suspend(() => work.execute({ correlationId: row.id, idempotencyKey })).pipe(
-        Effect.mapError((error) =>
-          errorFor(row.id, work.rejected?.(error) ? 'failed' : 'uncertain'),
-        ),
+      // The persisted attempt id also separates deployments sharing a provider account.
+      Effect.suspend(() => work.execute({ correlationId: row.id, idempotencyKey: row.id })).pipe(
+        Effect.catchCause((cause) => {
+          if (Cause.hasInterrupts(cause)) {
+            return Effect.interrupt
+          }
+
+          // A rejection from one branch cannot prove another branch didn't send.
+          const [only] = cause.reasons
+
+          const rejected =
+            cause.reasons.length === 1 &&
+            only &&
+            Cause.isFailReason(only) &&
+            work.rejected?.(only.error)
+
+          return Effect.fail(errorFor(row.id, rejected ? 'failed' : 'uncertain'))
+        }),
         Effect.catchDefect(() => Effect.fail(errorFor(row.id, 'uncertain'))),
         Effect.timeoutOrElse({
           duration: work.timeoutMs,
@@ -390,10 +407,7 @@ export const run = Effect.fn('durable.run')(function* <A, E, R>(work: Work<A, E,
       const error = Cause.findErrorOption(exit.cause)
 
       const failed =
-        Option.isSome(error) &&
-        error.value.reason === 'failed' &&
-        !Cause.hasDies(exit.cause) &&
-        !Cause.hasInterrupts(exit.cause)
+        exit.cause.reasons.length === 1 && Option.isSome(error) && error.value.reason === 'failed'
 
       return finish(row.id, 'running', { state: failed ? 'failed' : 'uncertain' })
     },
