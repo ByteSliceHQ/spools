@@ -37,8 +37,8 @@ function Contacts() {
   const assign = useMutation({
     mutationFn: (data: { id: string; updatedAt: string }) => assignToMe({ data }),
     retry: false,
-    // Server functions sit outside createQueries. Refresh on a conflict too.
-    onSuccess: () => queries.changed(),
+    // A lost response can follow a commit. Refresh for every outcome.
+    onSettled: () => queries.changed(),
   })
 
   const navigate = Route.useNavigate()
@@ -96,7 +96,7 @@ function Contacts() {
 
       <p role="status">
         {assign.isError
-          ? 'Could not assign the contact. Check your session and refresh.'
+          ? 'Assignment could not be confirmed. Check the current owner before trying again.'
           : assign.data === 'conflict'
             ? 'Someone edited this contact. Review the updated list before trying again.'
             : assign.data === 'missing'
@@ -132,9 +132,15 @@ function Contacts() {
               <td>{contact.status}</td>
               <td>{contact.company?.name}</td>
               <td>
+                {contact.owner === session.data.user?.id
+                  ? 'You'
+                  : contact.owner
+                    ? (session.data.users.find((person) => person.id === contact.owner)?.name ??
+                      'Assigned')
+                    : 'Unassigned'}{' '}
                 <button
                   type="button"
-                  disabled={assign.isPending || !contact.updatedAt}
+                  disabled={assign.isPending || contacts.isPlaceholderData || !contact.updatedAt}
                   onClick={() => {
                     if (contact.updatedAt) {
                       assign.mutate({ id: contact.id, updatedAt: contact.updatedAt })

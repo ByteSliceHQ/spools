@@ -1,32 +1,28 @@
 # Introduction
 
-Spools is the open source backend for custom business software. It handles data, access,
-record rules, search, email, files and an assistant behind an HTTP API with a typed client.
-It has no interface of its own, so your coding agents write the front end you want and
-whatever is specific to your business. An app built with it is called a Spool. A new one
-starts as a working CRM, with companies, contacts and deals, and you change it into what
-your business runs on, such as jobs, policies, placements or orders.
+Spools is an open source backend for custom business apps. Define your records and
+access rules, then use the typed HTTP API from any front end. Your data stays in
+your Postgres database. An app built with Spools is called a Spool.
 
-A Spool is a config, your services and your own code, put together in one file:
+## Start here
 
-```ts
-// src/spool.server.ts
-import { defineSpool } from '@swirls/spools'
-import { swirls } from '@swirls/spools/agents/swirls'
-import { clerk } from '@swirls/spools/auth/clerk/backend'
-import { postgres } from '@swirls/spools/database/postgres'
+- **Build it yourself.** The [quickstart](quickstart.md) walks through the local API, a new field and an automation. You need Bun and no service accounts.
+- **Build with a coding agent.** [Read the setup prompt](coding-agents.md) and show your agent which records, permissions and actions the app needs.
+- **Connect a front end.** Use the [typed client](front-ends.md#the-typed-client) or run the [TanStack Start example](../examples/tanstack-start/README.md).
+- **Evaluate Spools.** Check [when to use it](when-to-use.md), the [architecture](architecture.md) and the [security model](security.md).
 
-import config from '../spool.config.json' with { type: 'json' }
-import extensions from './app/extensions'
+## How an app fits together
 
-export default defineSpool({
-  config, // your business: objects, fields, pipelines, sequences
-  extensions, // your code: hooks and handlers
-  auth: clerk(), // your services
-  database: postgres(),
-  agents: swirls(),
-})
-```
+A new project starts with companies, contacts and deals. To track service jobs, add
+a job object and a relation to its customer in `spool.config.json`. Run `bun run gen`
+to generate database definitions and TypeScript types. Choose services and modules
+in `src/spool.server.ts`. Use `src/app/extensions.ts` for behavior such as creating
+a follow-up task when a job is completed.
+
+Your UI decides how a dispatcher selects a job. Fetch it by id with `records.get`.
+Use [strict filters and conditional updates](search-and-filters.md#strict-reads-and-conditional-writes)
+when a decision depends on the result. If another dispatcher saves first,
+keep the draft and show the updated job before retrying.
 
 ## What you get
 
@@ -53,14 +49,10 @@ export default defineSpool({
 - **Modules.** Feature sets that plug into a Spool: objects, code, tables of their own
   and settings.
 
-## Where to start
+## Find a guide
 
 | If you want to                           | Read                                                          |
 | ---------------------------------------- | ------------------------------------------------------------- |
-| Build one with your agent                | [Build with coding agents](coding-agents.md)                  |
-| See one running                          | [Quickstart](quickstart.md)                                   |
-| Build a front end on it                  | [Front ends](front-ends.md)                                   |
-| Decide whether it suits you              | [When to use Spools](when-to-use.md)                          |
 | Describe your business                   | [Configuration](configuration.md)                             |
 | Choose sign-in, a database, and the rest | [Adapters](adapters.md)                                       |
 | Keep records right, whoever writes them  | [Record rules](configuration.md#record-rules)                 |

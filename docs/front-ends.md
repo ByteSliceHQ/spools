@@ -711,19 +711,15 @@ adapter read or a token it verified, never from the request's own say-so.
 
 The [example handler](../examples/tanstack-start/src/assign.ts) accepts an id and the timestamp shown to the user. It takes the actor from the Effect staffHandler in @swirls/spools/server/runtime/boundary. Return the Effect itself so the request signal interrupts it. The promise staffHandler in @swirls/spools/handlers is for promise callbacks.
 
-For a normal typed mutation use createQueries and pass expected with the values. A successful mutation invalidates the Spool's queries. For an HTTP conflict use SpoolsError.code, refresh and let the person review their draft. Never silently resend against the new timestamp.
+For a typed mutation use `createQueries` with a QueryClient and pass `expected` with the values. A successful mutation invalidates the Spool's queries. HTTP 409 also covers uniqueness rules. Check the server's message before asking someone to retry. The example handler checks `Conflict.rule` and only treats `expected` as a stale edit. Keep the draft and refresh after an ambiguous response. Never silently resend against the new timestamp.
 
 ```ts
 const save = useMutation({
   ...queries.records('contacts').update(),
   retry: false,
-  onError: async (error) => {
-    if (error instanceof SpoolsError && error.code === 'conflict') {
-      await queries.changed()
-    }
-  },
+  onError: () => queries.changed(),
 })
 save.mutate({ id, values: { name }, expected: { updatedAt } })
 ```
 
-Query options forward TanStack's abort signal. For direct reads pass { signal } to records('contacts').get(id, { signal }). Cancellation during a mutation can arrive after commit. Read the record again before deciding whether to repeat the edit.
+Query options forward TanStack's abort signal. For direct reads pass `{ signal }` to `records('contacts').get(id, { signal })`. Cancellation during a mutation can arrive after commit. Read the record again before deciding whether to repeat the edit.

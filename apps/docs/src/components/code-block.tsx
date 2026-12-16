@@ -1,5 +1,6 @@
 import { useState } from 'react'
 
+import { copyText } from '../lib/copy'
 import { highlightCode } from './code-highlight'
 
 export interface CodeBlockProps {
@@ -23,10 +24,7 @@ export function CodeBlock({ children, lang = 'tsx', className = '' }: CodeBlockP
           className="border-line text-foreground cursor-pointer rounded-sm border px-2 py-1"
           aria-label="Copy code"
           onClick={() => {
-            void navigator.clipboard
-              .writeText(children)
-              .then(() => setCopyState('Copied'))
-              .catch(() => setCopyState('Select code to copy'))
+            void copyText(children).then(setCopyState)
           }}
         >
           {copyState}
