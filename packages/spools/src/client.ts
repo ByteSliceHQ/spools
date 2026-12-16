@@ -1,6 +1,7 @@
 import type { Effect } from 'effect'
 import { z } from 'zod'
 
+import { expectedFields } from './core/expected'
 import type { Operations } from './server/operations'
 
 /**
@@ -68,6 +69,12 @@ export type LinksChange = { add?: string[]; remove?: string[] }
  * takes. `spools gen` writes it from the config as `SpoolObjects` (src/spool.types.ts).
  */
 export type Objects = Record<string, { record: RecordBase; values: Values }>
+
+/** A snapshot of stored scalar fields. Related objects and link arrays are not columns. */
+type Scalar = string | number | boolean | null
+export type ExpectedFor<R> = string extends keyof R
+  ? Record<string, Scalar>
+  : { [K in keyof R as Exclude<R[K], undefined> extends Scalar ? K : never]?: R[K] & Scalar }
 
 type ListInput = Omit<InputOf<'records.list'>, 'objectKey'>
 type ListFor<O> =
@@ -230,13 +237,25 @@ export const createClient = <C extends Objects = AnyObjects>(options: ClientOpti
     },
     create: (values: C[K]['values'], more?: CallOptions) =>
       call('records.create', { objectKey, values }, more),
-    update: (
+    update: async (
       id: string,
       values: Partial<C[K]['values']>,
       more?: CallOptions & {
-        expected?: Partial<C[K]['record']> & InputOf<'records.update'>['expected']
+        expected?: ExpectedFor<C[K]['record']>
       },
-    ) => call('records.update', { objectKey, id, values, expected: more?.expected }, more),
+    ) => {
+      const expected = expectedFields.optional().safeParse(more?.expected)
+
+      if (!expected.success) {
+        throw new SpoolsError(
+          400,
+          'invalid_input',
+          'Supply a nonempty snapshot of stored scalar fields.',
+        )
+      }
+
+      return call('records.update', { objectKey, id, values, expected: expected.data }, more)
+    },
     delete: (id: string, more?: CallOptions) => call('records.delete', { objectKey, id }, more),
   })
 

@@ -936,6 +936,10 @@ export function validStrictValues(
     return values.every((value) => field.options.some((option) => option.value === value))
   }
 
+  if (field.type === 'relation' || field.type === 'relations') {
+    return values.every((value) => z.uuid().safeParse(value).success)
+  }
+
   return values.every((value) => isNumber(value) || value.trim() !== '')
 }
 

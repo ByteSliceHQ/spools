@@ -367,7 +367,7 @@ export const importRecords = Effect.fn('service.importRecords')(function* (
   return { created, failed: rows.length - created, errors }
 })
 
-/** Runs the checks and the `before` hook of a change. Null when there is no such record. */
+/** Stored scalar values that must still match when the update holds the record. */
 export type Expected = Readonly<Record<string, string | number | boolean | null | Date>>
 const instant = z.iso.datetime({ offset: true })
 
@@ -425,6 +425,7 @@ const checkExpected = Effect.fn('service.checkExpected')(function* (
   return undefined
 })
 
+/** Runs the checks and the `before` hook of a change. Null when there is no such record. */
 const readyUpdate = Effect.fn('service.readyUpdate')(function* (
   objectKey: string,
   id: string,
