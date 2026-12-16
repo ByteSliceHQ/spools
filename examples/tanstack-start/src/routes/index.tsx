@@ -1,8 +1,10 @@
-import { keepPreviousData, useQuery, useSuspenseQuery } from '@tanstack/react-query'
+import { keepPreviousData, useMutation, useQuery, useSuspenseQuery } from '@tanstack/react-query'
 import { createFileRoute } from '@tanstack/react-router'
 
 import { useListState } from '@swirls/spools/react'
 import { listAddress, listInput, readListState } from '@swirls/spools/state'
+
+import { assignToMe } from '../assign'
 
 /** What a contact's row shows. The list asks for these and no more. */
 const COLUMNS = [
@@ -31,6 +33,14 @@ export const Route = createFileRoute('/')({
 
 function Contacts() {
   const { queries } = Route.useRouteContext()
+
+  const assign = useMutation({
+    mutationFn: (data: { id: string; updatedAt: string }) => assignToMe({ data }),
+    retry: false,
+    // Server functions sit outside createQueries. Refresh on a conflict too.
+    onSuccess: () => queries.changed(),
+  })
+
   const navigate = Route.useNavigate()
   const session = useSuspenseQuery(queries.query('session.get'))
 
@@ -84,6 +94,17 @@ function Contacts() {
         <span className="count">{contacts.data?.total ?? 0} contacts</span>
       </div>
 
+      <p role="status">
+        {assign.isError
+          ? 'Could not assign the contact. Check your session and refresh.'
+          : assign.data === 'conflict'
+            ? 'Someone edited this contact. Review the updated list before trying again.'
+            : assign.data === 'missing'
+              ? 'That contact is no longer available.'
+              : assign.data === 'saved'
+                ? 'Assigned to you.'
+                : null}
+      </p>
       <table>
         <thead>
           <tr>
@@ -100,6 +121,7 @@ function Contacts() {
               </th>
             ))}
             <th>Company</th>
+            <th>Owner</th>
           </tr>
         </thead>
         <tbody>
@@ -109,6 +131,19 @@ function Contacts() {
               <td>{contact.email}</td>
               <td>{contact.status}</td>
               <td>{contact.company?.name}</td>
+              <td>
+                <button
+                  type="button"
+                  disabled={assign.isPending || !contact.updatedAt}
+                  onClick={() => {
+                    if (contact.updatedAt) {
+                      assign.mutate({ id: contact.id, updatedAt: contact.updatedAt })
+                    }
+                  }}
+                >
+                  Assign to me
+                </button>
+              </td>
             </tr>
           ))}
         </tbody>
