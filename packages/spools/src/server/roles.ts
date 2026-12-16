@@ -45,6 +45,10 @@ type Failure = AuthError | Timeout | ExtensionError | DatabaseError | ScopeRefus
 export class Roles extends Context.Service<
   Roles,
   {
+    /** Bypass the picker cache for authorization. */
+    readonly fresh?: (
+      user: Pick<StaffUser, 'id' | 'email'>,
+    ) => Effect.Effect<string[], Failure, Store>
     /** The roles this person holds, as the source names them. */
     readonly held: (
       user: Pick<StaffUser, 'id' | 'email'>,
@@ -146,11 +150,12 @@ export class Roles extends Context.Service<
         const { set, managedIn } = roles
 
         if (!set) {
-          return Roles.of({ held, managedIn })
+          return Roles.of({ held, managedIn, fresh: roles.held })
         }
 
         return Roles.of({
           held,
+          fresh: roles.held,
           managedIn,
           // A change made here shows at once, not when the minute is up.
           set: (user, wanted, by) =>
@@ -163,12 +168,17 @@ export class Roles extends Context.Service<
 /** The roles this person holds, of the ones the config has, in its order. */
 export const rolesOf = Effect.fn('roles.rolesOf')(function* (
   user: Pick<StaffUser, 'id' | 'email'>,
+  options: { fresh?: boolean } = {},
 ) {
   if (!spoolConfig().roles) {
     return []
   }
 
-  return heldRoles(spoolConfig(), yield* (yield* Roles).held(user))
+  const source = yield* Roles
+  return heldRoles(
+    spoolConfig(),
+    yield* (options.fresh && source.fresh ? source.fresh : source.held)(user),
+  )
 })
 
 /** Whether this person sets roles, and so sees a front end's team page. */

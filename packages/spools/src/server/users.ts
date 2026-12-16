@@ -65,6 +65,8 @@ export class Users extends Context.Service<
      * asking, and those whose role reaches every scope. Nobody, when nobody said
      * who is asking.
      */
+    /** One proposed owner with the same scope visibility as the picker. */
+    readonly member?: (id: string) => Effect.Effect<StaffUser | null, Failure | ExtensionError>
     readonly team: Effect.Effect<StaffUser[], Failure | ExtensionError>
     /** One user's sign-in accounts. Read fresh, so a new grant shows at once. */
     readonly signInAccounts: (userId: string) => Effect.Effect<SignInAccount[], Failure>
@@ -128,9 +130,7 @@ export class Users extends Context.Service<
         return users
       })
 
-      const team = Effect.gen(function* () {
-        const users = yield* allowed
-
+      const visible = Effect.fn('Users.visible')(function* (users: StaffUser[]) {
         if (!spoolConfig().scopes) {
           return users
         }
@@ -157,7 +157,28 @@ export class Users extends Context.Service<
           const theirs = held[i] ?? []
           return theirs === 'all' || theirs.some((scope) => mine.includes(scope))
         })
-      }).pipe(Effect.withSpan('Users.team'))
+      })
+
+      const team = allowed.pipe(Effect.flatMap(visible), Effect.withSpan('Users.team'))
+
+      const member = Effect.fn('Users.member')(function* (id: string) {
+        const found = yield* auth
+          .getUser(id)
+          .pipe(
+            Effect.catchTag('AuthError', (error) =>
+              error.kind === 'answer' ? Effect.succeed(null) : Effect.fail(error),
+            ),
+          )
+
+        const person = found && found.id === id ? toCrmUser(found) : null
+
+        if (!person) {
+          return null
+        }
+
+        const [match] = yield* visible([person])
+        return match ?? null
+      })
 
       const signInAccounts = Effect.fn('Users.signInAccounts')(function* (userId: string) {
         return (yield* auth.getUser(userId)).accounts
@@ -173,7 +194,7 @@ export class Users extends Context.Service<
         Effect.withSpan('Users.everyoneWithAccounts'),
       )
 
-      return Users.of({ staffUser, team, signInAccounts, everyoneWithAccounts })
+      return Users.of({ staffUser, team, member, signInAccounts, everyoneWithAccounts })
     }),
   )
 }

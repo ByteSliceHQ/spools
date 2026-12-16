@@ -2,12 +2,15 @@ import { afterAll, expect, test } from 'bun:test'
 
 import { Effect } from 'effect'
 
+import * as access from '../../src/server/access'
+import { asPerson } from '../../src/server/object-access'
 import * as records from '../../src/server/records'
 import * as roles from '../../src/server/roles'
 import { TeamRole } from '../../src/server/store/tables'
+import * as team from '../../src/server/team'
 import * as workspace from '../../src/server/workspace'
 import { db } from '../../src/testing/run'
-import { as, people, scopedWorld, sys } from './scopes-world'
+import { as, ids, people, scopedWorld, sys } from './scopes-world'
 
 // Roles against a real database, in the scoped world: its config
 // (tests/fixtures/scoped.config.json) has four roles and names Hana as the admin.
@@ -121,4 +124,43 @@ test("a role decides which of a pipeline's records are yours", async () => {
       await sys(records.deleteRecord('deals', row.id))
     }
   }
+})
+
+test('scoped pickers and fresh assignment checks', async () => {
+  const give = (rolesWanted: string[]) =>
+    as('hana', roles.setRoles(hana, { email: nora.email, roles: rolesWanted }), null)
+
+  await give(['sales', 'designer'])
+  const picker = await as('ned', team.list({ roles: ['designer'], userIds: [nora.id] }))
+  expect(picker).toEqual([{ id: nora.id, name: nora.name, roles: ['sales', 'designer'] }])
+  const eligible = team.isEligible({ userId: nora.id, role: 'designer' })
+  expect(await as('ned', eligible)).toBe(true)
+  expect(await as('sam', eligible)).toBe(false)
+  expect(await as('ned', team.rolesFor('missing'))).toEqual([])
+  await give([])
+  expect(await as('ned', eligible)).toBe(false)
+})
+
+test('module actions need staff, business roles and the actual visible parent', async () => {
+  const parent = { objectKey: 'companies', id: ids.north.company, action: 'edit' as const }
+  const read = access.requireAccessible(parent)
+  expect((await as('nora', Effect.flip(read)))._tag).toBe('Unauthorized')
+  expect((await as('nora', asPerson(nora)(read))).id).toBe(parent.id)
+  expect((await as('ned', Effect.flip(asPerson(ned)(read))))._tag).toBe('Invalid')
+  const hidden = access.requireAccessible({ ...parent, id: ids.south.company })
+  expect((await as('nora', Effect.flip(asPerson(nora)(hidden))))._tag).toBe('NotFound')
+
+  const mismatch = access.requireChild(
+    parent,
+    () => Effect.succeed({ owner: ids.south.company }),
+    (row) => row.owner,
+  )
+
+  expect((await as('nora', Effect.flip(asPerson(nora)(mismatch))))._tag).toBe('NotFound')
+  const role = access.requireAnyRole(['designer'])
+  expect((await as('hana', Effect.flip(asPerson(hana)(role)), null))._tag).toBe('Unauthorized')
+  await as('hana', roles.setRoles(hana, { email: nora.email, roles: ['designer'] }), null)
+  expect((await as('nora', asPerson(nora)(role))).user.id).toBe(nora.id)
+  await as('hana', roles.setRoles(hana, { email: nora.email, roles: [] }), null)
+  expect((await as('nora', Effect.flip(asPerson(nora)(role))))._tag).toBe('Unauthorized')
 })

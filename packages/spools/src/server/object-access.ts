@@ -1,4 +1,4 @@
-import { Effect } from 'effect'
+import { Context, Effect } from 'effect'
 
 import { objectAccess, usesObjectAccess } from '../core/roles'
 import { rolesOf } from './roles'
@@ -62,10 +62,17 @@ export const accessOfPerson = Effect.fn('objectAccess.accessOfPerson')(function*
  * In a Spool whose config gives no role `access` (and no `access.default`)
  * nobody is asked anything.
  */
+export const CurrentStaff = Context.Reference<Pick<StaffUser, 'id' | 'email'> | null>(
+  'spools/staff',
+  { defaultValue: () => null },
+)
+
 export const asPerson =
   (user: Pick<StaffUser, 'id' | 'email'>) =>
   <A, E, R>(program: Effect.Effect<A, E, R>) =>
-    Effect.flatMap(accessOfPerson(user), (access) => withObjectAccess(access)(program))
+    Effect.flatMap(accessOfPerson(user), (access) =>
+      withObjectAccess(access)(Effect.provideService(program, CurrentStaff, user)),
+    )
 
 /**
  * What the tool API may reach: everything but the objects `assistant.deny`
