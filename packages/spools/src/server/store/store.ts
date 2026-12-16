@@ -272,7 +272,7 @@ export type Backend<E = DatabaseError> = {
 }
 
 /** Whether the program running is inside `store.transaction`. */
-const InTransaction = Context.Reference<boolean>('spools/Store/inTransaction', {
+export const InTransaction = Context.Reference<boolean>('spools/Store/inTransaction', {
   defaultValue: () => false,
 })
 
