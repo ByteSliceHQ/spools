@@ -377,3 +377,11 @@ nothing of them, so the Spool checks every folder and file it is asked about.
 | "The file store is full"                                       | The disk is full, or the FlashDrive plan is used up                                                                                                                                                                             |
 | "The upload was interrupted"                                   | The connection dropped while the bytes were going. Add the file again                                                                                                                                                           |
 | "The file store is still working on this file"                 | The store took longer than usual to confirm. Reload the folder in a moment                                                                                                                                                      |
+
+## Design note on retained revisions
+
+A file id alone cannot preserve an approved revision. A user can move a file, remove it or delete its containing folder recursively. The current FileStore contract cannot pin a byte generation against those actions. Spools therefore makes no immutable-history guarantee.
+
+An optional module would need a storage adapter that can pin and read an immutable generation and release it only after retention expires. Store bytes in that adapter and keep an append-only metadata row with the scoped parent record, series, generation, parent revision, author and timestamp. A separate selection row would compare its previous revision and series before changing. Authorize the parent again on every list, download and selection, and verify that the proposed version belongs to that series. A list would select metadata alone.
+
+Database bytes can share a transaction with the revision and simplify recovery for small files. They enlarge backups and compete with record queries. External storage requires tests for interrupted upload, orphan cleanup, concurrent selection, cross-record reads, moves, folder deletion and the last retained reference. Until an adapter supports those tests, keep retention and selection in the application's own module.

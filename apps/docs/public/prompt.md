@@ -88,6 +88,11 @@ hook that guards a field:
 - [Build with coding agents](https://spools.codes/docs/coding-agents) shows requests and where each
   one goes.
 
+Use synthetic examples to test who can read and change each record. Resolve the user on
+the server. For a known id use `records.get`. For filtered business decisions use
+[strict queries and conditional writes](https://spools.codes/docs/search-and-filters#strict-reads-and-conditional-writes)
+when supported by the installed version. Keep the user's draft when another editor saves first.
+
 ## 6. Check your work
 
 ```bash
@@ -103,8 +108,8 @@ change. Fix what it reports and run it again until it passes.
 with. If you renamed or removed them, change the seed to match before you run it.
 
 ```bash
-bun run db:seed
-bun run dev
+DATABASE_URL= bun run db:seed
+DATABASE_URL= bun run dev
 ```
 
 `bun run dev` keeps running. Start it in the background, or give the person the command.
@@ -124,7 +129,7 @@ Tell the person:
 - where the folder is, how to start the server and where the API is,
 - what you put in the config: the objects, the pipelines and the automations,
 - anything you chose for them, and anything they asked for that you left out,
-- that `bun run check` passes.
+- which checks passed, which failed and what remains unverified.
 
 ## Later, and only when they ask
 

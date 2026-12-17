@@ -1,8 +1,8 @@
 # Spools
 
-**The backend for business software you vibe code.**
+**A headless backend for custom business apps.**
 
-Spools handles sign-in, access rules, data, search, email and files behind an HTTP API with a typed client, so your coding agents only write what is specific to your business. They write the front end you want too, on Next.js, TanStack Start or anything else. When an agent writes something that would skip an access check, lint or the server refuses it. A new Spool starts as a working CRM, and you change it into what your business runs on. Spools is open source, and an app built with it is called a Spool.
+Define records and access rules in a config, choose your services, and add code for your business processes. Spools gives you a typed HTTP API backed by Postgres. Build the interface yourself or with a coding agent, using any framework. A new project starts with a working CRM.
 
 [Website](https://spools.codes) · [Documentation](https://spools.codes/docs) · [Quickstart](https://spools.codes/docs/quickstart) · [Contributing](./CONTRIBUTING.md)
 
@@ -10,16 +10,15 @@ Built and maintained by the team at [Swirls](https://swirls.ai).
 
 ## Why Spools
 
-Your agents write a config, choose the services and add your own code. Spools already does the rest:
+Spools handles the parts that a web app, mobile app and background job can share.
 
-- **Access checked on every request.** Every operation checks the session and the access list. Lint refuses an endpoint your agent writes without the check.
+- **Staff authorization.** Staff operations check the session and access list. Your own public endpoints need their own authorization.
 - **Roles the server enforces.** A role can be denied an object or left to read it, and a branch kept to its own records. The check is in the data layer, for every read, search, export and your own code.
 - **Typed Postgres tables.** Each object is a table in your database, with migrations and row-level security.
 - **Rules that hold for every writer.** Unique values, locked and append-only records, and fields set once are each a line of config, kept for every front end, imports, the assistant and your own code alike. A field can also be left to the server to write.
-- **Each email sent once.** Sequences keep their place through a restart, and two servers never send the same email.
-- **Each post sent once.** Social posts go out when a teammate approves them, to LinkedIn, X, Facebook or a network you add, and never twice.
+- **Email sequences and approved posts.** Keep progress in the database across restarts. Check provider receipts when delivery is uncertain.
 - **Secrets kept on the server.** Tokens are sealed before they are stored, and a front end is given nothing but what the API answers.
-- **Time limits on outside calls.** Every call to another service has a time limit, and is retried only when a repeat is safe.
+- **Time limits on outside calls.** Built-in service adapters have timeout and retry policies. Set a policy for any service your app calls directly.
 - **Any front end.** A Spool draws nothing. It answers an HTTP API, with a typed client that knows every field of your objects, query options for TanStack Query, and React hooks for the state of a list, a record form and a relation picker.
 - **Modules.** A feature set (its objects, code, tables and settings) plugs into any Spool, and a clash with yours is refused when the Spool starts.
 - **More than 1,300 tests.** The server tests run on every database Spools supports.
@@ -88,8 +87,17 @@ import { createClient } from '@swirls/spools/client'
 import type { SpoolObjects } from './spool.types' // generated from spool.config.json
 
 const spool = createClient<SpoolObjects>({ baseUrl: '/api/v1' })
-const { rows } = await spool.records('deals').list({ q: 'renewal' })
-await spool.records('deals').update(rows[0].id, { stage: 'won' })
+const deals = spool.records('deals')
+
+export const proposals = () =>
+  deals.list({
+    strict: true,
+    filters: [[{ field: 'stage', op: 'in', value: ['proposal'] }]],
+  })
+
+export function markWon(id: string, updatedAt: string) {
+  return deals.update(id, { stage: 'won' }, { expected: { updatedAt } })
+}
 ```
 
 | Import                                                                                              | What it is                                                                                                                             |

@@ -2,6 +2,7 @@ import { Effect } from 'effect'
 import { z } from 'zod'
 
 import { toPublicConfig } from '../../core/config'
+import { expectedFields } from '../../core/expected'
 import { type Feature, FEATURES } from '../../core/features'
 import { runTarget } from '../actions'
 import { hasFeature } from '../features'
@@ -266,11 +267,20 @@ export const updateRecord = staff('records.update', {
   kind: 'write',
   summary:
     'Changes the fields given of a record: runs hooks, writes the timeline and fires automations.',
-  input: recordRef.extend({ values: z.record(z.string(), z.unknown()) }),
+  input: recordRef.extend({
+    values: z.record(z.string(), z.unknown()),
+    expected: expectedFields.optional(),
+  }),
   answer: answers.made,
   run: ({ data, user }) =>
     Effect.gen(function* () {
-      const record = yield* service.updateRecord(data.objectKey, data.id, data.values, user)
+      const record = yield* service.updateRecord(
+        data.objectKey,
+        data.id,
+        data.values,
+        user,
+        data.expected,
+      )
 
       if (!record) {
         return yield* new NotFound({ what: 'Record' })

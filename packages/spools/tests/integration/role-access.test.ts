@@ -1,13 +1,15 @@
 import { beforeAll, describe, expect, test } from 'bun:test'
 
-import type { Effect } from 'effect'
+import { Effect } from 'effect'
 
 import { objectAccess } from '../../src/core/roles'
+import * as access from '../../src/server/access'
 import { runTarget } from '../../src/server/actions'
 import * as api from '../../src/server/extension-api'
 import { accessOfPerson, asPerson, withObjectAccess } from '../../src/server/object-access'
+import { getList } from '../../src/server/operations/workspace'
 import * as records from '../../src/server/records'
-import type { AppServices } from '../../src/server/runtime/app'
+import { CurrentRequest, type AppServices } from '../../src/server/runtime/app'
 import { fromHook, Invalid, NotFound } from '../../src/server/runtime/errors'
 import { asSystem, changesNothing } from '../../src/server/scopes'
 import { deepSearch, quickIndex, suggestValues } from '../../src/server/search'
@@ -115,6 +117,30 @@ beforeAll(async () => {
 })
 
 describe('what a role reaches', () => {
+  test('a module rechecks access when a teammate loses one of two roles', async () => {
+    const where = { email: both.email, role: 'office' }
+
+    try {
+      const [hidden, readOnly] = await as(both)(
+        Effect.gen(function* () {
+          // Another request removes the broad grant after this request started.
+          yield* Effect.promise(() => db.remove(TeamRole, { where }))
+          yield* access.requireAnyRole(['designer'])
+
+          const edit = (objectKey: string, id: string) =>
+            Effect.flip(access.requireAccessible({ objectKey, id, action: 'edit' }))
+
+          return yield* Effect.all([edit('ledger', entry), edit('jobs', job)])
+        }),
+      )
+
+      expect(hidden).toBeInstanceOf(NotFound)
+      expect(readOnly).toBeInstanceOf(Invalid)
+    } finally {
+      await db.insert(TeamRole, where)
+    }
+  })
+
   test('is the union of the roles held; no role is full access; a role without access allows everything', () => {
     const cfg = spoolConfig()
     const keys = Object.keys(cfg.objects)
@@ -522,6 +548,30 @@ describe('what used to reach a denied object some other way', () => {
     const throughRelation = [[{ field: 'source.path', op: 'contains' as const, value: 'smith' }]]
     const atLinks = [[{ field: 'entries', op: 'anyOf' as const, value: [entry] }]]
     const back = [[{ field: '~ledger.job', op: 'has' as const }]]
+
+    for (const [objectKey, filters] of [
+      ['messages', throughRelation],
+      ['messages', atLinks],
+      ['jobs', back],
+      [
+        'jobs',
+        [[{ field: '~messages.job', op: 'has', where: [{ field: 'source', op: 'notEmpty' }] }]],
+      ],
+    ] as const) {
+      const data = getList.input.parse({ objectKey, filters, strict: true })
+
+      expect(
+        await refused(designer)(
+          getList.run({ data, user: designer }).pipe(
+            Effect.provideService(CurrentRequest, {
+              headers: new Headers(),
+              signal: undefined,
+              session: null,
+            }),
+          ),
+        ),
+      ).toBeInstanceOf(Invalid)
+    }
 
     // The office sees what the conditions pick out.
     const officeRows = await as(office)(

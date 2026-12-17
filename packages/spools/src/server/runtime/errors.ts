@@ -74,7 +74,8 @@ export class ScopeRefused extends Schema.TaggedError<ScopeRefused>()('ScopeRefus
 // ── Record rules (src/core/rules.ts) ─────────────────────────────────────────
 
 /**
- * A record would break one of its object's uniqueness rules (`unique` in
+ * A conditional update lost a race (`rule: 'expected'`) or a record
+ * would break one of its object's uniqueness rules (`unique` in
  * spool.config.json): another record already has those values. `rule` is the
  * rule's name and `message` what staff read: the config's own words when it
  * gives them. Never the database's: a clash the database caught in a race is

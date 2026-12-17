@@ -2,6 +2,7 @@ import { useRouter } from '@tanstack/react-router'
 import { useEffect, useRef } from 'react'
 
 import type { Page } from '../docs'
+import { copyText } from '../lib/copy'
 
 /** A rendered page of documentation. Its links move within the app and its code can be copied. */
 export function DocsPage({ page }: { page: Page }) {
@@ -25,10 +26,9 @@ export function DocsPage({ page }: { page: Page }) {
       const button = target.closest<HTMLButtonElement>('button[data-code]')
 
       if (button) {
-        navigator.clipboard
-          .writeText(button.dataset.code ?? '')
-          .then(() => (button.textContent = 'Copied'))
-          .catch(() => (button.textContent = 'Select code to copy'))
+        void copyText(button.dataset.code ?? '').then((label) => {
+          button.textContent = label
+        })
 
         return
       }
@@ -51,7 +51,7 @@ export function DocsPage({ page }: { page: Page }) {
 
     element.addEventListener('click', onClick)
     return () => element.removeEventListener('click', onClick)
-  }, [router])
+  }, [router, page.title])
 
   return <div ref={root} key={page.title} dangerouslySetInnerHTML={{ __html: page.html }} />
 }

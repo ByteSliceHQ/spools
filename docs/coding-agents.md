@@ -5,7 +5,7 @@ page covers what the agent edits and what checks its work.
 
 ## Start
 
-Paste this into your agent. It asks about your business, makes the Spool and builds your Spool on it:
+Paste this into your agent. It asks about your business, creates a local project and adapts the starter to your business:
 
 ```text
 Read https://md.spools.codes/prompt.md and follow it to build my business software with Spools
@@ -58,6 +58,15 @@ adapter. A view in the config is a named filter and sort. How anything looks is 
 end's, so the config says nothing about columns, boards or pages.
 
 The framework is a package, so your agent never edits it and you never merge it.
+
+## Review the behavior
+
+Give the agent concrete examples to test. For a job tracker, ask it to demonstrate that
+a dispatcher cannot read another branch's job, an invalid filter fails, and two editors
+cannot silently overwrite one another. Use synthetic data. Fetch a known record by id and
+use [strict filters](search-and-filters.md#strict-reads-and-conditional-writes) for lookups
+that drive decisions. Keep business permissions in the server. Treat the browser's user
+id, role and price as untrusted input.
 
 ## What checks the agent's work
 

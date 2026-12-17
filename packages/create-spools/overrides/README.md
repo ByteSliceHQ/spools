@@ -33,7 +33,7 @@ way.
 | Workflows and the assistant                   | `swirls/`                               |
 
 When you're ready for real services, copy what you need from `.env.example` into `.env`:
-`DATABASE_URL` for a Postgres (then `bun run db:push`), Clerk's keys for sign-in. The
+`DATABASE_URL` for a Postgres (use `bun run db:push` only on a disposable local database and the [release gate](https://spools.codes/docs/deployment#database-release-gate) for deployment), Clerk's keys for sign-in. The
 [docs](https://spools.codes/docs) cover the rest.
 
 ```sh

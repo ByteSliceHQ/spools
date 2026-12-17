@@ -5,12 +5,13 @@ import { CodeBlock } from '../components/code-block'
 import { CopyPrompt } from '../components/copy-prompt'
 import { SpoolBuilder } from '../components/spool-builder'
 import { Illustration } from '../illustrations/illustration'
+import clientSource from '../landing/client-example.ts?raw'
 import { repositoryUrl, siteUrl } from '../site'
 
-const title = 'Spools: The backend for business software you vibe code'
+const title = 'Spools · A headless backend for custom business apps'
 
 const description =
-  'Spools handles sign-in, access rules, data, search, email and files behind one typed API, so your coding agents only write what is specific to your business.'
+  'Define records and access rules in TypeScript and JSON. Spools gives your app a typed HTTP API backed by Postgres. Build the interface in any framework.'
 
 export const Route = createFileRoute('/')({
   head: () => ({
@@ -20,7 +21,7 @@ export const Route = createFileRoute('/')({
       { property: 'og:title', content: title },
       {
         property: 'og:description',
-        content: 'The open source backend for business software you vibe code.',
+        content: description,
       },
       { property: 'og:type', content: 'website' },
       { property: 'og:url', content: `${siteUrl}/` },
@@ -40,7 +41,7 @@ const parts = [
   {
     file: 'src/spool.server.ts',
     title: 'Your services',
-    text: 'Sign-in, database, files, email and encryption, and the modules you want.',
+    text: 'Choose adapters for sign-in, storage and email. Enable the modules your app needs.',
   },
   {
     file: 'src/app',
@@ -52,28 +53,28 @@ const parts = [
 /** What is already engineered. Each line is something the code does: see docs/security.md and docs/architecture.md. */
 const foundations = [
   {
-    title: 'Access checked on every request',
-    text: 'Every operation and endpoint checks the session and the access list, and lint refuses an endpoint your agent writes without the check.',
+    title: 'Staff access',
+    text: 'Staff operations check identity and the access list. Roles control which objects people can read or change.',
   },
   {
-    title: 'Typed Postgres tables',
-    text: 'Each object is a table in your database, with migrations and row-level security.',
+    title: 'Record scopes',
+    text: 'Keep each branch’s work separate. A manager can work across branches when their grants allow it.',
   },
   {
-    title: 'Each email sent once',
-    text: 'Sequences keep their place through a restart, and two servers never send the same email.',
+    title: 'Postgres you control',
+    text: 'Each object gets a table. Review migrations before deployment and verify row-level security.',
   },
   {
-    title: 'Secrets kept on the server',
-    text: 'Tokens are sealed before they are stored, and API keys act as one teammate with that teammate’s access.',
+    title: 'Record rules',
+    text: 'Enforce unique values, prevent changes to approved records and reserve fields for server code.',
   },
   {
-    title: 'Time limits on outside calls',
-    text: 'Every call to another service has a time limit, and is retried only when a repeat is safe.',
+    title: 'Concurrent edits',
+    text: 'Send the version you edited. If someone else saved first, your app can show the conflict and keep your draft.',
   },
   {
-    title: 'More than 1,300 tests',
-    text: 'The server tests run on every database Spools supports.',
+    title: 'Atomic writes',
+    text: 'Create a job and its related records together. If one write fails, the entire batch rolls back.',
   },
 ] as const
 
@@ -81,7 +82,7 @@ const benefits = [
   {
     illustration: 'adapters',
     title: 'Use the services you already have',
-    text: 'Spools runs on Clerk, Supabase, Resend or S3, and you swap one by changing a line.',
+    text: 'Choose sign-in, database, email and file adapters independently. Start locally without service accounts.',
     link: 'See the adapters →',
     slug: 'adapters',
   },
@@ -95,25 +96,16 @@ const benefits = [
   {
     illustration: 'agents',
     title: 'Put AI agents to work on your records',
-    text: 'The assistant and your Swirls workflows pass the same checks as your team and write to the same timeline.',
+    text: 'Give Swirls workflows and the assistant access through the tool API. Configure which objects they can reach.',
     link: 'Add an assistant →',
     slug: 'swirls',
   },
 ] as const
 
-/** A front end's side of a Spool. The names are the client's own: see docs/front-ends.md. */
-const clientExample = `import { createClient } from '@swirls/spools/client'
-
-import type { SpoolObjects } from './spool.types'
-
-const spool = createClient<SpoolObjects>({ baseUrl: 'https://api.acme.com/api/v1' })
-
-const { rows } = await spool.records('deals').list({
-  filters: [{ field: 'stage', op: 'in', value: ['proposal'] }],
-  fields: ['title', 'value', 'closeDate'],
-})
-
-await spool.records('deals').update(rows[0].id, { stage: 'won' })`
+// Type-check the displayed example against the starter. A new app keeps its generated types beside the client.
+const clientExample = clientSource
+  .replace('../../../starter/src/spool.types', './spool.types')
+  .trim()
 
 function Landing() {
   return (
@@ -121,22 +113,24 @@ function Landing() {
       <div className="grid items-center gap-10 lg:grid-cols-2">
         <div className="min-w-0">
           <h1 className="text-foreground mb-6 text-[clamp(2rem,3.5vw,2.8rem)] leading-[1.12] font-semibold tracking-[-0.035em]">
-            The backend for business software you vibe code
+            A headless backend for custom business apps
           </h1>
           <p className="text-[1.1rem] leading-[1.65]">
-            Spools handles sign-in, access rules, data, search, email and files behind one typed
-            API, so your coding agents only write what is specific to your business. It is open
-            source, and your records stay in your own Postgres.
+            Define your records and who can change them. Spools gives you a typed HTTP API, access
+            checks and migrations for your own Postgres database. You build the interface in any
+            framework.
           </p>
-          <CopyPrompt className="mt-7" />
-          <div className="my-7 flex flex-wrap items-center gap-5 text-[0.9rem]">
-            <Link to="/docs/$slug" params={{ slug: 'quickstart' }}>
-              Start by hand →
+          <div className="mt-7 flex flex-wrap items-center gap-5 text-[0.95rem]">
+            <Link
+              to="/docs/$slug"
+              params={{ slug: 'quickstart' }}
+              className="bg-foreground text-background inline-flex rounded-full px-5 py-3 font-medium no-underline"
+            >
+              Start building →
             </Link>
-            <Link to="/docs/$slug" params={{ slug: 'when-to-use' }}>
-              When to use Spools
-            </Link>
+            <Link to="/docs">Read the docs</Link>
           </div>
+          <CopyPrompt className="mt-7" />
         </div>
         <figure className="hero-spool mx-auto w-full max-w-[34rem]">
           <Illustration name="spool" className="block h-auto w-full" />
@@ -146,14 +140,32 @@ function Landing() {
         </figure>
       </div>
 
+      <section className="mt-28 grid items-start gap-10 max-[640px]:mt-18 md:grid-cols-2">
+        <div className="min-w-0">
+          <h2 className="text-foreground mb-4 text-[1.8rem] leading-[1.25] font-medium tracking-[-0.025em]">
+            Build the front end in any framework
+          </h2>
+          <p className="mb-4 max-w-[44rem] leading-[1.75]">
+            The generated client types come from your config. This example lists proposals. When
+            someone picks a deal, pass its id and the timestamp they saw to mark it won. A stale
+            edit returns HTTP 409 so the app can ask them to review the change.
+          </p>
+          <Link to="/docs/$slug" params={{ slug: 'front-ends' }} className="text-[0.9rem]">
+            Build a front end →
+          </Link>
+        </div>
+        <CodeBlock lang="ts" className="mt-0! mb-0!">
+          {clientExample}
+        </CodeBlock>
+      </section>
+
       <section className="mt-28 max-[640px]:mt-18">
         <h2 className="text-foreground mb-4 text-[1.8rem] leading-[1.25] font-medium tracking-[-0.025em]">
-          Describe your business and let your agents build the software
+          From a starter CRM to a job tracker
         </h2>
         <p className="mb-4 max-w-[44rem] leading-[1.75]">
-          Your agents write three files and Spools runs everything else. A new Spool starts as a
-          working CRM, and you turn it into a job tracker, a policy book or an order desk by
-          changing the config. You can{' '}
+          Start with companies, contacts and deals. Add a job linked to a customer, decide which
+          teams can edit it and write a handler that schedules a follow-up. You can{' '}
           <Link to="/docs/$slug" params={{ slug: 'coding-agents' }} hash="moving-from-another-crm">
             import your records
           </Link>{' '}
@@ -161,7 +173,7 @@ function Landing() {
         </p>
         <div
           className="mt-8 mb-6 grid grid-cols-[1fr_auto_1fr_auto_1fr] items-stretch gap-4 max-[640px]:grid-cols-1"
-          aria-label="What your agents write"
+          aria-label="Where to customize a Spool"
         >
           {parts.flatMap((part, index) => [
             ...(index > 0
@@ -205,11 +217,11 @@ function Landing() {
 
       <section className="mt-28 max-[640px]:mt-18">
         <h2 className="text-foreground mb-4 text-[1.8rem] leading-[1.25] font-medium tracking-[-0.025em]">
-          Keep access, data and email safe from agent mistakes
+          What the server enforces
         </h2>
         <p className="mb-8 max-w-[44rem] leading-[1.75]">
-          Spools already has the access checks, the data layer and the email sending, with tests.
-          When your agent writes something that would skip a check, lint or the server refuses it.
+          Put rules where every client shares them. Your app decides which roles can approve a job,
+          what approval means and how the team sees it.
         </p>
         <dl className="border-line m-0 grid border-t border-l sm:grid-cols-2 lg:grid-cols-3">
           {foundations.map((foundation) => (
@@ -246,35 +258,17 @@ function Landing() {
 
       <SpoolBuilder />
 
-      <section className="mt-28 grid items-start gap-10 max-[640px]:mt-18 md:grid-cols-2">
-        <div className="min-w-0">
-          <h2 className="text-foreground mb-4 text-[1.8rem] leading-[1.25] font-medium tracking-[-0.025em]">
-            Build the front end in any framework
-          </h2>
-          <p className="mb-4 max-w-[44rem] leading-[1.75]">
-            Everything a Spool does is one call on its HTTP API. Call it from Next.js, TanStack
-            Start, a mobile app or a script, and the client knows the types of your own records.
-          </p>
-          <Link to="/docs/$slug" params={{ slug: 'front-ends' }} className="text-[0.9rem]">
-            Build a front end →
-          </Link>
-        </div>
-        <CodeBlock lang="ts" className="mt-0! mb-0!">
-          {clientExample}
-        </CodeBlock>
-      </section>
-
       <section className="mt-28 max-[640px]:mt-18">
         <h2 className="text-foreground mb-4 text-[1.8rem] leading-[1.25] font-medium tracking-[-0.025em]">
           Run a Spool on your own machine
         </h2>
         <p className="mb-4 max-w-[44rem] leading-[1.75]">
-          Give your agent the prompt, or run one command yourself. It starts with demo data and
-          needs no accounts.
+          With Bun 1.4 or later, run these commands to create the project, load demo data and start
+          the API on localhost:3000. Development sign-in is for local use only.
         </p>
         <CopyPrompt className="mt-7" />
         <CodeBlock lang="bash" className="mb-0! max-w-[34rem]">
-          {'bun create @swirls/spools my-app'}
+          {'bun create @swirls/spools my-app\ncd my-app\nbun run db:seed\nbun run dev'}
         </CodeBlock>
         <div className="my-7 flex flex-wrap items-center gap-5">
           <Link to="/docs/$slug" params={{ slug: 'quickstart' }} className="text-[0.9rem]">

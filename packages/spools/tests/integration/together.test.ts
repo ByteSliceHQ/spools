@@ -285,3 +285,47 @@ describe('a record by its key', () => {
     expect(empty.message).toContain('jobNumber: the record is found by this')
   })
 })
+
+test('one conditional writer wins and a stale batch keeps nothing', async () => {
+  const job = await run(service.createRecord('jobs', { name: 'Shared' }, person))
+
+  const update = (name: string) =>
+    run(
+      service.writeTogether(
+        [
+          {
+            update: 'jobs',
+            id: job.id,
+            expected: { name: 'Shared', notes: null },
+            values: { name },
+          },
+        ],
+        person,
+      ),
+    )
+
+  const results = await Promise.allSettled([update('Left'), update('Right')])
+  expect(results.filter((r) => r.status === 'fulfilled')).toHaveLength(1)
+
+  const stale = service.writeTogether(
+    [
+      { create: 'jobs', values: { name: 'Rollback conditional' } },
+      {
+        update: 'jobs',
+        id: job.id,
+        expected: { updatedAt: job.updatedAt.toISOString() },
+        values: { name: 'Stale' },
+      },
+    ],
+    person,
+  )
+
+  expect(await failure(stale)).toBeInstanceOf(Conflict)
+  expect(await jobsNamed('Rollback conditional')).toEqual([])
+
+  expect(
+    await failure(
+      service.updateRecord('jobs', job.id, { name: 'Wrong' }, person, { missing: null }),
+    ),
+  ).toBeInstanceOf(Invalid)
+})

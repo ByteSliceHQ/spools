@@ -5,12 +5,19 @@ The framework is a package, so an update is a version:
 ```sh
 bun update @swirls/spools
 bun run gen
-bun run db:push                # a database you push to; for one you migrate, see below
+# Review schema changes and plan migrations before any local push.
 bun run check
 ```
 
 Read the [changelog](../packages/spools/CHANGELOG.md) first. Breaking changes are listed with what to do
 about them. Your own files (`spool.config.json`, `src/`, `swirls/`) never change under you.
+
+## Strict queries and conditional updates
+
+Run `bun run gen` to pick up field and operator checks in the typed client.
+No schema change is required. Existing lists stay forgiving. Opt into
+[strict queries and conditional updates](search-and-filters.md#strict-reads-and-conditional-writes)
+where stale or incomplete data could change a decision. Keep the user's draft on a conflict.
 
 ## A list with no view, writes as one (0.14)
 
@@ -175,11 +182,13 @@ More to know:
 The changelog says when a version changes the tables, and what changes. What you run then
 depends on how each of your databases is kept up:
 
-| The database                                     | What to run after `bun run gen`                                                       |
-| ------------------------------------------------ | ------------------------------------------------------------------------------------- |
-| A Postgres you push to (`db:push`)               | `bun run db:push`                                                                     |
-| A Postgres you migrate (`db:plan`, `db:migrate`) | `bun run db:plan -- --name <update>`, commit the migration, then `bun run db:migrate` |
-| PGlite (`.data/pglite`)                          | Nothing. The server brings it up to date when it starts                               |
+| The database                       | What to run after `bun run gen`                                                          |
+| ---------------------------------- | ---------------------------------------------------------------------------------------- |
+| A Postgres you push to (`db:push`) | `bun run db:push`                                                                        |
+| A deployed Postgres                | Commit the plan and use the [database release gate](deployment.md#database-release-gate) |
+| PGlite (`.data/pglite`)            | Nothing. The server brings it up to date when it starts                                  |
+
+Existing projects can use `bun x spools db status`, `migrate` and `verify` directly after configuring a trusted target. The new starter aliases are `db:preflight`, `db:deploy` and `db:verify`. The older `db:migrate` script remains ungated.
 
 If you push to a local database and migrate production, plan the migration before you push.
 `db:plan` starts from the `db` ref (`migrations/app/refs/db.json`), and `db:push` moves that

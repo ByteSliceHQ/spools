@@ -71,7 +71,31 @@ export type DealValues = {
 
 /** Every object of this Spool, by its key: what `createClient<SpoolObjects>()` is typed with. */
 export type SpoolObjects = {
-  companies: { record: Company; values: CompanyValues }
-  contacts: { record: Contact; values: ContactValues }
-  deals: { record: Deal; values: DealValues }
+  companies: { record: Company; values: CompanyValues; condition:
+    | { field: 'createdAt' | 'updatedAt' | 'lastActivityAt' | 'lastContactedAt'; op: 'on' | 'before' | 'after' | 'between' | 'inLast' | 'inNext' | 'olderThan' | 'newerThanMinutes' | 'olderThanMinutes' | 'empty' | 'notEmpty' }
+    | { field: 'createdBy' | 'industry'; op: 'in' | 'notIn' | 'empty' | 'notEmpty' }
+    | { field: 'nextTaskDue'; op: 'on' | 'before' | 'after' | 'between' | 'inLast' | 'inNext' | 'olderThan' | 'empty' | 'notEmpty' }
+    | { field: 'name' | 'domain'; op: 'contains' | 'notContains' | 'is' | 'isNot' | 'startsWith' | 'endsWith' | 'empty' | 'notEmpty' }
+    | { field: 'employees'; op: 'eq' | 'neq' | 'gt' | 'gte' | 'lt' | 'lte' | 'between' | 'empty' | 'notEmpty' }
+    | { field: '~contacts.company' | '~deals.company'; op: 'has' | 'hasNone' }
+  }
+  contacts: { record: Contact; values: ContactValues; condition:
+    | { field: 'createdAt' | 'updatedAt' | 'lastActivityAt' | 'lastContactedAt' | 'company.createdAt' | 'company.updatedAt' | 'company.lastActivityAt' | 'company.lastContactedAt'; op: 'on' | 'before' | 'after' | 'between' | 'inLast' | 'inNext' | 'olderThan' | 'newerThanMinutes' | 'olderThanMinutes' | 'empty' | 'notEmpty' }
+    | { field: 'createdBy' | 'company' | 'company.createdBy' | 'company.industry' | 'status' | 'source' | 'owner'; op: 'in' | 'notIn' | 'empty' | 'notEmpty' }
+    | { field: 'nextTaskDue' | 'company.nextTaskDue'; op: 'on' | 'before' | 'after' | 'between' | 'inLast' | 'inNext' | 'olderThan' | 'empty' | 'notEmpty' }
+    | { field: 'name'; op: 'contains' | 'notContains' | 'empty' | 'notEmpty' }
+    | { field: 'email' | 'company.name' | 'company.domain' | 'notes'; op: 'contains' | 'notContains' | 'is' | 'isNot' | 'startsWith' | 'endsWith' | 'empty' | 'notEmpty' }
+    | { field: 'phone'; op: 'empty' | 'notEmpty' }
+    | { field: 'company.employees'; op: 'eq' | 'neq' | 'gt' | 'gte' | 'lt' | 'lte' | 'between' | 'empty' | 'notEmpty' }
+    | { field: '~deals.contact'; op: 'has' | 'hasNone' }
+  }
+  deals: { record: Deal; values: DealValues; condition:
+    | { field: 'createdAt' | 'updatedAt' | 'lastActivityAt' | 'lastContactedAt' | 'company.createdAt' | 'company.updatedAt' | 'company.lastActivityAt' | 'company.lastContactedAt' | 'contact.createdAt' | 'contact.updatedAt' | 'contact.lastActivityAt' | 'contact.lastContactedAt'; op: 'on' | 'before' | 'after' | 'between' | 'inLast' | 'inNext' | 'olderThan' | 'newerThanMinutes' | 'olderThanMinutes' | 'empty' | 'notEmpty' }
+    | { field: 'createdBy' | 'stage' | 'company' | 'company.createdBy' | 'company.industry' | 'contact' | 'contact.createdBy' | 'contact.company' | 'contact.status' | 'contact.source' | 'contact.owner' | 'owner'; op: 'in' | 'notIn' | 'empty' | 'notEmpty' }
+    | { field: 'nextTaskDue' | 'company.nextTaskDue' | 'contact.nextTaskDue' | 'closeDate'; op: 'on' | 'before' | 'after' | 'between' | 'inLast' | 'inNext' | 'olderThan' | 'empty' | 'notEmpty' }
+    | { field: 'title' | 'company.name' | 'company.domain' | 'contact.email' | 'contact.notes'; op: 'contains' | 'notContains' | 'is' | 'isNot' | 'startsWith' | 'endsWith' | 'empty' | 'notEmpty' }
+    | { field: 'value' | 'company.employees'; op: 'eq' | 'neq' | 'gt' | 'gte' | 'lt' | 'lte' | 'between' | 'empty' | 'notEmpty' }
+    | { field: 'contact.name'; op: 'contains' | 'notContains' | 'empty' | 'notEmpty' }
+    | { field: 'contact.phone'; op: 'empty' | 'notEmpty' }
+  }
 }
