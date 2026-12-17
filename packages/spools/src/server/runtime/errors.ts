@@ -189,8 +189,22 @@ export const fromHook = <A>(
 export const failWhen = <E>(refused: boolean, error: () => E) =>
   refused ? Effect.fail(error()) : Effect.void
 
+/** No capacity remains in this window. */
+export class QuotaExceeded extends Schema.TaggedError<QuotaExceeded>()('QuotaExceeded', {
+  message: Schema.String,
+  resetAt: Schema.Finite,
+}) {}
+
+export class OperationError extends Schema.TaggedError<OperationError>()('OperationError', {
+  message: Schema.String,
+  correlationId: Schema.String,
+  reason: Schema.Literals(['duplicate', 'failed', 'uncertain', 'changed']),
+}) {}
+
 /** Every error a server function or route may fail with. A program that can fail with anything else doesn't compile at the boundary. */
 export type StaffError =
+  | QuotaExceeded
+  | OperationError
   | Unauthorized
   | NotFound
   | Invalid

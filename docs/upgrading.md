@@ -211,6 +211,14 @@ PGlite adds what is missing and drops an index a table no longer declares
 back up first and nothing to delete. A column its table no longer describes stays, and is
 no longer required.
 
+## Enabling durable operations
+
+Skip this step if you do not use [durable operations and quotas](modules.md#durable-operations-and-quotas).
+Register the module, regenerate, review and migrate its two tables, and verify hardening
+before routing requests to the new handlers. Stop any previous dispatcher first.
+Preserve outstanding request ids and existing usage until you have reconciled them.
+A timeout alone cannot tell you whether a provider performed the work.
+
 ## Versioning
 
 - The framework follows semantic versioning. Before 1.0, minor versions can include

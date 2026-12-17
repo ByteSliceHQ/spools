@@ -363,3 +363,35 @@ endpoint: their records are read and written with the operations every object ha
 | Settings for a module that takes none   | `defineSpool` and `spools gen`                     |
 | An override that names nothing          | `defineSpool`, and the compiler for a fixed config |
 | A table of another module in `tables`   | `defineModule`                                     |
+
+## Durable operations and quotas
+
+Add `operations.durable` to the `modules` array in `defineSpool`. Generate, plan and migrate before enabling handlers. The module adds two private tables for quota windows and attempts. Existing Spools gain no tables unless they opt in.
+
+Use a stable request id for the same export. Here `sendReport` is an application Effect that returns a receipt id.
+
+```ts
+import * as operations from '@swirls/spools/server/durable'
+
+const receipt = operations.run({
+  actor: user.id,
+  operation: 'report.export',
+  key: data.requestId,
+  timeoutMs: 60000,
+  quota: { subject: user.id, resource: 'exports', limit: allowance, windowMs: 86400000 },
+  execute: ({ idempotencyKey, correlationId }) =>
+    sendReport({ idempotencyKey, correlationId }).pipe(
+      Effect.map((id) => ({ value: id, reference: id })),
+    ),
+})
+```
+
+Run `yield* receipt` in a staff handler after authorization. Derive actor and subject on the server. Include any tenant or scope in those identifiers. Keep a stable request key across retries. Only one caller can dispatch for each actor, operation and key. Set exclusive to a stable source id to also reject different keys for that actor and operation while the same source is running or uncertain. Reconciliation or a definitive outcome releases the source. The original request key stays reserved. Recheck access before disclosing a result reference. Use opaque ids, never prompts, credentials or response bodies. Disable transport retries unless the provider honors the supplied key. HTTP idempotency alone can expire and repeat a request.
+
+### Recover after a lost response
+
+The claim and charge commit together. Execution runs outside the transaction. Store a reference only after saving the result. If a crash separates these steps, locate the saved result using correlationId. The provider may have acted before a timeout or interruption. Even a typed failure defaults to uncertain. Supply rejected(error) only for confirmed non-delivery. A duplicate never runs again. Inspect status(identity). Call recover(actor) in bounded batches to mark abandoned work uncertain after timeout plus a minute. Reconcile against provider evidence using reconcile(identity, {state:'succeeded', reference}) or {state:'failed'}. Only submit a fresh key after confirmed failure and a deliberate app decision. A rejection mixed with other failures is uncertain. The persisted attempt id serves as the provider key and correlation id. Spools cannot guarantee exactly-once delivery by a provider.
+
+### Count usage across servers
+
+Use `consumeLimit` for simple fixed counters. For persistent reservations use reserve(quota), release(id, subject) and remaining(quota). Each reservation consumes one unit in an epoch-aligned window. Use the same server policy across instances. Both onFailure and onUncertain default to consume. Set either to release to refund that outcome permanently, including if later evidence changes. Never refund uncertain billable operations when the allowance is a spending cap. Keep attempt rows for as long as callers can resubmit their keys.

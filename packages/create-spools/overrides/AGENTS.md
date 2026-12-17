@@ -57,6 +57,10 @@ own. A front end of any design, on any framework, talks to it over HTTP. The fra
   `publicRoute`), which checks who is asking before your code runs.
 - **Reach for config first**, then a hook or handler, then an endpoint, then an adapter.
   Never edit anything in `node_modules`, and never query the database directly.
+- **Billable external work** can use the optional `@swirls/spools/server/durable`
+  module. Authorize first. Derive the actor, quota subject and limit on the server.
+  Reuse the request key and reconcile uncertain results before retrying. Keep provider
+  calls outside database transactions.
 - **Swirls never touches the database.** Workflows and the assistant in `swirls/` call the
   tool API. Run `swirls doctor` after editing a `.swirls` file.
 
