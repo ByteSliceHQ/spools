@@ -25,6 +25,10 @@ export type RunResult = {
   message: string
   /** A page of the Spool to take them to (`/deals/<id>`): the record this made. */
   open?: string
+  /** The workflow run id, when the agent engine returns one. */
+  runId?: string
+  /** A deep link to the workflow run, when the agent engine returns one. */
+  url?: string
 }
 
 /** Handles every `"<kind>:<name>"` target of one kind. */
