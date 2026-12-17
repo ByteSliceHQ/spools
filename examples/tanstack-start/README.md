@@ -18,7 +18,7 @@ in, so it needs no account.
 | `src/server.ts`         | Start's server entry, which defines the Spool before anything is served                   |
 | `src/start.ts`          | The request middleware a Spool on Start needs                                             |
 | `src/routes/api/v1*.ts` | The Spool's HTTP API, mounted in the app's own routes with `serveApi`                     |
-| `src/core.ts`           | The typed client (`startClient`) and every operation as Query options                     |
+| `src/spool.ts`          | The typed client (`startClient`) and every operation as Query options                     |
 | `src/router.tsx`        | One `QueryClient` for each request, handed from the server to the browser                 |
 | `src/routes/index.tsx`  | A list whose search, filter, sort and page are the page's address (`useListState`)        |
 | `src/routes/new.tsx`    | A form made from the config (`useRecordForm`) and a relation picker (`useRelationSearch`) |
@@ -31,3 +31,9 @@ config puts on a record.
 
 The Spool here is the starter's (`apps/starter`), so there is one config to read. An app of
 your own has its own `spool.config.json` and `src/spool.types.ts`.
+
+## Try a conflict
+
+Open the list in two windows. In one, assign a contact to yourself. In the other, without refreshing the list, use Assign to me on the old row. The handler compares its timestamp under lock, reports a conflict and the query cache refreshes. Disable refetch on focus when testing with tabs that refresh automatically.
+
+The server function in src/assign.ts uses the Effect boundary. The client and Start server functions share src/session.ts. The example runs with dev auth. In an app with Clerk, install its middleware and provider and await the SDK's getToken before sending. No token goes into a query key.

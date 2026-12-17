@@ -288,6 +288,9 @@ td strong {
 }
 
 .prose {
+  /* Long import paths and database targets should wrap on narrow screens.
+     Preformatted examples and wide tables keep their own scroll containers. */
+  overflow-wrap: anywhere;
   --tw-prose-body: var(--text-body);
   --tw-prose-headings: var(--text);
   --tw-prose-lead: var(--muted);
