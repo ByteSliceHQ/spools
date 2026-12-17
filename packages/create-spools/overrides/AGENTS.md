@@ -5,8 +5,10 @@ own. A front end of any design, on any framework, talks to it over HTTP. The fra
 `node_modules`; what is in this repository is the business's own.
 
 - **The Spool is defined by `spool.config.json`.** Objects, fields, views, actions, automations,
-  email sequences. After editing it run `bun run gen`, then `bun run db:push` if
-  `DATABASE_URL` is set (without it, restart the dev server). A view is a named filter and
+  email sequences. After editing it run `bun run gen`. Restart the dev server for PGlite.
+  Plan migrations before any `db:push`, which is only for a verified disposable development
+  database. For deployment follow https://spools.codes/docs/deployment#database-release-gate
+  in protected CI. Never derive approval from the command's own output. A view is a named filter and
   sort over an object's records. How anything looks is the front end's business, so the
   config says nothing about columns, boards, icons or pages.
 - **Rules about records go in the config, not in a hook.** `unique` (with `where` for some
