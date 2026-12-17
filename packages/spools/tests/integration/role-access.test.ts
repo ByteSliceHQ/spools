@@ -3,6 +3,7 @@ import { beforeAll, describe, expect, test } from 'bun:test'
 import { Effect } from 'effect'
 
 import { objectAccess } from '../../src/core/roles'
+import * as access from '../../src/server/access'
 import { runTarget } from '../../src/server/actions'
 import * as api from '../../src/server/extension-api'
 import { accessOfPerson, asPerson, withObjectAccess } from '../../src/server/object-access'
@@ -116,6 +117,30 @@ beforeAll(async () => {
 })
 
 describe('what a role reaches', () => {
+  test('a module rechecks access when a teammate loses one of two roles', async () => {
+    const where = { email: both.email, role: 'office' }
+
+    try {
+      const [hidden, readOnly] = await as(both)(
+        Effect.gen(function* () {
+          // Another request removes the broad grant after this request started.
+          yield* Effect.promise(() => db.remove(TeamRole, { where }))
+          yield* access.requireAnyRole(['designer'])
+
+          const edit = (objectKey: string, id: string) =>
+            Effect.flip(access.requireAccessible({ objectKey, id, action: 'edit' }))
+
+          return yield* Effect.all([edit('ledger', entry), edit('jobs', job)])
+        }),
+      )
+
+      expect(hidden).toBeInstanceOf(NotFound)
+      expect(readOnly).toBeInstanceOf(Invalid)
+    } finally {
+      await db.insert(TeamRole, where)
+    }
+  })
+
   test('is the union of the roles held; no role is full access; a role without access allows everything', () => {
     const cfg = spoolConfig()
     const keys = Object.keys(cfg.objects)

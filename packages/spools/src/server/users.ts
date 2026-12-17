@@ -66,6 +66,8 @@ export class Users extends Context.Service<
      * who is asking.
      */
     readonly team: Effect.Effect<StaffUser[], Failure | ExtensionError>
+    /** One proposed owner with the same scope visibility as the picker. */
+    readonly member?: (id: string) => Effect.Effect<StaffUser | null, Failure | ExtensionError>
     /** One user's sign-in accounts. Read fresh, so a new grant shows at once. */
     readonly signInAccounts: (userId: string) => Effect.Effect<SignInAccount[], Failure>
     /** Every Spool user with the accounts they sign in with, for the mailbox sync. */
@@ -84,11 +86,11 @@ export class Users extends Context.Service<
       /** The scopes each person holds ('all' for a role that reaches every one), kept as long as the team is. */
       const holding = new Map<string, { held: 'all' | readonly string[]; expires: number }>()
 
-      const heldBy = Effect.fn('Users.heldBy')(function* (user: StaffUser) {
+      const heldBy = Effect.fn('Users.heldBy')(function* (user: StaffUser, fresh: boolean) {
         const now = yield* Clock.currentTimeMillis
         const hit = holding.get(user.id)
 
-        if (hit && hit.expires > now) {
+        if (!fresh && hit && hit.expires > now) {
           return hit.held
         }
 
@@ -128,9 +130,7 @@ export class Users extends Context.Service<
         return users
       })
 
-      const team = Effect.gen(function* () {
-        const users = yield* allowed
-
+      const visible = Effect.fn('Users.visible')(function* (users: StaffUser[], fresh = false) {
         if (!spoolConfig().scopes) {
           return users
         }
@@ -151,13 +151,36 @@ export class Users extends Context.Service<
         // What each person holds is kept for a minute (`heldBy`), so the provider is asked once
         // a minute per person at most; when it is asked, it is asked about several people at a
         // time, not one after another: a team's first page doesn't wait for each in turn.
-        const held = yield* Effect.forEach(users, heldBy, { concurrency: ASKED_AT_ONCE })
+        const held = yield* Effect.forEach(users, (user) => heldBy(user, fresh), {
+          concurrency: ASKED_AT_ONCE,
+        })
 
         return users.filter((_, i) => {
           const theirs = held[i] ?? []
           return theirs === 'all' || theirs.some((scope) => mine.includes(scope))
         })
-      }).pipe(Effect.withSpan('Users.team'))
+      })
+
+      const team = allowed.pipe(Effect.flatMap(visible), Effect.withSpan('Users.team'))
+
+      const member = Effect.fn('Users.member')(function* (id: string) {
+        const found = yield* auth
+          .getUser(id)
+          .pipe(
+            Effect.catchTag('AuthError', (error) =>
+              error.kind === 'answer' ? Effect.succeed(null) : Effect.fail(error),
+            ),
+          )
+
+        const person = found && found.id === id ? toCrmUser(found) : null
+
+        if (!person) {
+          return null
+        }
+
+        const [match] = yield* visible([person], true)
+        return match ?? null
+      })
 
       const signInAccounts = Effect.fn('Users.signInAccounts')(function* (userId: string) {
         return (yield* auth.getUser(userId)).accounts
@@ -173,7 +196,7 @@ export class Users extends Context.Service<
         Effect.withSpan('Users.everyoneWithAccounts'),
       )
 
-      return Users.of({ staffUser, team, signInAccounts, everyoneWithAccounts })
+      return Users.of({ staffUser, team, member, signInAccounts, everyoneWithAccounts })
     }),
   )
 }
