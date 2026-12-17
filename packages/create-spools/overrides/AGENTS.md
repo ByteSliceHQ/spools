@@ -27,6 +27,10 @@ own. A front end of any design, on any framework, talks to it over HTTP. The fra
   list, a record form and a relation picker from the hooks in `@swirls/spools/react`. A
   TanStack Start app mounts the API in its own routes with `serveApi` from
   `@swirls/spools/api/http` and asks it with `startClient` from `@swirls/spools/start/client`.
+- **Read by id with `records.get`.** Use `strict: true` on programmatic lists. Filters are
+  an array of groups, each an array of conditions. When editing from a snapshot pass
+  `expected: { updatedAt: record.updatedAt }` on the update. Refresh on a conflict and let
+  the person review their changes before trying again.
 - **Who is asking** is a teammate on the config's access list, known by the auth adapter's
   session cookie (a front end on the same site), a sign-in token sent as a bearer token (a
   front end elsewhere, once `tokens.authorizedParties` in `src/server.ts` names it), or an

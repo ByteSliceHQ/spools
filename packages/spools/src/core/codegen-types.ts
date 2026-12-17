@@ -1,4 +1,5 @@
 import type { SpoolConfig } from './config-schema'
+import { backRelations, operatorsFor, SYSTEM_COLUMNS } from './filters'
 import { idsKey } from './links'
 
 /**
@@ -73,6 +74,43 @@ const taken = (field: Field) => (field.type === 'currency' ? 'number | string' :
 
 const doc = (field: Field, indent = '  ') =>
   field.description ? `${indent}/** ${field.description.replace(/\*\//g, '* /')} */\n` : ''
+
+function conditions(config: SpoolConfig, key: string) {
+  const groups = new Map<string, string[]>()
+
+  const include = (path: string, ops: string[]) => {
+    if (!ops.length) {
+      return
+    }
+
+    const union = ops.map(literal).join(' | ')
+    groups.set(union, [...(groups.get(union) ?? []), literal(path)])
+  }
+
+  const fields = (object: string) =>
+    Object.entries({ ...SYSTEM_COLUMNS, ...config.objects[object]?.fields })
+
+  for (const [name, field] of fields(key)) {
+    include(name, operatorsFor(field))
+
+    if (field.type === 'relation') {
+      for (const [other, target] of fields(field.to)) {
+        include(name + '.' + other, operatorsFor(target))
+      }
+    }
+  }
+
+  for (const back of backRelations(config.objects, key)) {
+    include(back, ['has', 'hasNone'])
+  }
+
+  return (
+    Array.from(
+      groups,
+      ([op, paths]) => '    | { field: ' + paths.join(' | ') + '; op: ' + op + ' }',
+    ).join('\n') || '    never'
+  )
+}
 
 function recordLines(config: SpoolConfig, names: Map<string, string>, objectKey: string) {
   const object = config.objects[objectKey]
@@ -157,7 +195,7 @@ export function generateTypes(config: SpoolConfig): string {
     'export type SpoolObjects = {',
     ...keys.map(
       (key) =>
-        `  ${/^[A-Za-z_$][\w$]*$/.test(key) ? key : literal(key)}: { record: ${names.get(key)}; values: ${names.get(key)}Values }`,
+        `  ${/^[A-Za-z_$][\w$]*$/.test(key) ? key : literal(key)}: { record: ${names.get(key)}; values: ${names.get(key)}Values; condition:\n${conditions(config, key)}\n  }`,
     ),
     '}',
     '',

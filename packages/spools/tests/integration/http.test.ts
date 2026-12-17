@@ -140,6 +140,29 @@ exampleTest('a teammate creates, reads, changes and lists records on a plain ser
   expect(listed.data.rows.map((row: { name: string }) => row.name)).toEqual([`Co ${tag} Ltd`])
 })
 
+exampleTest(
+  'the typed client surfaces a stale snapshot as a conflict and keeps the winner',
+  async () => {
+    const { id } = await create('Concurrent')
+    const companies = createClient({ baseUrl: base }).records('companies')
+    const { record } = await companies.get(id)
+
+    if (!record) {
+      throw new Error('Missing fixture')
+    }
+
+    const expected = { updatedAt: record.updatedAt }
+    await companies.update(id, { name: 'Winner' }, { expected })
+
+    await expect(companies.update(id, { name: 'Lost' }, { expected })).rejects.toMatchObject({
+      status: 409,
+      code: 'conflict',
+    })
+
+    expect((await companies.get(id)).record?.['name']).toBe('Winner')
+  },
+)
+
 exampleTest('a list that names no view is read through none', async () => {
   await create(`Kept view${tag}`)
   await create(`Left view${tag}`)
@@ -155,8 +178,11 @@ exampleTest('a list that names no view is read through none', async () => {
 
   const viewId = (await made.json()).data.id
 
-  const list = async (input: { viewId?: string; filters?: { field: string; op: string }[][] }) =>
-    await post('records.list', json({ objectKey: 'companies', q: `view${tag}`, ...input }))
+  const list = async (input: {
+    strict?: boolean
+    viewId?: string
+    filters?: { field: string; op: string }[][]
+  }) => await post('records.list', json({ objectKey: 'companies', q: `view${tag}`, ...input }))
 
   // No view is chosen for it, whatever views the object has: every record that matches.
   const whole = (await (await list({})).json()).data
@@ -175,6 +201,34 @@ exampleTest('a list that names no view is read through none', async () => {
     ],
   ]
 
+  for (const item of [
+    { field: 'id', op: 'is', value: 'test' },
+    { field: 'name', op: 'gt', value: 3 },
+    { field: 'name', op: 'is', value: 'x'.repeat(501) },
+    { field: 'name', op: 'is' },
+  ]) {
+    expect((await list({ strict: true, filters: [[item]] })).status).toBe(400)
+  }
+
+  for (const input of [
+    { q: 'x'.repeat(201) },
+    { q: 'one two three four five six seven eight nine' },
+    { q: '  ' },
+    { page: 0 },
+    { pageSize: 501 },
+    { filters: [[{ field: 'company', op: 'notIn', value: ['not-an-id'] }]] },
+    { filter: [[{ field: 'name', op: 'is', value: 'Ada' }]] },
+    { filters: [[{ field: 'status', op: 'notIn', value: ['removed'] }]] },
+    { filters: [[{ field: 'status', op: 'notIn', value: [''] }]] },
+    { filters: [[{ field: 'name', op: 'is', value: 'Ada', wher: [] }]] },
+  ]) {
+    expect(
+      (await post('records.list', json({ objectKey: 'contacts', strict: true, ...input }))).status,
+    ).toBe(400)
+  }
+
+  const valid = { field: 'name', op: 'contains', value: 'Kept' }
+  expect((await (await list({ strict: true, filters: [[valid]] })).json()).data.total).toBe(1)
   const filtered = (await (await list({ filters: sent })).json()).data
   expect(filtered.total).toBe(1)
 

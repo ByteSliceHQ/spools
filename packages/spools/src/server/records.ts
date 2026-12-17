@@ -1,4 +1,4 @@
-import { Effect, Predicate as Is } from 'effect'
+import { Clock, Effect, Predicate as Is } from 'effect'
 import { z } from 'zod'
 
 import type { SpoolObject } from '../core/config-schema'
@@ -305,7 +305,7 @@ function whereColumns(
  * field that holds its records. Such a condition would say whether a record
  * kept from them exists, or what it holds.
  */
-function reachesHidden(
+export function reachesHidden(
   objectKey: string,
   condition: Condition,
   hidden: readonly string[],
@@ -367,6 +367,19 @@ export const searchableFields = (obj: SpoolObject) =>
     .filter(([, f]) => f.searchable)
     .map(([k]) => k)
 
+export const MAX_SEARCH_WORDS = 8
+
+/** Keep a phone number together even when it contains spaces. */
+export function searchWords(q: string) {
+  const search = q.trim()
+
+  if (!search) {
+    return []
+  }
+
+  return /^[\d\s().+-]+$/.test(search) ? [search] : search.split(/\s+/)
+}
+
 /**
  * Rows where, for every word typed, some one of `fields` contains it, whatever
  * its case: "smith easton" finds the Smith in Easton. Undefined when nothing
@@ -383,8 +396,7 @@ export function matchingText(
     return undefined
   }
 
-  // A phone number is one thing to look for however it is spaced; anything else is words.
-  const words = /^[\d\s().+-]+$/.test(search) ? [search] : search.split(/\s+/).slice(0, 8)
+  const words = searchWords(search).slice(0, MAX_SEARCH_WORDS)
   return and(...words.map((word) => or(...fields.map((f) => containsText(f, obj.fields[f], word)))))
 }
 
@@ -1078,15 +1090,17 @@ export const changeRecord = Effect.fn('records.changeRecord')(function* (
   objectKey: string,
   id: string,
   data: RecordInput,
+  heldTimestamp?: Date,
 ) {
   yield* mustEdit(objectKey)
-  return yield* changeChecked(objectKey, id, data)
+  return yield* changeChecked(objectKey, id, data, heldTimestamp)
 })
 
 const changeChecked = Effect.fn('records.changeChecked')(function* (
   objectKey: string,
   id: string,
   data: RecordInput,
+  heldTimestamp?: Date,
 ) {
   const obj = getObject(objectKey)
   const table = objectTable(objectKey)
@@ -1145,8 +1159,18 @@ const changeChecked = Effect.fn('records.changeChecked')(function* (
     )
 
     // A change to its links is a change to the record: `updatedAt` moves either way.
+    // Two writes under the service lock can share a millisecond, even across hosts.
+    const changes = heldTimestamp
+      ? {
+          ...input,
+          updatedAt: new Date(
+            Math.max(heldTimestamp.getTime() + 1, yield* Clock.currentTimeMillis),
+          ),
+        }
+      : input
+
     const updated = yield* store
-      .update(table, { where: { id } }, input)
+      .update(table, { where: { id } }, changes)
       .pipe(Effect.catchTag('DatabaseError', clashOr(objectKey, now, id)))
 
     if (updated === 0) {

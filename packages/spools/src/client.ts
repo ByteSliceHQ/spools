@@ -1,6 +1,7 @@
 import type { Effect } from 'effect'
 import { z } from 'zod'
 
+import { expectedFields } from './core/expected'
 import type { Operations } from './server/operations'
 
 /**
@@ -68,6 +69,21 @@ export type LinksChange = { add?: string[]; remove?: string[] }
  * takes. `spools gen` writes it from the config as `SpoolObjects` (src/spool.types.ts).
  */
 export type Objects = Record<string, { record: RecordBase; values: Values }>
+
+/** A snapshot of stored scalar fields. Related objects and link arrays are not columns. */
+type Scalar = string | number | boolean | null
+export type ExpectedFor<R> = string extends keyof R
+  ? Record<string, Scalar>
+  : { [K in keyof R as Exclude<R[K], undefined> extends Scalar ? K : never]?: R[K] & Scalar }
+
+type ListInput = Omit<InputOf<'records.list'>, 'objectKey'>
+type ListFor<O> =
+  | (ListInput & { strict?: false })
+  | (Omit<ListInput, 'filters'> & {
+      strict: true
+      filters?: (NonNullable<ListInput['filters']>[number][number] &
+        (O extends { condition: infer F } ? F : unknown))[][]
+    })
 
 /** Any Spool's objects, for a client not told which: records are loosely typed. */
 export type AnyObjects = Record<string, { record: RecordBase & Values; values: Values }>
@@ -210,7 +226,7 @@ export const createClient = <C extends Objects = AnyObjects>(options: ClientOpti
       return answer
     },
     /** A page of records: searched, filtered and sorted as `query` says. */
-    list: async (query: Omit<InputOf<'records.list'>, 'objectKey'> = {}, more?: CallOptions) => {
+    list: async (query: ListFor<C[K]> = {}, more?: CallOptions) => {
       const answer: ListAnswer<C[K]['record']> = await call(
         'records.list',
         { ...query, objectKey },
@@ -221,8 +237,25 @@ export const createClient = <C extends Objects = AnyObjects>(options: ClientOpti
     },
     create: (values: C[K]['values'], more?: CallOptions) =>
       call('records.create', { objectKey, values }, more),
-    update: (id: string, values: Partial<C[K]['values']>, more?: CallOptions) =>
-      call('records.update', { objectKey, id, values }, more),
+    update: async (
+      id: string,
+      values: Partial<C[K]['values']>,
+      more?: CallOptions & {
+        expected?: ExpectedFor<C[K]['record']>
+      },
+    ) => {
+      const expected = expectedFields.optional().safeParse(more?.expected)
+
+      if (!expected.success) {
+        throw new SpoolsError(
+          400,
+          'invalid_input',
+          'Supply a nonempty snapshot of stored scalar fields.',
+        )
+      }
+
+      return call('records.update', { objectKey, id, values, expected: expected.data }, more)
+    },
     delete: (id: string, more?: CallOptions) => call('records.delete', { objectKey, id }, more),
   })
 

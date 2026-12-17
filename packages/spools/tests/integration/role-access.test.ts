@@ -1,13 +1,14 @@
 import { beforeAll, describe, expect, test } from 'bun:test'
 
-import type { Effect } from 'effect'
+import { Effect } from 'effect'
 
 import { objectAccess } from '../../src/core/roles'
 import { runTarget } from '../../src/server/actions'
 import * as api from '../../src/server/extension-api'
 import { accessOfPerson, asPerson, withObjectAccess } from '../../src/server/object-access'
+import { getList } from '../../src/server/operations/workspace'
 import * as records from '../../src/server/records'
-import type { AppServices } from '../../src/server/runtime/app'
+import { CurrentRequest, type AppServices } from '../../src/server/runtime/app'
 import { fromHook, Invalid, NotFound } from '../../src/server/runtime/errors'
 import { asSystem, changesNothing } from '../../src/server/scopes'
 import { deepSearch, quickIndex, suggestValues } from '../../src/server/search'
@@ -522,6 +523,30 @@ describe('what used to reach a denied object some other way', () => {
     const throughRelation = [[{ field: 'source.path', op: 'contains' as const, value: 'smith' }]]
     const atLinks = [[{ field: 'entries', op: 'anyOf' as const, value: [entry] }]]
     const back = [[{ field: '~ledger.job', op: 'has' as const }]]
+
+    for (const [objectKey, filters] of [
+      ['messages', throughRelation],
+      ['messages', atLinks],
+      ['jobs', back],
+      [
+        'jobs',
+        [[{ field: '~messages.job', op: 'has', where: [{ field: 'source', op: 'notEmpty' }] }]],
+      ],
+    ] as const) {
+      const data = getList.input.parse({ objectKey, filters, strict: true })
+
+      expect(
+        await refused(designer)(
+          getList.run({ data, user: designer }).pipe(
+            Effect.provideService(CurrentRequest, {
+              headers: new Headers(),
+              signal: undefined,
+              session: null,
+            }),
+          ),
+        ),
+      ).toBeInstanceOf(Invalid)
+    }
 
     // The office sees what the conditions pick out.
     const officeRows = await as(office)(

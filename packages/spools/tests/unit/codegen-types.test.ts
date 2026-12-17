@@ -24,7 +24,7 @@ test('every object has a record type and a values type, listed by key in Crm', (
     expect(text).toContain(`export type ${name}Values = {`)
 
     expect(typeOf(text, 'SpoolObjects')).toContain(
-      `${key}: { record: ${name}; values: ${name}Values }`,
+      `${key}: { record: ${name}; values: ${name}Values; condition:`,
     )
   }
 
