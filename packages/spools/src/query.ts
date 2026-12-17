@@ -3,6 +3,7 @@ import type {
   AnyObjects,
   CallOptions,
   createClient,
+  ExpectedFor,
   InputOf,
   Objects,
   OperationName,
@@ -127,7 +128,7 @@ export const createQueries = <C extends Objects = AnyObjects>(
         mutationFn: (change: {
           id: string
           values: Partial<Values>
-          expected?: Partial<C[K]['record']> & InputOf<'records.update'>['expected']
+          expected?: ExpectedFor<C[K]['record']>
         }) => of.update(change.id, change.values, { ...more, expected: change.expected }),
         onSuccess: changed,
       }),

@@ -2,6 +2,7 @@ import { Effect } from 'effect'
 import { z } from 'zod'
 
 import { toPublicConfig } from '../../core/config'
+import { expectedFields } from '../../core/expected'
 import { type Feature, FEATURES } from '../../core/features'
 import { runTarget } from '../actions'
 import { hasFeature } from '../features'
@@ -268,9 +269,7 @@ export const updateRecord = staff('records.update', {
     'Changes the fields given of a record: runs hooks, writes the timeline and fires automations.',
   input: recordRef.extend({
     values: z.record(z.string(), z.unknown()),
-    expected: z
-      .record(z.string(), z.union([z.string(), z.number(), z.boolean(), z.null()]))
-      .optional(),
+    expected: expectedFields.optional(),
   }),
   answer: answers.made,
   run: ({ data, user }) =>

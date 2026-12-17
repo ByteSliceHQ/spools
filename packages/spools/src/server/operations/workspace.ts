@@ -4,9 +4,16 @@ import { Effect } from 'effect'
 import { z } from 'zod'
 
 import { LOGGABLE, loggableKinds } from '../../core/activity'
-import { cleanFilters, droppedFilters, relationIds, SYSTEM_COLUMNS } from '../../core/filters'
+import {
+  cleanFilters,
+  droppedFilters,
+  validStrictValues,
+  relationIds,
+  SYSTEM_COLUMNS,
+} from '../../core/filters'
 import { activeRuns, sequencesTick } from '../campaigns'
 import { hasFeature } from '../features'
+import { hiddenObjects } from '../object-access'
 import * as records from '../records'
 import * as config from '../runtime/config'
 import { Invalid, NotFound } from '../runtime/errors'
@@ -49,7 +56,8 @@ const condition = plainCondition.extend({ where: z.array(plainCondition).optiona
  * list instead of an error. The page address is what bounds their size.
  */
 const filtersInput = z.array(z.array(condition))
-const sortInput = z.array(z.object({ field: z.string(), dir: z.enum(['asc', 'desc']) }))
+const sortField = z.object({ field: z.string(), dir: z.enum(['asc', 'desc']) })
+const sortInput = z.array(sortField)
 /** Search text, cut to a length worth searching for. */
 const searchText = z.string().transform((q) => q.slice(0, 200))
 
@@ -68,6 +76,32 @@ const namedView = (all: readonly views.ResolvedView[], viewId: string | undefine
   return view ? Effect.succeed(view) : Effect.fail(new NotFound({ what: 'View' }))
 }
 
+// Validate before the ordinary object parser strips misspelled keys or nested predicates.
+const strictCondition = plainCondition
+  .strict()
+  .extend({ where: z.array(plainCondition.strict()).optional() })
+
+const pageNumber = z.number().int().positive().max(10_000)
+const pageLength = z.number().int().positive().max(500)
+
+const listInput = z.object({
+  objectKey,
+  viewId: z.string().optional(),
+  q: searchText.optional(),
+  // A page number nobody could mean is the first page, not an error.
+  page: pageNumber.catch(1).default(1),
+  /** How many records a page holds: 50 unless it says, 500 at most (a board's worth). */
+  pageSize: pageLength.catch(50).default(50),
+  filters: filtersInput.optional(),
+  sort: sortInput.optional(),
+  /** The fields each record comes back with. Without it, all of them. */
+  fields: z.array(z.string()).max(60).optional(),
+  /** Totals over every record that matches, by field: `{ "value": "sum" }`. */
+  calculations: z
+    .record(z.string(), z.enum(['sum', 'avg', 'min', 'max', 'filled', 'empty']))
+    .optional(),
+})
+
 /**
  * A page of an object's records: through the view the request names, or with
  * the filters and sort it carries, which stand in for the view's own. A request
@@ -79,24 +113,17 @@ export const getList = staff('records.list', {
   kind: 'read',
   summary:
     "A page of an object's records, through the view named by viewId or through none (every record) when it names none, with the views, the total, any totals asked for and the titles its filters name.",
-  input: z.object({
-    objectKey,
-    viewId: z.string().optional(),
-    q: searchText.optional(),
-    // A page number nobody could mean is the first page, not an error.
-    page: z.number().int().positive().max(10_000).catch(1).default(1),
-    /** How many records a page holds: 50 unless it says, 500 at most (a board's worth). */
-    pageSize: z.number().int().positive().max(500).catch(50).default(50),
-    strict: z.boolean().optional(),
-    filters: filtersInput.optional(),
-    sort: sortInput.optional(),
-    /** The fields each record comes back with. Without it, all of them. */
-    fields: z.array(z.string()).max(60).optional(),
-    /** Totals over every record that matches, by field: `{ "value": "sum" }`. */
-    calculations: z
-      .record(z.string(), z.enum(['sum', 'avg', 'min', 'max', 'filled', 'empty']))
-      .optional(),
-  }),
+  input: z.union([
+    listInput.extend({ strict: z.literal(false).optional() }),
+    listInput.strict().extend({
+      strict: z.literal(true),
+      q: z.string().max(200).optional(),
+      page: pageNumber.default(1),
+      pageSize: pageLength.default(50),
+      sort: z.array(sortField.strict()).optional(),
+      filters: z.array(z.array(strictCondition)).optional(),
+    }),
+  ]),
   answer: answers.list,
   run: ({ data, user }) =>
     Effect.gen(function* () {
@@ -117,6 +144,22 @@ export const getList = staff('records.list', {
           })
         }
 
+        if (data.q !== undefined) {
+          const words = records.searchWords(data.q)
+
+          if (
+            !words.length ||
+            words.length > records.MAX_SEARCH_WORDS ||
+            !records.searchableFields(obj).length
+          ) {
+            return yield* new Invalid({
+              message: 'Supply one to eight search terms on an object with searchable fields.',
+            })
+          }
+        }
+
+        const hidden = yield* hiddenObjects
+
         // A count alone misses truncated values and conditions inside a reverse relation.
         for (const [i, group] of (data.filters ?? []).entries()) {
           if (!group.length) {
@@ -124,18 +167,16 @@ export const getList = staff('records.list', {
           }
 
           for (const [j, item] of group.entries()) {
-            if (!isDeepStrictEqual(item, filters[i]?.[j])) {
+            const kept = filters[i]?.[j]
+
+            if (
+              !kept ||
+              !isDeepStrictEqual(item, kept) ||
+              records.reachesHidden(data.objectKey, kept, hidden) ||
+              !validStrictValues(spoolConfig().objects, data.objectKey, kept)
+            ) {
               return yield* new Invalid({
-                message:
-                  'Invalid or truncated filter ' +
-                  (i + 1) +
-                  '.' +
-                  (j + 1) +
-                  ' (' +
-                  item.field +
-                  ' ' +
-                  item.op +
-                  '). Check field, operator, value and limits. Use records.get for id.',
+                message: `Invalid or truncated filter ${i + 1}.${j + 1} (${item.field} ${item.op}). Check field, operator, value and limits. Use records.get for id.`,
               })
             }
           }

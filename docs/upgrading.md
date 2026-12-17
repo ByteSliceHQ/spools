@@ -12,6 +12,13 @@ bun run check
 Read the [changelog](../packages/spools/CHANGELOG.md) first. Breaking changes are listed with what to do
 about them. Your own files (`spool.config.json`, `src/`, `swirls/`) never change under you.
 
+## Strict queries and conditional updates
+
+Run `bun run gen` to pick up field and operator checks in the typed client.
+No schema change is required. Existing lists stay forgiving. Opt into
+[strict queries and conditional updates](search-and-filters.md#strict-reads-and-conditional-writes)
+where stale or incomplete data could change a decision. Keep the user's draft on a conflict.
+
 ## A list with no view, writes as one (0.14)
 
 One change to what an operation answers, and the rest is new.

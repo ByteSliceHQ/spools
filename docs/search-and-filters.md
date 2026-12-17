@@ -364,9 +364,11 @@ Use options on the typed client when a dropped condition could change a business
 const people = client.records('contacts')
 const { record } = await people.get(id)
 await people.list({ strict: true, filters: [[{ field: 'name', op: 'contains', value: 'Lee' }]] })
-await people.update(id, { name: 'Lee' }, { expected: { updatedAt: record.updatedAt } })
+if (record) {
+  await people.update(id, { name: 'Lee' }, { expected: { updatedAt: record.updatedAt } })
+}
 ```
 
-Run `bun run gen` after upgrading. Strict reads require explicit, canonical filters (numbers as numbers, ascending ranges, unique option lists, no empty groups). A change during cleaning fails with Invalid. Use records.get for ids. Interactive reads still report dropped conditions.
+Run `bun run gen` after upgrading. Strict reads require explicit, canonical filters (numbers as numbers, ascending ranges, unique option lists, no empty groups). A condition that would be shortened, removed or hidden by role access fails the request. Use UUIDs for record relations. Search requires a searchable field and accepts up to 200 characters and eight words. Use `records.get` for ids. Interactive reads still report dropped conditions.
 
 Pass expected alongside values on records.update or any update in writeTogether. Supply a nonempty map of stored columns, including relation ids, explicit nulls, decimal money or ISO timestamps. Omit unrelated fields. The locked comparison fails with Conflict (rule expected, HTTP 409). Refresh before editing again. Earlier writes and timeline entries roll back. Keep before hooks free of side effects because they run before the locked comparison.
