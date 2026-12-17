@@ -3,6 +3,7 @@ import type {
   AnyObjects,
   CallOptions,
   createClient,
+  ExpectedFor,
   InputOf,
   Objects,
   OperationName,
@@ -124,8 +125,11 @@ export const createQueries = <C extends Objects = AnyObjects>(
       /** `mutate({ id, values })` changes the fields given and leaves the rest. */
       update: (more?: WriteOptions) => ({
         mutationKey: [...keys.object(objectKey), 'update'],
-        mutationFn: (change: { id: string; values: Partial<Values> }) =>
-          of.update(change.id, change.values, more),
+        mutationFn: (change: {
+          id: string
+          values: Partial<Values>
+          expected?: ExpectedFor<C[K]['record']>
+        }) => of.update(change.id, change.values, { ...more, expected: change.expected }),
         onSuccess: changed,
       }),
       /** `mutate(id)` deletes a record. */
