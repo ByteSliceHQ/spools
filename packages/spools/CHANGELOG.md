@@ -1,5 +1,14 @@
 # @swirls/spools
 
+## 0.17.0
+
+### Minor Changes
+
+- fde5fd8: Add spools db status, migrate and verify and starter scripts. Set a trusted target before enabling the deployment gate. Existing db:migrate is unchanged.
+- 355b98e: Opt in to the durable module for external operation claims and refundable usage reservations. Run gen, plan, migrate and harden before enabling handlers.
+- f47522c: Use strict list filters and conditional updates. Regenerate app types with bun run gen for field and operator checks. No database migration.
+- 6475e13: Use server/team for scoped pickers and individual assignment checks. Use server/access to require business roles and accessible parents in staff handlers. No configuration or migration required.
+
 ## 0.16.0
 
 ### Minor Changes
